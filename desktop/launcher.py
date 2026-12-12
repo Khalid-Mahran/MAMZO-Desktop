@@ -1,0 +1,136 @@
+"""MAMZO desktop launcher (macOS, Windows, Linux).
+
+Starts the analysis API on 127.0.0.1 (random port) and shows the UI in a native window.
+If a native window is not available (for example Linux without GTK/WebKit), it falls back to
+opening the UI in the default browser. Samples are only read as bytes, never executed.
+"""
+import os
+import pathlib
+import secrets
+import socket
+import sys
+import threading
+import time
+import webbrowser
+
+# Windowed builds on Windows have no console: make print() and logging harmless.
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w")
+
+# Folder that holds backend/ and desktop/ (the repo root, or PyInstaller's bundle folder).
+HOME = pathlib.Path(getattr(sys, "_MEIPASS", pathlib.Path(__file__).resolve().parent.parent))
+UI_DIR = HOME / "desktop" / "ui"
+
+
+def data_dir() -> pathlib.Path:
+    if sys.platform == "darwin":
+        return pathlib.Path.home() / "Library" / "Application Support" / "MAMZO"
+    if sys.platform.startswith("win"):
+        return pathlib.Path(os.environ.get("APPDATA", pathlib.Path.home() / "AppData" / "Roaming")) / "MAMZO"
+    return pathlib.Path(os.environ.get("XDG_DATA_HOME", pathlib.Path.home() / ".local" / "share")) / "MAMZO"
+
+
+DATA = data_dir()
+
+
+def prepare_environment() -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    quarantine = DATA / "quarantine"
+    quarantine.mkdir(mode=0o700, exist_ok=True)
+    os.environ["DATABASE_URL"] = f"sqlite:///{(DATA / 'mamzo.db').as_posix()}"
+    os.environ["REDIS_URL"] = "redis://127.0.0.1:1/0"  # not used by the desktop app
+    os.environ["SECRET_KEY"] = secrets.token_hex(16)
+    os.environ["QUARANTINE_DIR"] = str(quarantine)
+    os.environ["MAX_UPLOAD_MB"] = "5120"  # 5 GB; files are streamed to disk and memory-mapped
+    os.environ["MAMZO_SETTINGS"] = str(DATA / "settings.json")
+    sys.path.insert(0, str(HOME / "backend"))
+
+
+def free_port() -> int:
+    if os.environ.get("MAMZO_PORT"):  # tests: fixed port
+        return int(os.environ["MAMZO_PORT"])
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Api:
+    """Exposed to the UI: lets the user save a report/rule through a native Save dialog."""
+
+    def __init__(self):
+        self.window = None
+
+    def save_text(self, filename: str, text: str):
+        import webview
+
+        safe = "".join(c for c in filename if c.isalnum() or c in "._- ")[:80] or "mamzo.txt"
+        picked = self.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=safe)
+        if not picked:
+            return {"saved": False}
+        path = picked if isinstance(picked, str) else picked[0]
+        pathlib.Path(path).write_text(text, encoding="utf-8")
+        return {"saved": True, "path": str(path)}
+
+
+def start_server():
+    import uvicorn
+    from fastapi.staticfiles import StaticFiles
+
+    from app.core.init_db import init_db
+    from app.main import app
+
+    init_db()
+    app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")
+    port = free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.1)
+    return server, port
+
+
+def show_native_window(port: int) -> bool:
+    """Returns True if a native window was shown and then closed by the user."""
+    try:
+        import webview
+    except Exception:
+        return False
+    try:
+        api = Api()
+        api.window = webview.create_window(
+            "MAMZO", f"http://127.0.0.1:{port}/", js_api=api, width=1320, height=860,
+            min_size=(980, 640), background_color="#071225",
+        )
+        webview.start()
+        return True
+    except Exception as exc:  # no GTK/WebKit, no WebView2, ...
+        print(f"Native window not available ({exc}); using the browser.", flush=True)
+        return False
+
+
+def main() -> None:
+    prepare_environment()
+    server, port = start_server()
+    url = f"http://127.0.0.1:{port}/"
+    print(f"MAMZO is running at {url}", flush=True)
+    try:
+        if os.environ.get("MAMZO_HEADLESS") == "1":  # tests: serve only, no window, no browser
+            while True:
+                time.sleep(1)
+        elif not show_native_window(port):
+            webbrowser.open(url)
+            print("Close this window or press Ctrl+C to stop MAMZO.", flush=True)
+            while True:
+                time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.should_exit = True
+
+
+if __name__ == "__main__":
+    main()

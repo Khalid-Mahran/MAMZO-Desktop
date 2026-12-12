@@ -1,0 +1,95 @@
+"""Starts a built MAMZO app without a window, uploads a tiny generated PE and checks the results.
+
+    python packaging/smoke_test.py <path to the app executable>
+
+Used by the GitHub Actions workflow so a broken build never gets published.
+"""
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+
+def tiny_pe() -> bytes:
+    """Smallest useful PE32: one executable section with `xor eax,eax; ret`."""
+    dos = bytearray(64)
+    dos[0:2] = b"MZ"
+    struct.pack_into("<I", dos, 0x3C, 64)
+    coff = struct.pack("<HHIIIHH", 0x14C, 1, 0, 0, 0, 224, 0x0102)
+    opt = struct.pack("<HBBIIIIIIIIIHHHHHHIIIIHHIIIIII", 0x10B, 14, 0, 0x200, 0, 0, 0x1000, 0x1000, 0x2000,
+                      0x400000, 0x1000, 0x200, 4, 0, 0, 0, 4, 0, 0, 0x2000, 0x200, 0, 3, 0,
+                      0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+    opt += b"\0" * (224 - len(opt))
+    sect = struct.pack("<8sIIIIIIHHI", b".text", 0x10, 0x1000, 0x200, 0x200, 0, 0, 0, 0, 0x60000020)
+    head = bytes(dos) + b"PE\0\0" + coff + opt + sect
+    head += b"\0" * (0x200 - len(head))
+    return head + b"\x31\xc0\xc3" + b"\0" * (0x200 - 3)
+
+
+def call(url, data=None, headers=None):
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.status, r.read()
+
+
+def main(exe: str) -> None:
+    home = tempfile.mkdtemp()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    env = dict(os.environ, MAMZO_HEADLESS="1", MAMZO_PORT=str(port), HOME=home, XDG_DATA_HOME=home,
+               APPDATA=home, PYTHONUNBUFFERED="1")
+    log = open(os.path.join(home, "run.log"), "w")
+    proc = subprocess.Popen([exe], stdout=log, stderr=subprocess.STDOUT, env=env)
+    try:
+        for _ in range(120):
+            try:
+                call(base + "/")
+                break
+            except Exception:
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.5)
+        else:
+            raise AssertionError("the app did not start")
+        assert call(base + "/")[0] == 200, "UI not served"
+
+        boundary = uuid.uuid4().hex
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"tiny.exe\"\r\n"
+                "Content-Type: application/octet-stream\r\n\r\n").encode() + tiny_pe() + f"\r\n--{boundary}--\r\n".encode()
+        status, raw = call(base + "/api/files/upload", body, {"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        assert status == 201, f"upload failed: {status}"
+        aid = json.loads(raw)["analysis_id"]
+
+        for _ in range(60):
+            try:
+                status, raw = call(f"{base}/api/analysis/{aid}/results")
+                break
+            except urllib.error.HTTPError as err:
+                if err.code != 409:
+                    raise
+                time.sleep(1)
+        res = json.loads(raw)
+        assert res["structure"]["machine"], "PE was not parsed"
+        for ep in ("mitre", "yara", "graph", "disasm"):
+            assert call(f"{base}/api/analysis/{aid}/{ep}")[0] == 200, ep
+        assert call(f"{base}/api/reports/{aid}")[0] == 200, "report"
+        print("SMOKE TEST PASSED")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MAMZO</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img src="logo.png" alt="" class="logo">
+  <div class="brand"><b>MAMZO</b><span>Multi-Artifact Malware Zone Observer</span></div>
+  <div class="safe">Static analysis only. Samples are never executed.</div>
+</header>
+<main>
+  <section id="drop" class="drop" tabindex="0">
+    <div class="drop-title">Drop a file to analyze</div>
+    <div class="drop-sub">PE (.exe, .dll) or ZIP, up to 5 GB. Each file opens in its own tab. Nested ZIPs are opened in memory only (members over 50 MB are skipped).</div>
+    <button id="pick" type="button">Choose file</button>
+    <input id="file" type="file" hidden>
+  </section>
+  <div class="bar">
+    <nav id="sessions"></nav>
+    <button id="hist" type="button" class="ghost">History</button>
+    <label class="sw"><input id="mem" type="checkbox" checked> Remember analyses</label>
+    <button id="forget" type="button" class="ghost">Forget memory</button>
+  </div>
+  <section id="history" hidden></section>
+  <div id="status" class="status" hidden></div>
+  <section id="result" hidden>
+    <nav id="tabs"></nav>
+    <div id="panel"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

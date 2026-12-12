@@ -1,0 +1,194 @@
+"""Ecosystem graph (paper phases 2 and 6): nested artifacts as a typed provenance DAG.
+
+Safety rules:
+  * Everything stays in memory. Nothing is written to disk, nothing is executed.
+  * SHA-256 visited set: identical content is analyzed once, so loops cannot repeat.
+  * Depth ceiling (max_depth) and node cap (max_nodes) bound the work: O(|V|+|E|).
+  * Per-member and total byte budgets stop zip bombs. Encrypted members are skipped.
+Risk propagation (gamma) is NOT implemented here: no per-node risk score exists yet.
+"""
+import io
+import mmap
+import zipfile
+from collections import Counter, deque
+
+from app.services.static_analysis import triage
+from app.services.static_analysis.pipeline import analyze_artifact
+from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
+
+MAX_MEMBER_BYTES = 50 * 1024 * 1024
+MAX_TOTAL_BYTES = 200 * 1024 * 1024
+MAX_BEACONS_PER_ARTIFACT = 20
+
+
+def _kind(data: bytes) -> str:
+    fmt = triage.sniff_type(data)["format"]
+    return {"PE": "pe", "ZIP": "zip"}.get(fmt, "file")
+
+
+def _summary(res: dict) -> dict:
+    cats = Counter(i["category"] for i in res["import_indicators"])
+    return {
+        "bits": (res.get("structure") or {}).get("bits"),
+        "import_categories": dict(cats),
+        "packing_indicators": len(res["packing"]["indicators"]),
+        "ioc_counts": {k: len(v) for k, v in res["iocs"].items()},
+    }
+
+
+def _would_cycle(edges: list, source: str, target: str) -> bool:
+    """True if adding source->target closes a loop (path target -> ... -> source exists)."""
+    adj: dict[str, list[str]] = {}
+    for e in edges:
+        adj.setdefault(e["source"], []).append(e["target"])
+    stack, seen = [target], set()
+    while stack:
+        cur = stack.pop()
+        if cur == source:
+            return True
+        if cur in seen:
+            continue
+        seen.add(cur)
+        stack.extend(adj.get(cur, []))
+    return False
+
+
+def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 500) -> dict:
+    nodes: dict[str, dict] = {}
+    edges: list[dict] = []
+    edge_keys: set = set()
+    evidence: list[dict] = []
+    imports_by_node: dict[str, list[str]] = {}
+    truncated: list[dict] = []
+    budget = {"bytes": 0}
+
+    def add_edge(src: str, dst: str, typ: str) -> None:
+        key = (src, dst, typ)
+        if key not in edge_keys:
+            edge_keys.add(key)
+            edges.append({"source": src, "target": dst, "type": typ})
+
+    def note(reason: str, detail: str) -> None:
+        if len(truncated) < 50:
+            truncated.append({"reason": reason, "detail": detail[:200]})
+
+    def add_artifact_evidence(node_id: str, name: str, res: dict) -> None:
+        evidence.append(
+            {
+                "node_id": node_id,
+                "name": name,
+                "sha256": res["triage"]["hashes"]["sha256"],
+                "import_indicators": res["import_indicators"],
+                "packing_indicators": res["packing"]["indicators"],
+                "iocs": res["iocs"],
+            }
+        )
+        imports_by_node[node_id] = [i["dll"].lower() for i in res["imports"]]
+        beacons = (res["iocs"]["urls"] + res["iocs"]["ipv4"])[:MAX_BEACONS_PER_ARTIFACT]
+        for b in beacons:
+            kind = "url" if "://" in b else "ip"
+            bid = f"{kind}:{b[:200]}"
+            if bid not in nodes:
+                if len(nodes) >= max_nodes:
+                    note("node_cap", f"max_nodes={max_nodes} reached; indicator {b[:60]} not added")
+                    continue
+                nodes[bid] = {"id": bid, "label": b[:200], "kind": kind, "depth": None, "size_bytes": None, "summary": None}
+            add_edge(node_id, bid, "NETWORK_BEACON_TO")
+
+    root_sha = root["triage"]["hashes"]["sha256"]
+    root_kind = _kind(root_data)
+    nodes[root_sha] = {
+        "id": root_sha,
+        "label": root["filename"],
+        "kind": root_kind,
+        "depth": 0,
+        "size_bytes": len(root_data),
+        "summary": _summary(root) if root_kind == "pe" else None,
+    }
+    if root_kind == "pe":
+        add_artifact_evidence(root_sha, root["filename"], root)
+
+    queue: deque = deque()
+    if root_kind == "zip":
+        queue.append((root_data, root_sha, 0))
+
+    while queue:
+        data, parent_id, depth = queue.popleft()
+        if depth >= max_depth:
+            note("depth_limit", f"container {nodes[parent_id]['label']} at depth {depth} not opened (max_depth={max_depth})")
+            continue
+        try:
+            z = zipfile.ZipFile(data if isinstance(data, mmap.mmap) else io.BytesIO(data))
+            infos = z.infolist()
+        except (zipfile.BadZipFile, NotImplementedError, ValueError):
+            note("unreadable_zip", nodes[parent_id]["label"])
+            continue
+        with z:
+            for info in infos:
+                if info.is_dir():
+                    continue
+                label = f"{nodes[parent_id]['label']}!{info.filename}"[:255]
+                if info.flag_bits & 0x1:
+                    note("encrypted_member", label)
+                    continue
+                if info.file_size > MAX_MEMBER_BYTES:
+                    note("member_too_large", label)
+                    continue
+                if budget["bytes"] + info.file_size > MAX_TOTAL_BYTES:
+                    note("total_size_budget", f"stopped at {label}")
+                    break
+                with z.open(info) as fh:
+                    blob = fh.read(MAX_MEMBER_BYTES + 1)
+                if len(blob) > MAX_MEMBER_BYTES:
+                    note("member_too_large", label)
+                    continue
+                budget["bytes"] += len(blob)
+                sha = triage.compute_hashes(blob)["sha256"]
+                if sha in nodes:  # visited set: same content seen again, link only
+                    add_edge(sha, parent_id, "EXTRACTED_BY")
+                    continue
+                if len(nodes) >= max_nodes:
+                    note("node_cap", f"max_nodes={max_nodes} reached at {label}")
+                    break
+                kind = _kind(blob)
+                node = {"id": sha, "label": label, "kind": kind, "depth": depth + 1, "size_bytes": len(blob), "summary": None}
+                nodes[sha] = node
+                add_edge(sha, parent_id, "EXTRACTED_BY")
+                if kind == "pe":
+                    res = analyze_artifact(sha, label, "pe", blob)
+                    node["summary"] = _summary(res)
+                    add_artifact_evidence(sha, label, res)
+                elif kind == "zip":
+                    queue.append((blob, sha, depth + 1))
+                else:
+                    strings = extract_strings(blob, 5, 500)
+                    iocs = find_iocs(strings)
+                    if iocs["urls"] or iocs["ipv4"]:
+                        add_artifact_evidence(
+                            sha, label,
+                            {"triage": {"hashes": {"sha256": sha}}, "import_indicators": [], "packing": {"indicators": []},
+                             "iocs": iocs, "imports": []},
+                        )
+
+    # LOADED_BY: an artifact imports a DLL whose name matches another extracted artifact.
+    by_base = {}
+    for nid, n in nodes.items():
+        if n["kind"] == "pe":
+            by_base.setdefault(n["label"].rsplit("!", 1)[-1].rsplit("/", 1)[-1].lower(), nid)
+    for importer, dlls in imports_by_node.items():
+        for dll in set(dlls):
+            target = by_base.get(dll)
+            if target and target != importer and not _would_cycle(edges, target, importer):
+                add_edge(target, importer, "LOADED_BY")
+
+    return {
+        "graph": {
+            "nodes": list(nodes.values()),
+            "edges": edges,
+            "limits": {"max_depth": max_depth, "max_nodes": max_nodes, "max_member_bytes": MAX_MEMBER_BYTES,
+                       "max_total_bytes": MAX_TOTAL_BYTES},
+            "truncated": truncated,
+            "risk_propagation": "not implemented: no per-node risk score yet",
+        },
+        "evidence": evidence,
+    }

@@ -1,0 +1,28 @@
+# Build output
+build/
+dist/
+*.spec
+MAMZO.app/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Local data and secrets
+.env
+*.db
+storage/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Malware samples must never be committed
+test/
+samples/
+*.exe
+*.dll

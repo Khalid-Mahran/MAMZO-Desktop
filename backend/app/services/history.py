@@ -1,0 +1,107 @@
+"""Local history and similarity. Compares a finished analysis with the ones this app saw before.
+
+Honest scope: "seen before" means seen in THIS app's database only. A match is a reason to look
+closer (same file, shared component, same import structure, shared network indicator). It is not
+proof that two files belong to the same attack, and no probability is computed.
+"""
+import json
+import uuid
+
+from sqlalchemy.orm import Session
+
+from app.models.fingerprint import Fingerprint
+from app.models.investigation import Investigation
+from app.services import app_settings
+
+MIN_JACCARD = 0.6
+MIN_IMPORTS = 5  # tiny import sets are too common to say anything
+
+
+def _import_set(result: dict) -> list[str]:
+    out = set()
+    for entry in result.get("imports") or []:
+        dll = (entry.get("dll") or "").lower()
+        for fn in entry.get("functions") or []:
+            out.add(f"{dll}.{fn.lower()}")
+    return sorted(out)
+
+
+def build(result: dict, imphash: str | None) -> dict:
+    nodes = result.get("graph", {}).get("nodes", [])
+    return {
+        "sha256": result["triage"]["hashes"]["sha256"],
+        "imphash": imphash,
+        "imports": _import_set(result),
+        "node_hashes": sorted({n["id"] for n in nodes if n["kind"] in ("pe", "zip", "other") and len(n["id"]) == 64}),
+        "network": sorted({n["label"] for n in nodes if n["kind"] in ("url", "ip")}),
+    }
+
+
+def save(db: Session, analysis_id: uuid.UUID, fp: dict) -> None:
+    if not app_settings.history_enabled():
+        return  # switch is off: nothing is remembered
+    row = db.get(Fingerprint, analysis_id)
+    payload = json.dumps({k: fp[k] for k in ("imports", "node_hashes", "network")})
+    if row is None:
+        db.add(Fingerprint(analysis_id=analysis_id, sha256=fp["sha256"], imphash=fp["imphash"], data_json=payload))
+    else:
+        row.sha256, row.imphash, row.data_json = fp["sha256"], fp["imphash"], payload
+    db.commit()
+
+
+def _jaccard(a: set, b: set) -> float:
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def compare(a: dict, b: dict) -> dict:
+    """Reasons two fingerprints are related. Empty `reasons` means nothing in common that we track."""
+    reasons = []
+    if a["sha256"] == b["sha256"]:
+        reasons.append({"kind": "identical_file", "detail": "Same SHA-256"})
+    shared_nodes = sorted(set(a["node_hashes"]) & set(b["node_hashes"]) - {a["sha256"]})
+    if shared_nodes:
+        reasons.append({"kind": "shared_component", "detail": f"{len(shared_nodes)} file(s) with the same SHA-256 appear in both", "items": shared_nodes[:20]})
+    if a["imphash"] and a["imphash"] == b["imphash"]:
+        reasons.append({"kind": "same_imphash", "detail": f"Same import hash {a['imphash']}"})
+    ia, ib = set(a["imports"]), set(b["imports"])
+    if len(ia) >= MIN_IMPORTS and len(ib) >= MIN_IMPORTS:
+        j = _jaccard(ia, ib)
+        if j >= MIN_JACCARD:
+            reasons.append({"kind": "similar_imports", "detail": f"Import overlap {j:.2f} (Jaccard, threshold {MIN_JACCARD})", "value": round(j, 3)})
+    net = sorted(set(a["network"]) & set(b["network"]))
+    if net:
+        reasons.append({"kind": "shared_network_indicator", "detail": f"{len(net)} URL/IP indicator(s) in both", "items": net[:20]})
+    return {"reasons": reasons}
+
+
+def _load(row: Fingerprint) -> dict:
+    d = json.loads(row.data_json)
+    return {"sha256": row.sha256, "imphash": row.imphash, **d}
+
+
+def find_similar(db: Session, analysis_id: uuid.UUID, limit: int = 20) -> dict:
+    if not app_settings.history_enabled():
+        return {"available": False, "disabled": True, "matches": [], "note": "History is switched off."}
+    me = db.get(Fingerprint, analysis_id)
+    if me is None:
+        return {"available": False, "matches": [], "note": "Run the analysis first."}
+    mine = _load(me)
+    names = {i.id: i for i in db.query(Investigation).all()}
+    matches = []
+    for row in db.query(Fingerprint).filter(Fingerprint.analysis_id != analysis_id).all():
+        res = compare(mine, _load(row))
+        if res["reasons"]:
+            inv = names.get(row.analysis_id)
+            matches.append({
+                "analysis_id": str(row.analysis_id),
+                "filename": inv.filename if inv else None,
+                "analyzed_at": inv.created_at.isoformat() if inv else None,
+                "reasons": res["reasons"],
+            })
+    matches.sort(key=lambda m: -len(m["reasons"]))
+    return {
+        "available": True,
+        "history_size": db.query(Fingerprint).count() - 1,
+        "matches": matches[:limit],
+        "note": "Compared only with analyses saved on this computer. A match is a lead, not proof of the same attack.",
+    }

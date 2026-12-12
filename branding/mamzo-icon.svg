@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a6be0"/>
+      <stop offset="1" stop-color="#0a2358"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#10264f"/>
+      <stop offset="1" stop-color="#06122c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.4" r="0.6">
+      <stop offset="0" stop-color="#7fd0ff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7fd0ff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="clip"><path d="M512 150 L768 246 V520 C768 690 656 806 512 876 C368 806 256 690 256 520 V246 Z"/></clipPath>
+  </defs>
+  <rect x="48" y="48" width="928" height="928" rx="210" fill="url(#bg)"/>
+  <rect x="48" y="48" width="928" height="928" rx="210" fill="none" stroke="#9fd2ff" stroke-opacity="0.45" stroke-width="6"/>
+  <path d="M512 150 L768 246 V520 C768 690 656 806 512 876 C368 806 256 690 256 520 V246 Z" fill="url(#shield)" stroke="#8fd6ff" stroke-width="16" stroke-linejoin="round"/>
+  <g clip-path="url(#clip)">
+    <rect x="256" y="150" width="512" height="730" fill="url(#glow)"/>
+    <g stroke="#1d3d73" stroke-width="3" opacity="0.8">
+      <path d="M256 330H768M256 440H768M256 550H768M256 660H768M256 770H768"/>
+      <path d="M340 150V880M426 150V880M512 150V880M598 150V880M684 150V880"/>
+    </g>
+    <rect x="256" y="468" width="512" height="10" fill="#7fd0ff" opacity="0.55"/>
+  </g>
+  <g stroke="#8fd6ff" stroke-width="14" stroke-linecap="round">
+    <path d="M512 350L396 540"/>
+    <path d="M512 350L628 540"/>
+    <path d="M396 540L512 706"/>
+    <path d="M628 540L512 706"/>
+  </g>
+  <circle cx="512" cy="350" r="52" fill="#7fd0ff"/>
+  <circle cx="512" cy="350" r="22" fill="#06122c"/>
+  <circle cx="396" cy="540" r="38" fill="#3b9cff"/>
+  <circle cx="628" cy="540" r="38" fill="#3b9cff"/>
+  <circle cx="512" cy="706" r="42" fill="#ff5470"/>
+  <circle cx="512" cy="706" r="42" fill="none" stroke="#ffd0d8" stroke-width="6" opacity="0.7"/>
+</svg>

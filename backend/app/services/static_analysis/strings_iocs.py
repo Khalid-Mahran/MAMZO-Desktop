@@ -1,0 +1,62 @@
+"""Step 5 of lecture 4 (Strings and Resources): ASCII/UTF-16 strings and simple IOC patterns."""
+import re
+
+_MAXLEN = 300
+
+
+def extract_strings(data: bytes, min_len: int, cap: int) -> dict:
+    ascii_re = re.compile(rb"[\x20-\x7e]{%d,}" % min_len)
+    utf16_re = re.compile(rb"(?:[\x20-\x7e]\x00){%d,}" % min_len)
+    ascii_all, utf16_all, truncated = [], [], False
+    for m in ascii_re.finditer(data):  # stop at cap + 1: a huge file must not build a huge list
+        if len(ascii_all) > cap:
+            break
+        ascii_all.append(m.group().decode("ascii")[:_MAXLEN])
+    for m in utf16_re.finditer(data):
+        if len(utf16_all) > cap:
+            break
+        utf16_all.append(m.group().decode("utf-16-le")[:_MAXLEN])
+    truncated = len(ascii_all) > cap or len(utf16_all) > cap
+    return {"ascii": ascii_all[:cap], "utf16": utf16_all[:cap], "truncated": truncated}
+
+
+_URL = re.compile(r"https?://[^\s\"'<>\\]{4,200}", re.I)
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,24}")
+_REG = re.compile(
+    r"(?:HKEY_[A-Z_]+|HK(?:LM|CU|CR|U|CC))\\[^\s\"']{3,200}"
+    r"|Software\\Microsoft\\Windows\\CurrentVersion\\Run\w*",
+    re.I,
+)
+_PATH = re.compile(r"\b[A-Za-z]:\\[\w\\.\-$]{3,120}")
+
+
+def _valid_ip(s: str) -> bool:
+    return all(0 <= int(p) <= 255 for p in s.split("."))
+
+
+def _uniq(items, cap=200):
+    seen, out = set(), []
+    for i in items:
+        if i not in seen:
+            seen.add(i)
+            out.append(i)
+    return out[:cap]
+
+
+def find_iocs(strings: dict) -> dict:
+    text = list(strings["ascii"]) + list(strings["utf16"])
+    urls, ips, emails, regs, paths = [], [], [], [], []
+    for s in text:
+        urls += _URL.findall(s)
+        ips += [m for m in _IPV4.findall(s) if _valid_ip(m)]
+        emails += _EMAIL.findall(s)
+        regs += _REG.findall(s)
+        paths += _PATH.findall(s)
+    return {
+        "urls": _uniq(urls),
+        "ipv4": _uniq(ips),
+        "emails": _uniq(emails),
+        "registry_keys": _uniq(regs),
+        "file_paths": _uniq(paths),
+    }

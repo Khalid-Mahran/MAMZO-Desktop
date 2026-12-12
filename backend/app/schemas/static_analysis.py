@@ -1,0 +1,182 @@
+"""Response shapes for the static analysis endpoints (see docs/api-contract.md, proposed additions)."""
+from typing import Optional
+
+from pydantic import BaseModel
+
+
+class Hashes(BaseModel):
+    md5: str
+    sha1: str
+    sha256: str
+
+
+class FileType(BaseModel):
+    format: str
+    description: str
+    magic_bytes: str
+
+
+class Triage(BaseModel):
+    size_bytes: int
+    hashes: Hashes
+    file_type: FileType
+
+
+class Section(BaseModel):
+    name: str
+    virtual_address: str
+    virtual_size: int
+    raw_size: int
+    entropy: float
+    characteristics: str
+    executable: bool
+    writable: bool
+    high_entropy: bool
+    packer_name_match: bool
+
+
+class Structure(BaseModel):
+    parse_error: Optional[str] = None
+    bits: Optional[int] = None
+    machine: Optional[str] = None
+    is_dll: Optional[bool] = None
+    timestamp_raw: Optional[int] = None
+    timestamp_utc: Optional[str] = None
+    entry_point_rva: Optional[str] = None
+    image_base: Optional[str] = None
+    subsystem: Optional[str] = None
+    number_of_sections: Optional[int] = None
+    sections: list[Section] = []
+
+
+class ImportEntry(BaseModel):
+    dll: str
+    functions: list[str]
+
+
+class ImportIndicator(BaseModel):
+    dll: str
+    function: str
+    category: str
+    note: str
+
+
+class ArchiveEntry(BaseModel):
+    name: str
+    size: int
+    compressed_size: int
+    encrypted: bool
+
+
+class ArchiveIndicator(BaseModel):
+    type: str
+    detail: str
+
+
+class Archive(BaseModel):
+    parse_error: Optional[str] = None
+    entry_count: Optional[int] = None
+    total_uncompressed_bytes: Optional[int] = None
+    compression_ratio: Optional[float] = None
+    entries: list[ArchiveEntry] = []
+    indicators: list[ArchiveIndicator] = []
+
+
+class PackingIndicator(BaseModel):
+    type: str
+    section: Optional[str] = None
+    detail: str
+
+
+class Packing(BaseModel):
+    overall_entropy: float
+    indicators: list[PackingIndicator]
+    assessment: str
+
+
+class Strings(BaseModel):
+    ascii: list[str]
+    utf16: list[str]
+    truncated: bool
+
+
+class IOCs(BaseModel):
+    urls: list[str]
+    ipv4: list[str]
+    emails: list[str]
+    registry_keys: list[str]
+    file_paths: list[str]
+
+
+class GraphNode(BaseModel):
+    id: str
+    label: str
+    kind: str
+    depth: Optional[int] = None
+    size_bytes: Optional[int] = None
+    summary: Optional[dict] = None
+
+
+class GraphEdge(BaseModel):
+    source: str
+    target: str
+    type: str
+
+
+class Graph(BaseModel):
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+    limits: dict
+    truncated: list[dict]
+    risk_propagation: str
+
+
+class HeuristicHit(BaseModel):
+    rule_id: str
+    name: str
+    strength: str
+    techniques: list[str]
+    evidence: list[dict]
+
+
+class MitreTechnique(BaseModel):
+    technique_id: str
+    name: str
+    rules: list[str]
+    evidence_count: int
+    basis: str
+
+
+class YaraRule(BaseModel):
+    artifact: str
+    sha256: str
+    rule: str
+
+
+class YaraOut(BaseModel):
+    rules: list[YaraRule]
+    note: str
+
+
+class StaticResultOut(BaseModel):
+    analysis_id: str
+    filename: str
+    analyzed_at: str
+    detected_type: str
+    triage: Triage
+    structure: Optional[Structure] = None
+    imports: list[ImportEntry]
+    import_indicators: list[ImportIndicator]
+    exports: list[str]
+    archive: Optional[Archive] = None
+    packing: Packing
+    strings: Strings
+    iocs: IOCs
+    coverage: dict[str, str]
+    limitations: list[str]
+    schema_version: int
+    graph: Graph
+    heuristics: list[HeuristicHit]
+    mitre: list[MitreTechnique]
+    risk: dict
+    yara: YaraOut

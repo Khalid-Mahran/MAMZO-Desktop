@@ -1,0 +1,123 @@
+"""Static analysis pipeline. Reads bytes only; it never executes, loads or imports the sample.
+
+Coverage follows the 8 steps of lecture 4 (Steps of Static Analysis).
+"""
+from datetime import datetime, timezone
+
+import pefile
+
+from app.services.static_analysis import archive, packing, pe_parse, strings_iocs, triage
+
+MIN_STRING_LEN = 5
+MAX_STRINGS = 5000
+
+LIMITATIONS = [
+    "Static analysis only: the sample is never executed.",
+    "Structure and imports are parsed for PE files only; ZIP files are listed, not extracted.",
+    "Import and IOC findings are indicators for the analyst, not a verdict.",
+    "No disassembly, no antivirus lookup, no YARA, no ML scoring yet.",
+]
+
+COVERAGE = {
+    "1_preparation": "outside this API: isolated VM + snapshot",
+    "2_initial_triage": "implemented (hashes, file type)",
+    "3_structural_analysis": "implemented for PE",
+    "4_import_and_api_analysis": "implemented for PE",
+    "5_strings_and_resources": "strings and IOCs implemented; resources not implemented",
+    "6_code_level_insights": "not implemented (needs a disassembler)",
+    "7_packing_and_entropy": "implemented (entropy, UPX section names)",
+    "8_documentation_and_reporting": "implemented (reports endpoint, lecture 3 form)",
+}
+
+
+def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: bytes) -> dict:
+    """Base analysis of ONE file (no nesting, no graph)."""
+    file_type = triage.sniff_type(data)
+    structure, imports, exports, indicators, arch = None, [], [], [], None
+
+    if detected_type == "pe":
+        try:
+            pe = pe_parse.load(data)
+            try:
+                structure = pe_parse.describe_structure(pe)
+                imports = pe_parse.list_imports(pe)
+                exports = pe_parse.list_exports(pe)
+                indicators = pe_parse.import_indicators(imports)
+                file_type["description"] = f"PE{structure['bits'] or '?'} executable (Windows)"
+            finally:
+                pe.close()
+        except pefile.PEFormatError as exc:
+            structure = {"parse_error": str(exc)}
+    elif detected_type == "zip":
+        file_type = {**file_type, "format": "ZIP"}
+        arch = archive.list_zip(data)
+
+    # ZIP members are compressed, so strings from the container itself would be noise.
+    strings = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, MAX_STRINGS)
+    return {
+        "analysis_id": analysis_id,
+        "filename": filename,
+        "analyzed_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "detected_type": detected_type,
+        "triage": {"size_bytes": len(data), "hashes": triage.compute_hashes(data), "file_type": file_type},
+        "structure": structure,
+        "imports": imports,
+        "import_indicators": indicators,
+        "exports": exports,
+        "archive": arch,
+        "packing": packing.assess(data, structure),
+        "strings": strings,
+        "iocs": strings_iocs.find_iocs(strings),
+        "coverage": COVERAGE,
+        "limitations": LIMITATIONS,
+    }
+
+
+SCHEMA_VERSION = 2
+
+
+def analyze(
+    analysis_id: str,
+    filename: str,
+    detected_type: str,
+    data: bytes,
+    max_depth: int = 10,
+    max_nodes: int = 500,
+) -> dict:
+    """Full ecosystem analysis: root file + safely listed nested artifacts + graph + rules."""
+    from app.services.static_analysis import ecosystem, rules, yara_gen
+
+    result = analyze_artifact(analysis_id, filename, detected_type, data)
+    eco = ecosystem.build(result, data, max_depth=max_depth, max_nodes=max_nodes)
+    hits = rules.evaluate(eco["evidence"])
+    result.update(
+        {
+            "schema_version": SCHEMA_VERSION,
+            "graph": eco["graph"],
+            "heuristics": hits["heuristics"],
+            "mitre": hits["mitre"],
+            "risk": rules.risk_terms(hits["heuristics"]),
+            "yara": yara_gen.generate(eco["evidence"]),
+        }
+    )
+    result["coverage"] = {**COVERAGE, **EXTRA_COVERAGE}
+    result["limitations"] = LIMITATIONS_V2
+    return result
+
+
+EXTRA_COVERAGE = {
+    "ecosystem_graph": "implemented (in-memory ZIP extraction, SHA-256 visited set, depth and node caps)",
+    "mitre_mapping": "implemented as indicator mapping from imports/strings (not observed behavior)",
+    "yara_generation": "implemented (rule from imports/strings of each PE artifact)",
+    "ml_classifier": "not implemented (needs a labeled dataset, e.g. EMBER)",
+    "shap_explainability": "not implemented (depends on the ML classifier)",
+    "disassembly": "not implemented",
+    "risk_score": "not computed (ML term and heuristic weights are not defined yet)",
+}
+
+LIMITATIONS_V2 = [
+    "Static analysis only: no sample is executed, and nested files are processed in memory only.",
+    "Only ZIP containers are opened. PyInstaller, UPX unpacking and other formats are not extracted.",
+    "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
+    "No ML score, no SHAP, no disassembly, no antivirus or threat-intelligence lookup.",
+]

@@ -1,0 +1,103 @@
+"""Named heuristic rules and MITRE ATT&CK mapping (paper phase 9, rule-based part only).
+
+Every hit lists its evidence. Mapping is from import and string INDICATORS, not from observed
+behavior. No numeric score is produced: the paper's weights (c1..c6) and the ML term are not
+defined in the project documents we have, so we do not invent them.
+"""
+
+TECHNIQUES = {
+    "T1055": "Process Injection",
+    "T1622": "Debugger Evasion",
+    "T1027": "Obfuscated Files or Information",
+    "T1027.002": "Obfuscated Files or Information: Software Packing",
+    "T1027.007": "Obfuscated Files or Information: Dynamic API Resolution",
+    "T1071.001": "Application Layer Protocol: Web Protocols",
+    "T1105": "Ingress Tool Transfer",
+    "T1112": "Modify Registry",
+    "T1547.001": "Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder",
+    "T1106": "Native API",
+}
+
+
+def _funcs(art: dict, category: str) -> set:
+    return {i["function"] for i in art["import_indicators"] if i["category"] == category}
+
+
+def _hit(rule_id, name, strength, techniques, evidence):
+    return {"rule_id": rule_id, "name": name, "strength": strength, "techniques": techniques, "evidence": evidence}
+
+
+def evaluate(artifacts: list) -> dict:
+    heuristics = []
+    for art in artifacts:
+        who = art["name"]
+
+        inj = _funcs(art, "process_injection")
+        if inj:
+            heuristics.append(_hit("H-INJECT", "Process injection APIs", "strong" if len(inj) >= 2 else "weak",
+                                   ["T1055"], [{"artifact": who, "detail": ", ".join(sorted(inj))}]))
+        ana = _funcs(art, "anti_analysis")
+        if ana:
+            heuristics.append(_hit("H-ANTIDEBUG", "Debugger check API", "weak", ["T1622"],
+                                   [{"artifact": who, "detail": ", ".join(sorted(ana))}]))
+        dyn = _funcs(art, "dynamic_api_resolution")
+        if dyn:
+            heuristics.append(_hit("H-DYNAPI", "Runtime API resolution", "strong" if len(dyn) >= 2 else "weak",
+                                   ["T1027.007"], [{"artifact": who, "detail": ", ".join(sorted(dyn))}]))
+        net = _funcs(art, "network")
+        if net:
+            techs = ["T1071.001"] + (["T1105"] if any(f.startswith("URLDownloadToFile") for f in net) else [])
+            heuristics.append(_hit("H-NETWORK", "Network APIs", "weak", techs,
+                                   [{"artifact": who, "detail": ", ".join(sorted(net))}]))
+        pex = _funcs(art, "process_execution")
+        if pex:
+            heuristics.append(_hit("H-EXEC", "Process execution APIs", "weak", ["T1106"],
+                                   [{"artifact": who, "detail": ", ".join(sorted(pex))}]))
+
+        reg_api = _funcs(art, "registry_modification")
+        run_keys = [k for k in art["iocs"].get("registry_keys", []) if "\\run" in k.lower()]
+        if reg_api and run_keys:
+            heuristics.append(_hit("H-PERSIST", "Registry write plus Run key string", "strong", ["T1112", "T1547.001"],
+                                   [{"artifact": who, "detail": f"{', '.join(sorted(reg_api))}; {run_keys[0][:120]}"}]))
+        elif reg_api:
+            heuristics.append(_hit("H-REGWRITE", "Registry write API", "weak", ["T1112"],
+                                   [{"artifact": who, "detail": ", ".join(sorted(reg_api))}]))
+        elif run_keys:
+            heuristics.append(_hit("H-RUNKEY", "Run key string", "weak", ["T1547.001"],
+                                   [{"artifact": who, "detail": run_keys[0][:120]}]))
+
+        pk = art["packing_indicators"]
+        names = [p for p in pk if p["type"] == "packer_section_name"]
+        if names:
+            heuristics.append(_hit("H-PACKER", "UPX-style section name", "strong", ["T1027.002"],
+                                   [{"artifact": who, "detail": p.get("section", "")} for p in names]))
+        elif pk:
+            heuristics.append(_hit("H-ENTROPY", "High-entropy section", "weak", ["T1027"],
+                                   [{"artifact": who, "detail": p.get("section", "")} for p in pk]))
+
+    mitre: dict[str, dict] = {}
+    for h in heuristics:
+        for t in h["techniques"]:
+            m = mitre.setdefault(t, {"technique_id": t, "name": TECHNIQUES[t], "rules": [], "evidence_count": 0,
+                                     "basis": "import/string indicator, not observed behavior"})
+            if h["rule_id"] not in m["rules"]:
+                m["rules"].append(h["rule_id"])
+            m["evidence_count"] += len(h["evidence"])
+    return {"heuristics": heuristics, "mitre": sorted(mitre.values(), key=lambda m: m["technique_id"])}
+
+
+def risk_terms(heuristics: list) -> dict:
+    """The paper's consensus terms, reported separately. Only the heuristic term has data."""
+    return {
+        "score": None,
+        "reason": "not computed: ML term, heuristic weights and threat-intel are not defined yet",
+        "terms": {
+            "ml_probability": None,
+            "heuristic_hits": {
+                "strong": sum(1 for h in heuristics if h["strength"] == "strong"),
+                "weak": sum(1 for h in heuristics if h["strength"] == "weak"),
+            },
+            "threat_intel_boost": None,
+            "trust_penalty": None,
+        },
+    }
