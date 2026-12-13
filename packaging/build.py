@@ -41,6 +41,7 @@ def main() -> None:
         "--add-data", f"{ROOT / 'desktop' / 'ui'}{SEP}desktop/ui",
         "--collect-all", "capstone",
         "--collect-submodules", "uvicorn",
+        "--collect-all", "mcp_types",
         "--hidden-import", "app.main",
         "--distpath", str(DIST), "--workpath", str(ROOT / "build"), "--specpath", str(ROOT / "build"),
     ]

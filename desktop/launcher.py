@@ -127,7 +127,23 @@ def show_native_window(port: int) -> bool:
         return False
 
 
+def run_mcp() -> None:
+    """`MAMZO --mcp`: speak the Model Context Protocol on stdin/stdout so an AI client (for example Claude Desktop)
+    can use MAMZO. stdout carries the protocol, so nothing else may print there. Read-only, nothing is executed."""
+    prepare_environment()
+    if sys.stdin is None or getattr(sys.stdout, "name", None) == os.devnull:
+        # The windowed Windows build has no console pipes, so the protocol cannot run there.
+        (DATA / "mcp-error.txt").write_text("MAMZO --mcp needs a console. Run it from source: python desktop/launcher.py --mcp\n")
+        sys.exit(2)
+    from app.mcp_server import main as mcp_main
+
+    mcp_main()
+
+
 def main() -> None:
+    if "--mcp" in sys.argv[1:]:
+        run_mcp()
+        return
     prepare_environment()
     server, port = start_server()
     url = f"http://127.0.0.1:{port}/"

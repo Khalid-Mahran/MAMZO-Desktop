@@ -51,6 +51,32 @@ free API key for **VirusTotal** and/or **Hybrid Analysis**. Then each analysis g
 file's SHA-256 hash and shows what those services already know. Only the hash is sent, never the file, and the keys stay in
 your own data folder. Results come from those services and are shown as theirs; MAMZO adds no score of its own.
 
+## Use MAMZO from an AI assistant (MCP)
+
+MAMZO can act as an [MCP](https://modelcontextprotocol.io) server, so an AI assistant that supports MCP (Claude Desktop, Claude Code and others) can
+analyze a sample for you and read the results, instead of you copying text into a chat. The AI client starts MAMZO itself with `--mcp`.
+
+**Add it (macOS and Linux):**
+
+- Claude Code: `claude mcp add mamzo -- /Applications/MAMZO.app/Contents/MacOS/MAMZO --mcp`
+- Claude Desktop: in `claude_desktop_config.json` add
+  ```json
+  { "mcpServers": { "mamzo": { "command": "/Applications/MAMZO.app/Contents/MacOS/MAMZO", "args": ["--mcp"] } } }
+  ```
+  On Linux use the path of the unpacked `MAMZO/MAMZO` file. Restart the client, then ask it to call `mamzo_info`.
+
+**Windows:** the packaged Windows app has no console, so `--mcp` does not work there. From source it does: `python desktop/launcher.py --mcp`.
+
+**What the AI can and cannot do**
+
+- It can analyze a file only if it is inside an allowed folder (default: the `samples` folder inside your MAMZO data folder, see the table below). Add folders with the `MAMZO_MCP_DIRS` environment variable (`:` separated, `;` on Windows). A path outside them, or a symlink leading out, is refused.
+- It can also read analyses you already made in the MAMZO window (`list_analyses`).
+- Tools are read-only: `mamzo_info`, `analyze_file`, `list_analyses`, `get_summary`, `get_section`, `get_report`, `disassemble_entry_point`, `find_similar`.
+- No sample is executed. There are no online lookups and no API keys in this mode.
+- Strings and names that come from a sample are untrusted data; every result carries a warning, but treat it like any file you open: a hostile sample can try to talk to the AI.
+- Results are capped in size and long lists are paged, so one result cannot flood the AI's context.
+- Your samples' content goes to the AI service you use, as text from the results. Do not analyze files you are not allowed to share.
+
 ## What it does not do
 
 It gives evidence, not a verdict: there is no "malware / clean" score and no machine-learning model.

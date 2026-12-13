@@ -42,6 +42,32 @@ def call(url, data=None, headers=None):
         return r.status, r.read()
 
 
+def mcp_check(exe: str, home: str) -> None:
+    """`exe --mcp` must speak MCP over stdio: list the tools, analyze a file in the allowed folder, refuse one outside it."""
+    import asyncio
+
+    from mcp.client import Client
+    from mcp.client.stdio import StdioServerParameters
+
+    allowed, outside = os.path.join(home, "mcp_allowed"), os.path.join(home, "mcp_outside")
+    for d in (allowed, outside):
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "tiny.exe"), "wb") as f:
+            f.write(tiny_pe())
+    env = dict(os.environ, HOME=home, XDG_DATA_HOME=home, APPDATA=home, MAMZO_MCP_DIRS=allowed)
+
+    async def run():
+        async with Client(StdioServerParameters(command=exe, args=["--mcp"], env=env)) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            assert {"mamzo_info", "analyze_file", "get_section", "get_report"} <= names, names
+            good = await c.call_tool("analyze_file", {"path": os.path.join(allowed, "tiny.exe")})
+            assert not good.is_error and '"file_type"' in good.content[0].text, good.content
+            bad = await c.call_tool("analyze_file", {"path": os.path.join(outside, "tiny.exe")})
+            assert bad.is_error and "outside the folders" in bad.content[0].text, bad.content
+
+    asyncio.run(asyncio.wait_for(run(), 120))
+
+
 def main(exe: str) -> None:
     home = tempfile.mkdtemp()
     with socket.socket() as sock:
@@ -97,6 +123,11 @@ def main(exe: str) -> None:
         assert call(f"{base}/api/reports/{aid}")[0] == 200, "report"
         status, raw = call(f"{base}/api/reports/{aid}?format=docx")
         assert status == 200 and raw[:2] == b"PK", "Word report (python-docx must be bundled)"
+        if sys.platform.startswith("win"):
+            print("MCP check skipped: the windowed Windows build has no console for stdio")
+        else:
+            mcp_check(exe, home)
+            print("MCP server OK (stdio)")
         print("SMOKE TEST PASSED")
     finally:
         proc.terminate()

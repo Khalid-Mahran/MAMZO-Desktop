@@ -10,3 +10,4 @@ pywebview; sys_platform != "linux"
 capstone==5.0.9
 certifi
 python-docx==1.2.0
+mcp==2.3.0
