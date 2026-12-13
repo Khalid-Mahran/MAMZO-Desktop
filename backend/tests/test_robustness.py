@@ -140,7 +140,8 @@ def test_result_is_written_atomically(tmp_path):
     item = sample_item(tmp_path, tiny_pe())
     analysis_runner.get_or_run(Db(), item)
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
-    assert oct(analysis_runner._result_path(item).stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # Windows has no POSIX permission bits; the data folder is per-user there
+        assert oct(analysis_runner._result_path(item).stat().st_mode & 0o777) == "0o600"
 
 
 def test_a_second_request_for_a_running_analysis_gets_409(tmp_path):

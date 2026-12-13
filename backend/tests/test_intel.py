@@ -74,7 +74,8 @@ def test_offline(monkeypatch):
 def test_key_file_private_and_hidden():
     intel.set_key("virustotal", "abcd1234efgh")
     p = intel._path()
-    assert oct(p.stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # Windows has no POSIX permission bits; the data folder is per-user there
+        assert oct(p.stat().st_mode & 0o777) == "0o600"
     info = intel.key_info("virustotal")
     assert info == {"configured": True, "hint": "…efgh", "name": "VirusTotal", "enabled": True}
     assert "abcd1234efgh" not in str(info)
