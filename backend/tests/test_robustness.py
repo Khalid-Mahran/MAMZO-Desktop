@@ -397,6 +397,47 @@ def test_upload_with_password_end_to_end(tmp_path, monkeypatch):
     app.dependency_overrides.pop(get_db, None)
 
 
+def test_experiment_report_for_several_samples(tmp_path, monkeypatch):
+    import io as _io
+
+    from docx import Document
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.database import Base, get_db
+    from app.main import app
+    from app.models import fingerprint, investigation  # noqa: F401
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'exp.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    maker = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    def db_for_test():
+        db = maker()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = db_for_test
+    monkeypatch.setenv("MAMZO_TOKEN", "t-exp")
+    c = TestClient(app, base_url="http://127.0.0.1", headers={"X-MAMZO-Token": "t-exp"})
+    ids = []
+    for n, extra in enumerate((b"", b"A" * 40)):
+        r = c.post("/api/files/upload", files={"file": (f"s{n}.exe", tiny_pe() + extra)})
+        assert r.status_code == 201
+        ids.append(r.json()["analysis_id"])
+    g = c.get("/api/reports/experiment", params={"ids": ",".join(ids), "title": "Lab 3"})
+    assert g.status_code == 200 and g.content[:2] == b"PK"
+    text = "\n".join(p.text for p in Document(_io.BytesIO(g.content)).paragraphs) + "".join(
+        cell.text for t in Document(_io.BytesIO(g.content)).tables for row in t.rows for cell in row.cells)
+    assert "Lab 3" in text and "s0.exe" in text and "s1.exe" in text and "no sample was executed" in text
+    assert c.get("/api/reports/experiment", params={"ids": "nope"}).status_code == 400
+    assert c.get("/api/reports/experiment", params={"ids": ""}).status_code == 400
+    app.dependency_overrides.pop(get_db, None)
+
+
 def test_non_host_addresses_are_not_indicators():
     from app.services.static_analysis.strings_iocs import find_iocs
 

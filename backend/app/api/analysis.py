@@ -54,6 +54,24 @@ def get_yara(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
     return _result_for(db, analysis_id)[1]["yara"]
 
 
+@router.get("/reports/experiment")
+def experiment_report(ids: str, title: str = "Static analysis experiment", db: Session = Depends(get_db)):
+    """One Word document for several already-analyzed samples (lab write-up)."""
+    try:
+        wanted = [uuid.UUID(x) for x in ids.split(",") if x.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="ids must be a comma-separated list of analysis ids")
+    if not 1 <= len(wanted) <= 50:
+        raise HTTPException(status_code=400, detail="give between 1 and 50 analysis ids")
+    items = []
+    for a in wanted:
+        item, result = _result_for(db, a)
+        items.append((item.filename, result))
+    body = report_docx.build_experiment(items, title[:120])
+    return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": 'attachment; filename="mamzo_experiment.docx"'})
+
+
 @router.get("/reports/{analysis_id}")
 def get_report(analysis_id: uuid.UUID, format: str = "json", db: Session = Depends(get_db)):
     if format not in ("json", "markdown", "docx"):

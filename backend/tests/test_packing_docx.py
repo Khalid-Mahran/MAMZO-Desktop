@@ -139,3 +139,26 @@ def test_word_report_is_a_valid_docx_and_survives_hostile_text():
         xml = z.read("word/document.xml").decode("utf-8")
     assert st["triage"]["hashes"]["sha256"] in xml
     assert "\x00" not in xml and "\x07" not in xml
+
+
+def test_pyinstaller_scripts_read_in_memory_and_iocs_merged():
+    import zlib
+    code = b"\xe3" + b"\x00" * 8 + b"z" + bytes([35]) + b"http://evil-c2.example.net/gate.php" + b"z" + bytes([12]) + b"192.168.77.5" + b"\x00"
+    blob = zlib.compress(code)
+    payload = blob
+    name = b"app\x00".ljust(16, b"\x00")
+    toc = struct.pack("!I", 4 + 14 + len(name)) + struct.pack("!IIIBc", 0, len(blob), len(code), 1, b"s") + name
+    toc_off = len(payload)
+    pkg_len = len(payload) + len(toc) + 88
+    cookie = struct.pack("!8sIIII", packing.PYI_MAGIC, pkg_len, toc_off, len(toc), 311) + b"python311.dll".ljust(64, b"\x00")
+    st = analyze_pe(tiny_pe() + payload + toc + cookie)
+    ct = st["packing"]["pyinstaller"]["content"]
+    sc = [x for x in ct["scripts"] if x["name"] == "app"][0]
+    assert "http://evil-c2.example.net/gate.php" in sc["iocs"]["urls"] and "192.168.77.5" in sc["iocs"]["ipv4"]
+    assert "http://evil-c2.example.net/gate.php" in st["iocs"]["urls"]
+
+
+def test_pyinstaller_bad_or_oversized_entries_never_crash():
+    st = analyze_pe(tiny_pe() + fake_pyinstaller_archive())  # entries claim 10 compressed bytes of zeros: not zlib
+    ct = st["packing"]["pyinstaller"].get("content")
+    assert ct is None or all("could not be decompressed" in n or "skipped" in n for n in ct["notes"])

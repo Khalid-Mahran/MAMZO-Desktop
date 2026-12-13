@@ -114,7 +114,9 @@ def _pyi_summary(pyi: dict | None):
         return arc["parse_error"]
     return {"entry_count": arc["entry_count"], "python_library": arc.get("python_library"),
             "scripts": [e["name"] for e in arc["entries"] if e["type"] == "script"],
-            "note": "listed from the archive table of contents; nothing was extracted"}
+            "app_scripts": [{"name": x["name"], "urls": x["iocs"]["urls"][:20], "ipv4": x["iocs"]["ipv4"][:20]}
+                            for x in ((pyi.get("content") or {}).get("scripts", [])) if x["type"] == "script" and not x["runtime_hook"]],
+            "note": "read in memory from the archive; nothing was written to disk or run. Indicators from the app's own scripts are merged into the IOC list; the library archive is not."}
 
 
 def to_markdown(rep: dict) -> str:

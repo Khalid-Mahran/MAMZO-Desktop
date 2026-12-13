@@ -119,8 +119,15 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
         _table(doc, ["Type", "Section", "Detail"], [[i["type"], i.get("section") or "", i["detail"]] for i in pk["indicators"]])
     arc = (pk.get("pyinstaller") or {}).get("archive")
     if arc and arc.get("entries"):
-        doc.add_heading("PyInstaller archive contents (listed, not extracted)", 2)
+        doc.add_heading("PyInstaller archive contents (read in memory, not run)", 2)
         _table(doc, ["Name", "Type", "Size"], [[e["name"], e["type"], e["size"]] for e in arc["entries"]], limit=100)
+        ct = (pk["pyinstaller"].get("content") or {})
+        rows = [[x["name"], ", ".join(x["iocs"]["urls"][:5]), ", ".join(x["iocs"]["ipv4"][:5])]
+                for x in ct.get("scripts", []) if x["type"] == "script" and not x["runtime_hook"]]
+        if rows:
+            doc.add_heading("Indicators in the app's own scripts", 2)
+            _table(doc, ["Script", "URLs", "IPv4"], rows, limit=50)
+            doc.add_paragraph("Read in memory only; nothing was written to disk or run. Library-archive noise is not merged.")
 
     doc.add_heading("4. Imports", 1)
     doc.add_heading("API indicators", 2)
@@ -161,6 +168,44 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     _bullets(doc, st["limitations"])
     doc.add_paragraph("Recommended next steps: " + " ".join(rep["sections"]["8_conclusion"]["recommendations"]))
 
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysis experiment") -> bytes:
+    """One Word document for a set of samples (lab write-up). items = [(filename, analysis result)]."""
+    doc = Document()
+    doc.core_properties.title = clean(title, 120)
+    doc.core_properties.author = "MAMZO"
+    doc.add_heading(clean(title, 120), 0)
+    p = doc.add_paragraph()
+    r = p.add_run("Static analysis only: no sample was executed. Findings are indicators, not a verdict.")
+    r.italic = True
+    r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
+    doc.add_heading("1. Samples", 1)
+    rows = []
+    for name, st in items:
+        tri, hits = st["triage"], st["risk"]["terms"]["heuristic_hits"]
+        sg = ((st.get("structure") or {}).get("signature")) or {}
+        sig = "none" if not sg.get("present") else (sg.get("verification") or {}).get("integrity", "present")
+        pk = sorted({(i.get("packer") or i.get("type")) for i in st["packing"]["indicators"]})
+        rows.append([name, tri["file_type"]["format"], tri["hashes"]["sha256"], tri["size_bytes"],
+                     f"{hits['strong']} / {hits['weak']}", ", ".join(pk) or "none", sig])
+    _table(doc, ["File", "Type", "SHA-256", "Bytes", "Strong / weak hits", "Packing", "Signature"], rows, limit=200)
+    doc.add_heading("2. Per-sample findings", 1)
+    for n, (name, st) in enumerate(items, 1):
+        doc.add_heading(f"2.{n} {clean(name, 80)}", 2)
+        _kv(doc, [("MD5", st["triage"]["hashes"]["md5"]), ("SHA-256", st["triage"]["hashes"]["sha256"]),
+                  ("Entropy", st["packing"]["overall_entropy"]), ("Packing", st["packing"]["assessment"])])
+        if st.get("mitre"):
+            _table(doc, ["ATT&CK", "Name", "Evidence"], [[m["technique_id"], m["name"], m.get("evidence", "")] for m in st["mitre"]], limit=40)
+        else:
+            doc.add_paragraph("No ATT&CK techniques mapped from the indicators.")
+        iocs = st["iocs"]
+        doc.add_paragraph("IOCs: " + "; ".join(f"{k} {len(v)}" for k, v in iocs.items() if v) if any(iocs.values()) else "IOCs: none found.")
+    doc.add_heading("3. Limitations", 1)
+    _bullets(doc, list(items[0][1].get("limitations", [])) if items else [])
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()

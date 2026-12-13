@@ -183,7 +183,10 @@ function drawBatch(rows) {
   const view = data.map((r, i) => r.map((c, j) => (j === 8 ? (rows[i].idx != null ? h("button", { class: "ghost", onclick: () => show(rows[i].idx) }, "Open") : c) : c)));
   box.hidden = false;
   box.replaceChildren(h("h3", {}, `Batch results (${rows.length} files)`),
-    h("div", { class: "row" }, saver("mamzo_batch.csv", csv), h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Hide")),
+    h("div", { class: "row" }, saver("mamzo_batch.csv", csv),
+      ...(rows.some((r) => r.idx != null) ? [h("button", { class: "ghost", onclick: () => saveDocx("/api/reports/experiment?ids=" + rows.filter((r) => r.idx != null).map((r) => SESSIONS[r.idx].id).join(",").slice(0, 8000),
+        "mamzo_experiment.docx", "Building the experiment report…") }, "Experiment report (.docx)")] : []),
+      h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Hide")),
     table(head, view),
     h("div", { class: "note" }, "Hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
 }
@@ -258,12 +261,21 @@ function Similar() {
   return out;
 }
 
+function PyiScripts(ct) {
+  const rows = ((ct && ct.scripts) || []).filter((x) => x.type === "script" && !x.runtime_hook && (x.iocs.urls.length || x.iocs.ipv4.length));
+  if (!rows.length) return [];
+  return [h("h3", {}, "Indicators in the app's own scripts"),
+    table(["Script", "URLs", "IPv4"], rows.map((x) => [x.name, x.iocs.urls.slice(0, 5).join(", "), x.iocs.ipv4.slice(0, 5).join(", ")])),
+    h("div", { class: "note" }, "Read in memory only. Also added to the IOC list. The library archive is not merged (documentation URLs).")];
+}
+
 function PyiContents(pk) {
   const arc = pk.pyinstaller && pk.pyinstaller.archive;
   if (!arc || !arc.entries || !arc.entries.length) return [];
-  return [h("h3", {}, `PyInstaller archive (${arc.entry_count} entries, listed only, nothing extracted)`),
+  return [h("h3", {}, `PyInstaller archive (${arc.entry_count} entries, read in memory, nothing written or run)`),
     table(["Name", "Type", "Size"], arc.entries.map((e) => [e.name, e.type, fmtBytes(e.size)])),
-    ...(arc.truncated ? [h("div", { class: "note" }, "List shortened.")] : [])];
+    ...(arc.truncated ? [h("div", { class: "note" }, "List shortened.")] : []),
+    ...PyiScripts(pk.pyinstaller.content)];
 }
 
 function Overview() {
@@ -615,27 +627,29 @@ function HybridAnalysis() {
   return [...head, h("div", { class: cls }, HA.message || "Failed."), HA.link ? kv([["Hybrid Analysis page", HA.link]]) : null, again].filter(Boolean);
 }
 
+async function saveDocx(url, name, busy) {
+  status(busy);
+  let r;
+  try { r = await fetch(url); } catch { r = null; }
+  if (!r || !r.ok) return status("Could not build the Word file" + (r ? ": " + await detail(r) : "."), true);
+  const blob = await r.blob();
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.save_b64) {
+    const b64 = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+    const out = await window.pywebview.api.save_b64(name, b64);
+    status(out.saved ? "Saved to " + out.path : "");
+  } else {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    status("Downloaded " + name);
+  }
+}
+
 function wordButton() {
-  return h("button", { class: "ghost", onclick: async () => {
-    const name = `mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.docx`;
-    status("Building the Word report…");
-    let r;
-    try { r = await fetch(`/api/reports/${SESSIONS[CUR].id}?format=docx`); } catch { r = null; }
-    if (!r || !r.ok) return status("Could not build the Word report" + (r ? ": " + await detail(r) : "."), true);
-    const blob = await r.blob();
-    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_b64) {
-      const b64 = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
-      const out = await window.pywebview.api.save_b64(name, b64);
-      status(out.saved ? "Saved to " + out.path : "");
-    } else {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      status("Downloaded " + name);
-    }
-  } }, "Save as Word (.docx)");
+  return h("button", { class: "ghost", onclick: () => saveDocx(`/api/reports/${SESSIONS[CUR].id}?format=docx`,
+    `mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.docx`, "Building the Word report…") }, "Save as Word (.docx)");
 }
 
 function Report() {

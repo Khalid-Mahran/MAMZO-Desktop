@@ -55,6 +55,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
 
     # ZIP members are compressed, so strings from the container itself would be noise.
     strings = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, MAX_STRINGS)
+    pk = packing.assess(data, structure)
     return {
         "analysis_id": analysis_id,
         "filename": filename,
@@ -67,9 +68,9 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "exports": exports,
         "archive": arch,
         "resources": resources,
-        "packing": packing.assess(data, structure),
+        "packing": pk,
         "strings": strings,
-        "iocs": strings_iocs.find_iocs(strings),
+        "iocs": packing.merge_script_iocs(strings_iocs.find_iocs(strings), pk),
         "coverage": COVERAGE,
         "limitations": LIMITATIONS,
     }
@@ -116,7 +117,7 @@ EXTRA_COVERAGE = {
     "shap_explainability": "not implemented (depends on the ML classifier)",
     "disassembly": "entry-point listing only (Capstone), no control-flow graph",
     "authenticode": "offline check: does the signature fit this file, who signed it. Certificate chain, revocation and timestamp are not checked",
-    "pyinstaller_upx": "detected from markers; PyInstaller contents are listed, nothing is extracted or unpacked",
+    "pyinstaller_upx": "detected from markers; PyInstaller scripts are decompressed in memory only (size-limited): nothing is written to disk, imported or run",
     "risk_score": "not computed (ML term and heuristic weights are not defined yet)",
 }
 

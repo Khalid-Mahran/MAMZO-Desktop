@@ -32,7 +32,8 @@ User manual (v0.2.1) with real screenshots: download and install on macOS, Windo
 
 ## What it does
 
-- **Overview:** hashes, file type, size, entropy of the whole file, packing indicators (UPX and PyInstaller markers, section names of ASPack, MPRESS, VMProtect, Themida, PECompact, Petite, NsPack and Enigma; the PyInstaller contents are listed, nothing is extracted).
+- **Experiment report:** after analyzing several files at once, "Experiment report (.docx)" writes one Word file for the whole set (table of samples, per-sample ATT&CK and IOC counts, limitations) for a lab write-up.
+- **Overview:** hashes, file type, size, entropy of the whole file, packing indicators (UPX and PyInstaller markers, section names of ASPack, MPRESS, VMProtect, Themida, PECompact, Petite, NsPack and Enigma; the PyInstaller scripts and library archive are read in memory with size limits: nothing is written to disk, imported or run).
 - **Structure and Imports:** PE headers and sections, overlay, resources with entropy, the digital signature: who signed it and whether it fits this exact file (checked offline; the signer is **not** checked against a trust store), imported DLLs and functions, a watch-list of suspicious APIs.
 - **Strings and IOCs:** URLs, IP addresses and other indicators. Values that are never real hosts (0.0.0.0, netmasks, 1.0.0.0) are left out.
 - **ZIP files:** opens nested archives and analyzes each member. For a password-protected ZIP (most malware archives, often `infected`) type the password in the box under the drop zone; it is used in memory only and never saved. Only the classic ZIP encryption is supported, not AES.

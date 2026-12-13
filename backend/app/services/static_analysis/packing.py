@@ -2,10 +2,14 @@
 
 Besides entropy and section names it looks for two common packers/bundlers by their own markers:
 UPX (magic and banner) and PyInstaller (archive cookie and bootloader strings). The PyInstaller table of
-contents is READ and listed, but nothing is extracted, decompressed or run.
+contents is listed, and the scripts and library archive inside are decompressed IN MEMORY (with size limits) to read
+their strings and indicators. Nothing is written to disk, imported, unmarshalled or run.
 """
+import re
 import struct
+import zlib
 
+from app.services.static_analysis import strings_iocs
 from app.services.static_analysis.entropy import is_sampled, shannon
 
 UPX_MAGIC = b"UPX!"
@@ -16,6 +20,12 @@ PYI_BOOTLOADER_MARKERS = (b"pyi-runtime-tmpdir", b"_MEIPASS2", b"PYINSTALLER_RES
 HEAD_SCAN = 16 * 1024 * 1024   # markers inside the program itself are near the start of the file
 TAIL_SCAN = 4 * 1024 * 1024    # the PyInstaller cookie sits at the very end of the archive
 MAX_TOC_ENTRIES = 5000
+CONTENT_BUDGET = 64 * 1024 * 1024   # total bytes decompressed per sample
+ENTRY_CAP = 16 * 1024 * 1024        # per script / archive
+PYZ_MEMBER_CAP = 4 * 1024 * 1024
+MAX_PYZ_MEMBERS = 3000
+STR_MIN = 6
+_ZLIB_HEAD = re.compile(rb"\x78[\x01\x5e\x9c\xda]")
 LIST_LIMIT = 300
 TYPE_NAMES = {"b": "binary", "z": "pyz archive", "Z": "pyz archive", "m": "python module", "M": "python package",
               "s": "script", "x": "data", "d": "dependency", "o": "runtime option", "l": "zlib library"}
@@ -60,7 +70,7 @@ def _read_pyi_toc(data, pos: int, size: int) -> dict:
         info["parse_error"] = "archive header points outside the file"
         return info
     toc = bytes(data[toc_start:toc_start + toc_len])
-    off, count, entries = 0, 0, []
+    off, count, entries, raw = 0, 0, [], []
     while off + 18 <= len(toc) and count < MAX_TOC_ENTRIES:
         (esize,) = struct.unpack_from("!I", toc, off)
         if esize < 18 or off + esize > len(toc):
@@ -69,14 +79,137 @@ def _read_pyi_toc(data, pos: int, size: int) -> dict:
         _pos, cmp_size, raw_size, flag, typ = struct.unpack_from("!IIIBc", toc, off + 4)
         name = toc[off + 18:off + esize].split(b"\x00")[0].decode("utf-8", "replace")
         count += 1
+        raw.append((_pos, cmp_size, raw_size, flag, typ.decode("latin-1"), name))
         if len(entries) < LIST_LIMIT:
             t = typ.decode("latin-1")
             entries.append({"name": name, "type": TYPE_NAMES.get(t, t), "size": raw_size, "compressed": bool(flag)})
         off += esize
     info["entry_count"] = count
     info["entries"] = entries
+    info["_raw"], info["_pkg_start"] = raw, pkg_start
     info["truncated"] = count > len(entries) or count >= MAX_TOC_ENTRIES
     return info
+
+
+_SHORT_STR = re.compile(rb"[\x7a\x5a\xfa\xda]([\x06-\xff])")                       # marshal short ASCII: type byte, 1-byte length
+_LONG_STR = re.compile(rb"[\x61\x41\xe1\xc1\x75\x74\xf5\xf4]([\x00-\xff][\x00-\xff])\x00\x00")  # ASCII/UTF-8: type byte, 4-byte length
+
+
+def marshal_strings(blob: bytes, min_len: int = STR_MIN, cap: int = 400) -> dict:
+    """String constants of a marshalled code object, read as plain bytes (the data is never unmarshalled or run).
+    Knowing the length prefix means no stray type byte is glued to the end of a string."""
+    found, pos, n = [], 0, len(blob)
+    while pos < n and len(found) <= cap:
+        a, b = _SHORT_STR.search(blob, pos), _LONG_STR.search(blob, pos)
+        cands = []
+        if a:
+            cands.append((a.start(), 1, blob[a.start() + 1]))
+        if b:
+            cands.append((b.start(), 4, int.from_bytes(b.group(1), "little")))
+        if not cands:
+            break
+        at, head, ln = min(cands)
+        body = blob[at + 1 + head:at + 1 + head + ln]
+        if ln >= min_len and len(body) == ln and all(32 <= c < 127 or c >= 128 for c in body) and body.isascii() is not None:
+            try:
+                text = body.decode("utf-8")
+            except UnicodeDecodeError:
+                text = None
+            if text and text.isprintable():
+                found.append(text[:300])
+                pos = at + 1 + head + ln
+                continue
+        pos = at + 1
+    if not found:  # not marshal data after all: plain printable runs
+        return strings_iocs.extract_strings(blob, min_len, cap)
+    return {"ascii": found[:cap], "utf16": [], "truncated": len(found) > cap}
+
+
+def _inflate(blob: bytes, cap: int) -> tuple[bytes | None, int]:
+    """One zlib stream, at most `cap` bytes out. Returns (bytes or None, input bytes used)."""
+    d = zlib.decompressobj()
+    try:
+        out = d.decompress(blob, cap)
+    except zlib.error:
+        return None, 0
+    if not d.eof and len(out) < cap:  # cut-off stream
+        return None, 0
+    return out, len(blob) - len(d.unused_data)
+
+
+def _merge_iocs(into: dict, new: dict, cap: int = 200) -> None:
+    for k, vals in new.items():
+        cur = into.setdefault(k, [])
+        for v in vals:
+            if v not in cur and len(cur) < cap:
+                cur.append(v)
+
+
+def _read_content(data, pkg_start: int, raw: list) -> dict:
+    """Strings and indicators from the scripts and the library archive, decompressed in memory only."""
+    budget, scripts, notes = CONTENT_BUDGET, [], []
+    pyz = {"archives": 0, "members": 0, "iocs": {}}
+    total = 0
+    for pos, cmp_size, raw_size, flag, typ, name in raw:
+        if typ not in ("s", "m", "M", "z", "Z"):
+            continue  # binaries and data files are not opened
+        if budget <= 0:
+            notes.append("size budget used up: the remaining entries were not read")
+            break
+        start = pkg_start + pos
+        if cmp_size <= 0 or start < 0 or start + cmp_size > len(data) or cmp_size > ENTRY_CAP:
+            notes.append(f"{name}: skipped (outside the file or too large)")
+            continue
+        blob = bytes(data[start:start + cmp_size])
+        if flag:
+            blob, _used = _inflate(blob, min(ENTRY_CAP, budget))
+            if blob is None:
+                notes.append(f"{name}: could not be decompressed")
+                continue
+        budget -= len(blob)
+        total += len(blob)
+        if typ in ("s", "m", "M"):
+            strs = marshal_strings(blob, STR_MIN, 400)
+            scripts.append({"name": name, "type": TYPE_NAMES.get(typ, typ), "size": len(blob),
+                            "runtime_hook": name.startswith("pyi"),
+                            "strings_sample": [x for x in strs["ascii"] if len(x) >= 8][:40],
+                            "iocs": strings_iocs.find_iocs(strs)})
+        else:
+            pyz["archives"] += 1
+            pos2 = 0
+            while pyz["members"] < MAX_PYZ_MEMBERS and budget > 0:
+                m = _ZLIB_HEAD.search(blob, pos2)
+                if m is None:
+                    break
+                out, used = _inflate(blob[m.start():m.start() + PYZ_MEMBER_CAP], min(PYZ_MEMBER_CAP, budget))
+                if out is None or used == 0:
+                    pos2 = m.start() + 1
+                    continue
+                pos2 = m.start() + used
+                pyz["members"] += 1
+                budget -= len(out)
+                total += len(out)
+                _merge_iocs(pyz["iocs"], strings_iocs.find_iocs(marshal_strings(out, STR_MIN, 200)))
+    return {"decompressed_bytes": total, "scripts": scripts[:50], "pyz": pyz, "notes": notes[:20],
+            "note": ("Read in memory only: nothing was written to disk, imported or run. The library archive (pyz) holds the program's own "
+                     "modules together with Python's standard library, so expect noise such as documentation URLs there.")}
+
+
+def merge_script_iocs(iocs: dict, pk: dict) -> dict:
+    """Add indicators found in the app's own scripts (not PyInstaller hooks, not the library archive) to the sample's IOCs."""
+    content = ((pk.get("pyinstaller") or {}).get("content")) or {}
+    added = {}
+    for sc in content.get("scripts", []):
+        if sc["runtime_hook"] or sc["type"] != "script":
+            continue
+        for k, vals in sc["iocs"].items():
+            for v in vals:
+                if v not in iocs.get(k, []) and len(iocs.get(k, [])) < 200:
+                    iocs.setdefault(k, []).append(v)
+                    added.setdefault(k, []).append(v)
+    if content:
+        content["merged_into_iocs"] = added
+    return iocs
 
 
 def _find_pyinstaller(data) -> dict | None:
@@ -89,6 +222,8 @@ def _find_pyinstaller(data) -> dict | None:
     if cookie is not None:
         try:
             out["archive"] = _read_pyi_toc(data, *cookie)
+            raw, pkg_start = out["archive"].pop("_raw", []), out["archive"].pop("_pkg_start", 0)
+            out["content"] = _read_content(data, pkg_start, raw) if raw else None
         except (struct.error, ValueError):
             out["archive"] = {"parse_error": "archive header could not be read", "entries": [], "entry_count": 0}
     return out
@@ -140,7 +275,7 @@ def assess(data: bytes, structure: dict | None) -> dict:
         if pyi["cookie_found"] and arc.get("entry_count"):
             detail = (f"PyInstaller archive found: {arc['entry_count']} entries listed"
                       + (f", Python library {arc['python_library']}" if arc.get("python_library") else "")
-                      + ". Contents are listed only, not extracted. Many legitimate programs use PyInstaller")
+                      + ". Contents were read in memory only, never run. Many legitimate programs use PyInstaller")
         elif pyi["cookie_found"]:
             detail = "PyInstaller archive marker found but its table of contents could not be read"
         else:
