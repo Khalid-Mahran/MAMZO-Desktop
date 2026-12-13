@@ -83,12 +83,13 @@ def analyze(
     data: bytes,
     max_depth: int = 10,
     max_nodes: int = 500,
+    zip_password: bytes | None = None,
 ) -> dict:
     """Full ecosystem analysis: root file + safely listed nested artifacts + graph + rules."""
     from app.services.static_analysis import ecosystem, rules, yara_gen
 
     result = analyze_artifact(analysis_id, filename, detected_type, data)
-    eco = ecosystem.build(result, data, max_depth=max_depth, max_nodes=max_nodes)
+    eco = ecosystem.build(result, data, max_depth=max_depth, max_nodes=max_nodes, password=zip_password)
     hits = rules.evaluate(eco["evidence"])
     result.update(
         {

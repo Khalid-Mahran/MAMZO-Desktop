@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models.investigation import Investigation
 from app.core.config import settings
-from app.services import history
+from app.services import history, zip_password
 from app.services.static_analysis.pipeline import SCHEMA_VERSION, analyze
 
 RESULT_SUFFIX = ".static.json"
@@ -98,6 +98,7 @@ def _run(db: Session, item: Investigation) -> dict:
             result = analyze(
                 str(item.id), item.filename, item.detected_type, data,
                 max_depth=settings.max_extraction_depth, max_nodes=settings.max_graph_nodes,
+                zip_password=zip_password.get_password(item.id),
             )
         _write_cached(item, result)
     except FileNotFoundError:

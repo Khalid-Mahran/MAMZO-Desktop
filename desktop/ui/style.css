@@ -69,3 +69,5 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .nodepanel td,.nodepanel th{padding:5px 8px}
 
 .nodepanel .mono{word-break:break-all}
+
+.zpw{margin-top:14px;color:var(--mut);font-size:12px}.zpw input{background:var(--panel2);border:1px solid var(--line);color:var(--fg,#dbe7ff);border-radius:8px;padding:5px 9px;margin-left:6px;width:150px}

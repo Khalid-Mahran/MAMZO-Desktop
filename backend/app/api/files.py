@@ -2,13 +2,14 @@
 import os
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.investigation import Investigation
 from app.schemas.investigation import InvestigationOut
+from app.services import zip_password
 from app.services.quarantine import store_upload
 from app.services.validation import ValidationError, sanitize_filename
 
@@ -16,7 +17,7 @@ router = APIRouter()
 
 
 @router.post("/files/upload", response_model=InvestigationOut, status_code=201)
-def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db)):
+def upload_file(file: UploadFile = File(...), zip_pw: str | None = Form(None, alias="zip_password"), db: Session = Depends(get_db)):
     try:
         safe_name = sanitize_filename(file.filename)
         stored = store_upload(
@@ -40,6 +41,8 @@ def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db)):
         db.rollback()
         os.unlink(stored.stored_path)  # no orphan files if the DB write fails
         raise
+    if zip_pw and item.detected_type == "zip":
+        zip_password.set_password(item.id, zip_pw)  # memory only, never stored
     return item
 
 

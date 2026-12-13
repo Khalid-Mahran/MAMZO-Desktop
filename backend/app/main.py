@@ -9,7 +9,7 @@ from app.api import analysis, files, health, history, intel
 app = FastAPI(
     title="MAMZO API",
     description="Multi-Artifact Malware Zone Observer",
-    version="0.1.0",
+    version="0.2.1",
 )
 
 app.add_middleware(

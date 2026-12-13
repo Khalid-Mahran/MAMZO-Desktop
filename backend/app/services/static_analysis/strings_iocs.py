@@ -31,8 +31,23 @@ _REG = re.compile(
 _PATH = re.compile(r"\b[A-Za-z]:\\[\w\\.\-$]{3,120}")
 
 
+_MASK_OCTETS = {0, 128, 192, 224, 240, 248, 252, 254, 255}
+
+
 def _valid_ip(s: str) -> bool:
-    return all(0 <= int(p) <= 255 for p in s.split("."))
+    """A real host address: four octets 0-255, and not a value that is never a host.
+
+    Dropped on purpose: 0.0.0.0, the broadcast address, netmasks (255.255.255.0 ...) and "x.0.0.0" (a version
+    number or network address such as 1.0.0.0). These are common constants inside programs, not servers.
+    """
+    parts = [int(p) for p in s.split(".")]
+    if not all(0 <= p <= 255 for p in parts):
+        return False
+    if parts[0] == 0 or parts[1:] == [0, 0, 0] or parts == [255, 255, 255, 255]:
+        return False
+    if all(p in _MASK_OCTETS for p in parts) and parts == sorted(parts, reverse=True):
+        return False
+    return True
 
 
 def _uniq(items, cap=200):

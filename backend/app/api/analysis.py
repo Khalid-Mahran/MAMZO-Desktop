@@ -16,6 +16,7 @@ from app.services.static_analysis import ecosystem, rules
 from app.services.static_analysis.disasm import disassemble_entry
 from app.services.static_analysis.pipeline import analyze_artifact
 from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
+from app.services import zip_password
 from app.services.static_analysis.zipio import open_zip
 
 router = APIRouter()
@@ -82,8 +83,9 @@ def get_disasm(analysis_id: uuid.UUID, member: str | None = None, db: Session = 
                         raise HTTPException(status_code=404, detail="Member not found in archive")
                     if info.file_size > 50 * 1024 * 1024:
                         raise HTTPException(status_code=413, detail="Member too large")
+                    pw = zip_password.get_password(analysis_id)
                     try:
-                        data = z.read(info)
+                        data = z.read(info, pwd=pw if info.flag_bits & 0x1 else None)
                     except ecosystem.MEMBER_ERRORS:
                         raise HTTPException(status_code=422, detail="This member is damaged, encrypted or uses an unsupported compression")
             try:
@@ -107,7 +109,7 @@ def get_node(analysis_id: uuid.UUID, sha256: str, db: Session = Depends(get_db))
         return out
     try:
         with _open_sample(item.stored_path) as data:
-            blob = data if sha256 == result["triage"]["hashes"]["sha256"] else ecosystem.find_member(data, sha256)
+            blob = data if sha256 == result["triage"]["hashes"]["sha256"] else ecosystem.find_member(data, sha256, password=zip_password.get_password(analysis_id))
             if blob is None:
                 raise HTTPException(status_code=404, detail="Could not extract this file from the archive")
             return _node_details(out, node, sha256, blob)

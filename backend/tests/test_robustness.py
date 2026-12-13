@@ -322,3 +322,83 @@ def test_the_mmap_adapter_behaves_like_a_file(tmp_path):
         assert fh.read() == b"89" and fh.read(5) == b""
         fh.seek(4)
         assert fh.read(2) == b"45"
+
+
+# ---- encrypted ZIP with a password, and addresses that are never hosts ----
+def _encrypted_zip(tmp_path, password="infected"):
+    import shutil
+    import subprocess
+    if shutil.which("zip") is None:
+        pytest.skip("the `zip` tool is needed to build a ZipCrypto archive")
+    work = tmp_path / "enc"
+    work.mkdir()
+    (work / "inner.exe").write_bytes(tiny_pe())
+    out = tmp_path / "enc.zip"
+    subprocess.run(["zip", "-q", "-j", "-P", password, str(out), str(work / "inner.exe")], check=True)
+    return out.read_bytes()
+
+
+def test_encrypted_zip_without_password_is_noted(tmp_path):
+    res = analyze("a", "enc.zip", "zip", _encrypted_zip(tmp_path))
+    assert any(t["reason"] == "encrypted_member" for t in res["graph"]["truncated"])
+    assert len(res["graph"]["nodes"]) == 1
+
+
+def test_encrypted_zip_with_password_is_opened(tmp_path):
+    res = analyze("a", "enc.zip", "zip", _encrypted_zip(tmp_path), zip_password=b"infected")
+    assert any(n["kind"] == "pe" for n in res["graph"]["nodes"]) and not res["graph"]["truncated"]
+
+
+def test_wrong_password_is_reported_not_fatal(tmp_path):
+    res = analyze("a", "enc.zip", "zip", _encrypted_zip(tmp_path), zip_password=b"nope")
+    assert any(t["reason"] in ("wrong_password", "unreadable_member") for t in res["graph"]["truncated"])
+    assert len(res["graph"]["nodes"]) == 1
+
+
+def test_find_member_uses_the_password(tmp_path):
+    data = _encrypted_zip(tmp_path)
+    res = analyze("a", "enc.zip", "zip", data, zip_password=b"infected")
+    pe = next(n for n in res["graph"]["nodes"] if n["kind"] == "pe")
+    assert ecosystem.find_member(data, pe["id"]) is None
+    assert ecosystem.find_member(data, pe["id"], password=b"infected") is not None
+
+
+def test_upload_with_password_end_to_end(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.database import Base, get_db
+    from app.main import app
+    from app.models import fingerprint, investigation  # noqa: F401  (registers the models)
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'e2e.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    maker = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+    def db_for_test():
+        db = maker()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = db_for_test
+    monkeypatch.setenv("MAMZO_TOKEN", "t-pw")
+    c = TestClient(app, base_url="http://127.0.0.1", headers={"X-MAMZO-Token": "t-pw"})
+    r = c.post("/api/files/upload", files={"file": ("enc.zip", _encrypted_zip(tmp_path))}, data={"zip_password": "infected"})
+    assert r.status_code == 201
+    aid = r.json()["analysis_id"]
+    g = c.get(f"/api/analysis/{aid}/results")
+    assert g.status_code == 200
+    assert any(n["kind"] == "pe" for n in g.json()["graph"]["nodes"])
+    assert "infected" not in g.text and "infected" not in r.text  # the password is never echoed back
+    app.dependency_overrides.pop(get_db, None)
+
+
+def test_non_host_addresses_are_not_indicators():
+    from app.services.static_analysis.strings_iocs import find_iocs
+
+    s = {"ascii": ["0.0.0.0", "255.255.255.0", "255.255.255.255", "1.0.0.0", "255.0.0.0", "8.8.8.8", "192.168.1.10", "10.0.0.1"], "utf16": []}
+    assert find_iocs(s)["ipv4"] == ["8.8.8.8", "192.168.1.10", "10.0.0.1"]

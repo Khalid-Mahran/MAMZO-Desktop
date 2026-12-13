@@ -83,6 +83,8 @@ function upload(file) {
     xhr.onerror = () => reject(new Error("Request failed"));
     const fd = new FormData();
     fd.append("file", file);
+    const pw = document.getElementById("zippw");
+    if (pw && pw.value) { fd.append("zip_password", pw.value); pw.value = ""; }  // sent once, kept in server memory only
     xhr.send(fd);
   });
 }
@@ -284,7 +286,7 @@ function Graph() {
   const kids = {}, hasParent = new Set();
   g.edges.forEach((e) => {
     if (!ids.has(e.source) || !ids.has(e.target) || e.source === e.target) return;
-    // EXTRACTED_BY and LOADED_BY point from the inner item to its container/importer; NETWORK_BEACON_TO points from the file to what it contacts.
+    // EXTRACTED_BY and LOADED_BY point from the inner item to its container/importer; NETWORK_BEACON_TO points from the file to a URL/IP string found inside it.
     const [parent, child] = e.type === "EXTRACTED_BY" || e.type === "LOADED_BY" ? [e.target, e.source] : [e.source, e.target];
     (kids[parent] = kids[parent] || []).push(child);
     hasParent.add(child);
@@ -309,10 +311,10 @@ function Graph() {
   g.edges.forEach((e) => {
     const a = pos[e.source], b = pos[e.target];
     if (!a || !b) return;
-    const color = e.type === "NETWORK_BEACON_TO" ? "#ff5470" : e.type === "LOADED_BY" ? "#4cd7a0" : "#4aa8ff";
+    const color = e.type === "NETWORK_BEACON_TO" ? "#a99bd6" : e.type === "LOADED_BY" ? "#4cd7a0" : "#4aa8ff";
     const mx = (a.x + b.x) / 2;
-    const path = svg("path", { d: `M${a.x} ${a.y} C${mx} ${a.y} ${mx} ${b.y} ${b.x} ${b.y}`, fill: "none", stroke: color, "stroke-width": 2, opacity: 0.8 });
-    path.append(svg("title", {}, e.type));
+    const path = svg("path", { d: `M${a.x} ${a.y} C${mx} ${a.y} ${mx} ${b.y} ${b.x} ${b.y}`, fill: "none", stroke: color, "stroke-width": 2, opacity: 0.8, ...(e.type === "NETWORK_BEACON_TO" ? { "stroke-dasharray": "5 4" } : {}) });
+    path.append(svg("title", {}, e.type === "NETWORK_BEACON_TO" ? "string found in the file (not proof of contact)" : e.type));
     root.append(path);
   });
   const nameOf = (n) => (n.kind === "url" || n.kind === "ip" ? n.label : n.label.split(/[!/\\]/).pop() || n.label);
@@ -338,7 +340,7 @@ function Graph() {
     dot(LEVEL_COLOR.high, "PE: strong rule fired"), dot(LEVEL_COLOR.medium, "PE: weak rules only"), dot(LEVEL_COLOR.low, "PE: no rule fired (not proof of safety)"),
     dot(KIND_COLOR.zip, "ZIP"), dot(KIND_COLOR.file, "other file"), dot(KIND_COLOR.url, "URL / IP"),
     h("span", {}, "Thick ring = VirusTotal / Hybrid Analysis result for a file you checked (red flagged, orange suspicious, green nothing flagged)."),
-    h("span", {}, "Blue edge: found inside. Green: loaded by. Red: contacts."));
+    h("span", {}, "Blue edge: found inside. Green: loaded by. Dashed violet: a URL/IP string found in the file (not proof it ever contacts it)."));
   const sel = mine.SEL ? g.nodes.find((n) => n.id === mine.SEL) : null;
   if (sel) { root.style.width = Math.round(W * 0.8) + "px"; root.style.height = Math.round(H * 0.8) + "px"; }  // keep text readable; the box scrolls
   const box = h("div", { class: "graphbox" }, root);

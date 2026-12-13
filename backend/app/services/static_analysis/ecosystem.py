@@ -55,7 +55,7 @@ def _would_cycle(edges: list, source: str, target: str) -> bool:
     return False
 
 
-def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 500) -> dict:
+def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 500, password: bytes | None = None) -> dict:
     nodes: dict[str, dict] = {}
     edges: list[dict] = []
     edge_keys: set = set()
@@ -130,7 +130,11 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                 if info.is_dir():
                     continue
                 label = f"{nodes[parent_id]['label']}!{info.filename}"[:255]
-                if info.flag_bits & 0x1:
+                encrypted = bool(info.flag_bits & 0x1)
+                if encrypted and info.compress_type == 99:
+                    note("aes_encryption_not_supported", label)
+                    continue
+                if encrypted and not password:
                     note("encrypted_member", label)
                     continue
                 if info.file_size > MAX_MEMBER_BYTES:
@@ -140,10 +144,11 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                     note("total_size_budget", f"stopped at {label}")
                     break
                 try:
-                    with z.open(info) as fh:
+                    with z.open(info, pwd=password if encrypted else None) as fh:
                         blob = fh.read(MAX_MEMBER_BYTES + 1)
-                except MEMBER_ERRORS:  # one damaged member must not cancel the analysis of the others
-                    note("unreadable_member", label)
+                except MEMBER_ERRORS as exc:  # one damaged member must not cancel the analysis of the others
+                    wrong = encrypted and (isinstance(exc, RuntimeError) or "CRC" in str(exc))
+                    note("wrong_password" if wrong else "unreadable_member", label)
                     continue
                 if len(blob) > MAX_MEMBER_BYTES:
                     note("member_too_large", label)
@@ -212,7 +217,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
     }
 
 
-def find_member(source, target_sha256: str, max_depth: int = 10):
+def find_member(source, target_sha256: str, max_depth: int = 10, password: bytes | None = None):
     """Return the bytes of the nested file with this SHA-256, or None. In memory only; same size and depth limits as build().
 
     `source` is a binary file object (or bytes) holding the top-level ZIP.
@@ -230,12 +235,13 @@ def find_member(source, target_sha256: str, max_depth: int = 10):
             continue
         with z:
             for info in infos:
-                if info.is_dir() or info.flag_bits & 0x1 or info.file_size > MAX_MEMBER_BYTES:
+                encrypted = bool(info.flag_bits & 0x1)
+                if info.is_dir() or info.file_size > MAX_MEMBER_BYTES or (encrypted and (not password or info.compress_type == 99)):
                     continue
                 if total + info.file_size > MAX_TOTAL_BYTES:
                     return None
                 try:
-                    with z.open(info) as fh:
+                    with z.open(info, pwd=password if encrypted else None) as fh:
                         blob = fh.read(MAX_MEMBER_BYTES + 1)
                 except MEMBER_ERRORS:
                     continue

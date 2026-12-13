@@ -34,8 +34,8 @@ A step-by-step manual with annotated screenshots and the code behind every part:
 
 - **Overview:** hashes, file type, size, entropy of the whole file, packing indicators.
 - **Structure and Imports:** PE headers and sections, imported DLLs and functions, a watch-list of suspicious APIs.
-- **Strings and IOCs:** URLs, IP addresses and other indicators.
-- **ZIP files:** opens nested archives and analyzes each member.
+- **Strings and IOCs:** URLs, IP addresses and other indicators. Values that are never real hosts (0.0.0.0, netmasks, 1.0.0.0) are left out.
+- **ZIP files:** opens nested archives and analyzes each member. For a password-protected ZIP (most malware archives, often `infected`) type the password in the box under the drop zone; it is used in memory only and never saved. Only the classic ZIP encryption is supported, not AES.
 - **Graph:** interactive map of how the files, URLs and indicators in an archive relate to each other. Click a node for its details.
 - **Disassembly:** x86/x64 listing from the entry point.
 - **ATT&CK and YARA:** technique hints from the evidence and a draft YARA rule you can save.
@@ -77,7 +77,7 @@ pip install pyinstaller
 python packaging/build.py           # build the app for your OS into dist/
 ```
 
-Pushing a tag such as `v0.2.0` makes GitHub Actions build the macOS, Windows and Linux apps,
+Pushing a tag such as `v0.2.1` makes GitHub Actions build the macOS, Windows and Linux apps,
 smoke-test each one and attach them to a release.
 
 ## Security notes
