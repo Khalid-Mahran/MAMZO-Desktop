@@ -27,7 +27,7 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 4. Use **Save…** on the YARA and Report tabs to export a rule, a Markdown report or the full JSON.
 5. **History** lists past analyses; **Remember analyses** switches that memory on or off.
 
-A step-by-step manual with annotated screenshots and the code behind every part:
+User manual (v0.2.1) with real screenshots: download and install on macOS, Windows and Linux, how to analyze a file, how to read every tab, and how to get the VirusTotal and Hybrid Analysis keys:
 [`docs/MAMZO_User_Manual.pdf`](docs/MAMZO_User_Manual.pdf) (also as [PowerPoint](docs/MAMZO_User_Manual.pptx)).
 
 ## What it does
