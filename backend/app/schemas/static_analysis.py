@@ -115,6 +115,8 @@ class GraphNode(BaseModel):
     depth: Optional[int] = None
     size_bytes: Optional[int] = None
     summary: Optional[dict] = None
+    rules: Optional[dict] = None
+    level: Optional[str] = None
 
 
 class GraphEdge(BaseModel):

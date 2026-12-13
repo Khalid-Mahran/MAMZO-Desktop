@@ -41,3 +41,31 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .sess .x{padding:0 8px}
 .sw{color:var(--mut);font-size:13px;display:flex;gap:6px;align-items:center}
 #history{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px;max-height:300px;overflow:auto}
+
+.net{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
+.net .dot{background:#6b7a96;margin:0}.net.on .dot{background:var(--ok)}.net.off .dot{background:#6b7a96}
+#services{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:10px}
+#services input[type=password],#services input[type=text]{background:#050e1f;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;min-width:320px;font-family:ui-monospace,Menlo,monospace}
+.good{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+
+#services select{background:#050e1f;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px}
+#services .svcrow{align-items:center;gap:10px;margin:6px 0}
+#services .svcrow input[type=text]{min-width:180px}
+
+.graphwrap{display:block}
+.graphwrap.with{display:grid;grid-template-columns:minmax(0,1fr) 500px;gap:12px;align-items:start}
+.graphbox{overflow:auto;max-height:74vh}
+.nodepanel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;max-height:74vh;overflow:auto;position:sticky;top:8px}
+.nodepanel h4{margin:14px 0 6px;font-size:13px;color:var(--muted,#8a96ad);text-transform:uppercase;letter-spacing:.05em}
+.nodepanel pre.code{white-space:pre;overflow:auto;font-size:12px}
+.lvl{padding:6px 10px;border-radius:8px;margin:8px 0;font-size:13px}
+.lvl.high{background:#ff547022;border:1px solid #ff5470}
+.lvl.medium{background:#ff9a3c22;border:1px solid #ff9a3c}
+.lvl.low{background:#4cd7a022;border:1px solid #4cd7a0}
+@media (max-width:1000px){.graphwrap.with{grid-template-columns:1fr}.nodepanel{position:static}}
+
+.nodepanel table{font-size:12px}
+.nodepanel th,.nodepanel .tag{white-space:nowrap}
+.nodepanel td,.nodepanel th{padding:5px 8px}
+
+.nodepanel .mono{word-break:break-all}

@@ -7,6 +7,7 @@ import contextlib
 import json
 import mmap
 import os
+import threading
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -44,15 +45,52 @@ def _result_path(item: Investigation) -> Path:
     return Path(item.stored_path + RESULT_SUFFIX)
 
 
-def get_or_run(db: Session, item: Investigation) -> dict:
-    cached = _result_path(item)
-    if item.status == "completed" and cached.exists():
-        stored = json.loads(cached.read_text(encoding="utf-8"))
-        if stored.get("schema_version") == SCHEMA_VERSION:
-            return stored
-    if item.status == "running":
-        raise AnalysisError(409, "Analysis already running")
+_running: set = set()  # analyses running in THIS process; the database status alone can be stale after a crash
+_guard = threading.Lock()
 
+
+def _read_cached(item: Investigation):
+    """The cached result, or None if it is missing, damaged (for example cut short by a crash) or from an older schema."""
+    try:
+        stored = json.loads(_result_path(item).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return stored if isinstance(stored, dict) and stored.get("schema_version") == SCHEMA_VERSION else None
+
+
+def _write_cached(item: Investigation, result: dict) -> None:
+    """Write next to the sample, then rename: a crash can never leave a half-written result behind."""
+    path = _result_path(item)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump(result, out, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def get_or_run(db: Session, item: Investigation) -> dict:
+    if item.status == "completed":
+        cached = _read_cached(item)
+        if cached is not None:
+            return cached
+    key = str(item.id)
+    with _guard:
+        if key in _running:
+            raise AnalysisError(409, "Analysis already running")
+        _running.add(key)
+    try:
+        db.refresh(item)
+        if item.status == "completed":  # another request finished it while this one waited for the slot
+            cached = _read_cached(item)
+            if cached is not None:
+                return cached
+        return _run(db, item)
+    finally:
+        with _guard:
+            _running.discard(key)
+
+
+def _run(db: Session, item: Investigation) -> dict:
     item.status = "running"
     db.commit()
     try:
@@ -61,9 +99,7 @@ def get_or_run(db: Session, item: Investigation) -> dict:
                 str(item.id), item.filename, item.detected_type, data,
                 max_depth=settings.max_extraction_depth, max_nodes=settings.max_graph_nodes,
             )
-        fd = os.open(cached, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump(result, out, ensure_ascii=False)
+        _write_cached(item, result)
     except FileNotFoundError:
         item.status = "failed"
         db.commit()

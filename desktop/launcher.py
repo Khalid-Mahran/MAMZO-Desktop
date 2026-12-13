@@ -45,6 +45,7 @@ def prepare_environment() -> None:
     os.environ["QUARANTINE_DIR"] = str(quarantine)
     os.environ["MAX_UPLOAD_MB"] = "5120"  # 5 GB; files are streamed to disk and memory-mapped
     os.environ["MAMZO_SETTINGS"] = str(DATA / "settings.json")
+    os.environ.setdefault("MAMZO_TOKEN", secrets.token_urlsafe(24))  # only this run's window knows it (tests may set their own)
     sys.path.insert(0, str(HOME / "backend"))
 
 
@@ -102,7 +103,7 @@ def show_native_window(port: int) -> bool:
     try:
         api = Api()
         api.window = webview.create_window(
-            "MAMZO", f"http://127.0.0.1:{port}/", js_api=api, width=1320, height=860,
+            "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TOKEN']}", js_api=api, width=1320, height=860,
             min_size=(980, 640), background_color="#071225",
         )
         webview.start()
@@ -116,13 +117,14 @@ def main() -> None:
     prepare_environment()
     server, port = start_server()
     url = f"http://127.0.0.1:{port}/"
+    open_url = f"{url}?t={os.environ['MAMZO_TOKEN']}"  # the token is not printed
     print(f"MAMZO is running at {url}", flush=True)
     try:
         if os.environ.get("MAMZO_HEADLESS") == "1":  # tests: serve only, no window, no browser
             while True:
                 time.sleep(1)
         elif not show_native_window(port):
-            webbrowser.open(url)
+            webbrowser.open(open_url)
             print("Close this window or press Ctrl+C to stop MAMZO.", flush=True)
             while True:
                 time.sleep(1)

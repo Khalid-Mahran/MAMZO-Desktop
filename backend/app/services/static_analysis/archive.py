@@ -2,9 +2,9 @@
 
 Full extraction (MAX_EXTRACTION_DEPTH in the paper) is a later milestone and needs its own safe design.
 """
-import io
-import mmap
 import zipfile
+
+from app.services.static_analysis.zipio import open_zip
 
 MAX_ENTRIES_LISTED = 200
 MAX_NAME_LEN = 255
@@ -14,7 +14,7 @@ MANY_ENTRIES = 1000
 
 def list_zip(data: bytes) -> dict:
     try:
-        with zipfile.ZipFile(data if isinstance(data, mmap.mmap) else io.BytesIO(data)) as z:
+        with open_zip(data) as z:
             infos = z.infolist()
     except (zipfile.BadZipFile, NotImplementedError, ValueError) as exc:
         return {"parse_error": f"{type(exc).__name__}: {exc}"[:200]}

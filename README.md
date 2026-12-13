@@ -36,12 +36,19 @@ A step-by-step manual with annotated screenshots and the code behind every part:
 - **Structure and Imports:** PE headers and sections, imported DLLs and functions, a watch-list of suspicious APIs.
 - **Strings and IOCs:** URLs, IP addresses and other indicators.
 - **ZIP files:** opens nested archives and analyzes each member.
-- **Graph:** how the files and indicators in an archive relate to each other.
+- **Graph:** interactive map of how the files, URLs and indicators in an archive relate to each other. Click a node for its details.
 - **Disassembly:** x86/x64 listing from the entry point.
 - **ATT&CK and YARA:** technique hints from the evidence and a draft YARA rule you can save.
 - **Report:** a Markdown report and the full JSON result.
 - **History and Similar:** past analyses stay on your computer (you can switch this off), and new files are compared with them.
 - Files up to 5 GB.
+
+## Optional online lookups (off until you add a key)
+
+By default MAMZO never touches the network (the header shows **Local only**). In **Services** you can add your own
+free API key for **VirusTotal** and/or **Hybrid Analysis**. Then each analysis gets a **Check** button that looks up the
+file's SHA-256 hash and shows what those services already know. Only the hash is sent, never the file, and the keys stay in
+your own data folder. Results come from those services and are shown as theirs; MAMZO adds no score of its own.
 
 ## What it does not do
 
@@ -70,8 +77,14 @@ pip install pyinstaller
 python packaging/build.py           # build the app for your OS into dist/
 ```
 
-Pushing a tag such as `v0.1.0` makes GitHub Actions build the macOS, Windows and Linux apps,
+Pushing a tag such as `v0.2.0` makes GitHub Actions build the macOS, Windows and Linux apps,
 smoke-test each one and attach them to a release.
+
+## Security notes
+
+The local API listens on 127.0.0.1 only, on a random port, and every request needs a per-session token, so other programs
+and web pages on the same computer cannot use it. Damaged archives or members are reported as notes instead of stopping the analysis.
+Tests: `cd backend && python -m pytest tests -q`.
 
 ## Safety
 

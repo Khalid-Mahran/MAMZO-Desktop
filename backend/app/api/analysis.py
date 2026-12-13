@@ -1,9 +1,7 @@
 """GET /api/analysis/{analysis_id}/results and GET /api/reports/{analysis_id} (static analysis only)."""
 import uuid
 
-import io
 import zipfile
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import PlainTextResponse
@@ -12,9 +10,13 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.investigation import Investigation
 from app.schemas.static_analysis import Graph, StaticResultOut, YaraOut
-from app.services.analysis_runner import AnalysisError, get_or_run
+from app.services.analysis_runner import AnalysisError, _open_sample, get_or_run
 from app.services.static_analysis import report as report_mod
+from app.services.static_analysis import ecosystem, rules
 from app.services.static_analysis.disasm import disassemble_entry
+from app.services.static_analysis.pipeline import analyze_artifact
+from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
+from app.services.static_analysis.zipio import open_zip
 
 router = APIRouter()
 
@@ -67,21 +69,64 @@ def get_disasm(analysis_id: uuid.UUID, member: str | None = None, db: Session = 
     if item is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
     try:
-        data = Path(item.stored_path).read_bytes()
+        with _open_sample(item.stored_path) as data:
+            if member:
+                try:
+                    z = open_zip(data)
+                except (zipfile.BadZipFile, NotImplementedError, ValueError):
+                    raise HTTPException(status_code=400, detail="Not a ZIP archive")
+                with z:
+                    try:
+                        info = z.getinfo(member)
+                    except KeyError:
+                        raise HTTPException(status_code=404, detail="Member not found in archive")
+                    if info.file_size > 50 * 1024 * 1024:
+                        raise HTTPException(status_code=413, detail="Member too large")
+                    try:
+                        data = z.read(info)
+                    except ecosystem.MEMBER_ERRORS:
+                        raise HTTPException(status_code=422, detail="This member is damaged, encrypted or uses an unsupported compression")
+            try:
+                return disassemble_entry(data)
+            except Exception:
+                raise HTTPException(status_code=422, detail="Not a valid PE file")
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
-    if member:
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                info = z.getinfo(member)
-                if info.file_size > 50 * 1024 * 1024:
-                    raise HTTPException(status_code=413, detail="Member too large")
-                data = z.read(info)
-        except KeyError:
-            raise HTTPException(status_code=404, detail="Member not found in archive")
-        except zipfile.BadZipFile:
-            raise HTTPException(status_code=400, detail="Not a ZIP archive")
+
+
+@router.get("/analysis/{analysis_id}/node/{sha256}")
+def get_node(analysis_id: uuid.UUID, sha256: str, db: Session = Depends(get_db)):
+    """Details of one graph node, computed from the stored sample. Nothing is executed."""
+    item, result = _result_for(db, analysis_id)
+    node = next((n for n in result["graph"]["nodes"] if n["id"] == sha256), None)
+    if node is None:
+        raise HTTPException(status_code=404, detail="No such node in this graph")
+    out = {"id": node["id"], "label": node["label"], "kind": node["kind"], "size_bytes": node.get("size_bytes"),
+           "level": node.get("level"), "rules": node.get("rules")}
+    if node["kind"] in ("url", "ip"):
+        return out
     try:
-        return disassemble_entry(data)
+        with _open_sample(item.stored_path) as data:
+            blob = data if sha256 == result["triage"]["hashes"]["sha256"] else ecosystem.find_member(data, sha256)
+            if blob is None:
+                raise HTTPException(status_code=404, detail="Could not extract this file from the archive")
+            return _node_details(out, node, sha256, blob)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
+
+
+def _node_details(out: dict, node: dict, sha256: str, blob) -> dict:
+    if node["kind"] != "pe":
+        out["iocs"] = find_iocs(extract_strings(blob, 5, 500))
+        return out
+    res = analyze_artifact(sha256, node["label"], "pe", blob)
+    ev = {"node_id": sha256, "name": node["label"], "sha256": sha256, "import_indicators": res["import_indicators"],
+          "packing_indicators": res["packing"]["indicators"], "iocs": res["iocs"]}
+    hits = rules.evaluate([ev])
+    out.update({"heuristics": hits["heuristics"], "mitre": hits["mitre"], "import_indicators": res["import_indicators"],
+                "packing": res["packing"], "iocs": res["iocs"], "structure": res["structure"]})
+    try:
+        out["disasm"] = disassemble_entry(blob)
     except Exception:
-        raise HTTPException(status_code=422, detail="Not a valid PE file")
+        out["disasm"] = {"supported": False, "reason": "Could not disassemble this file", "instructions": [], "calls": []}
+    return out

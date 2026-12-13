@@ -11,6 +11,7 @@
   <img src="logo.png" alt="" class="logo">
   <div class="brand"><b>MAMZO</b><span>Multi-Artifact Malware Zone Observer</span></div>
   <div class="safe">Static analysis only. Samples are never executed.</div>
+  <div id="net" class="net" title="Only used for the optional VirusTotal lookup"><span class="dot"></span><span id="netlabel">checking…</span></div>
 </header>
 <main>
   <section id="drop" class="drop" tabindex="0">
@@ -24,7 +25,9 @@
     <button id="hist" type="button" class="ghost">History</button>
     <label class="sw"><input id="mem" type="checkbox" checked> Remember analyses</label>
     <button id="forget" type="button" class="ghost">Forget memory</button>
+    <button id="svc" type="button" class="ghost">Services</button>
   </div>
+  <section id="services" hidden></section>
   <section id="history" hidden></section>
   <div id="status" class="status" hidden></div>
   <section id="result" hidden>

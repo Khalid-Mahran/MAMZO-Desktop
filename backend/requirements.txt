@@ -1,20 +1,20 @@
 # Web framework
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-pydantic==2.10.4
-pydantic-settings==2.7.1
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
 
 # Database
-sqlalchemy==2.0.36
+sqlalchemy==2.1.10
 psycopg2-binary==2.9.10
 
 # Static analysis (PE parsing; headers only, nothing is executed)
 pefile==2024.8.26
 
 # Redis client (health check now, Celery later)
-redis==5.2.1
+redis==8.2.0
 
 # Testing
 pytest==8.3.4
-httpx==0.28.1
-python-multipart==0.0.20
+httpx==0.29.0
+python-multipart==0.0.34

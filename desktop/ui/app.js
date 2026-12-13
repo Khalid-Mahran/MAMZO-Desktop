@@ -35,17 +35,17 @@ async function detail(res) {
 }
 
 const SESSIONS = [];
-let CUR = -1, SIM = null, COMPARE = null;
+let CUR = -1, SIM = null, COMPARE = null, VT = null, HA = null;
 
 function snapshot() {
-  if (CUR >= 0 && SESSIONS[CUR]) Object.assign(SESSIONS[CUR], { DATA, REPORT_MD, ACTIVE, DISASM, DIS_MEMBER, SIM, COMPARE });
+  if (CUR >= 0 && SESSIONS[CUR]) Object.assign(SESSIONS[CUR], { DATA, REPORT_MD, ACTIVE, DISASM, DIS_MEMBER, SIM, COMPARE, VT, HA });
 }
 
 function show(i) {
   snapshot();
   CUR = i;
   const t = SESSIONS[i];
-  ({ DATA, REPORT_MD, ACTIVE, DISASM, DIS_MEMBER, SIM, COMPARE } = t);
+  ({ DATA, REPORT_MD, ACTIVE, DISASM, DIS_MEMBER, SIM, COMPARE, VT, HA } = t);
   $("result").hidden = false;
   drawSessions();
   render();
@@ -103,7 +103,7 @@ async function openAnalysis(id, name) {
   const data = await r.json();
   const m = await fetch(`/api/reports/${id}?format=markdown`);
   snapshot();
-  SESSIONS.push({ name: (name || data.filename).slice(0, 28), id, DATA: data, REPORT_MD: m.ok ? await m.text() : "", ACTIVE: "Overview", DISASM: {}, DIS_MEMBER: null, SIM: null, COMPARE: null });
+  SESSIONS.push({ name: (name || data.filename).slice(0, 28), id, DATA: data, REPORT_MD: m.ok ? await m.text() : "", ACTIVE: "Overview", DISASM: {}, DIS_MEMBER: null, SIM: null, COMPARE: null, VT: null, HA: null });
   status("");
   show(SESSIONS.length - 1);
 }
@@ -118,13 +118,13 @@ async function analyze(file) {
   }
 }
 
-const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "Report"];
+const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Report"];
 
 function render() {
   const nav = $("tabs");
   nav.replaceChildren(...TABS.map((t) => h("button", { class: t === ACTIVE ? "on" : "", onclick: () => { ACTIVE = t; render(); } }, t)));
   const p = $("panel");
-  p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, Report }[ACTIVE]());
+  p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Report }[ACTIVE]());
 }
 
 function kv(pairs) {
@@ -245,21 +245,66 @@ function Strings() {
     h("h3", {}, `UTF-16 strings (${DATA.strings.utf16.length})`), h("pre", {}, DATA.strings.utf16.slice(0, 200).join("\n"))];
 }
 
-const KIND_COLOR = { pe: "#3b9cff", zip: "#f0b44c", file: "#8a96ad", url: "#ff5470", ip: "#ff5470" };
+const KIND_COLOR = { pe: "#3b9cff", zip: "#7c8cff", file: "#8a96ad", url: "#c77dff", ip: "#c77dff" };
+const LEVEL_COLOR = { high: "#ff5470", medium: "#ff9a3c", low: "#4cd7a0" };
+const LEVEL_TEXT = {
+  high: "High: at least one strong rule fired.",
+  medium: "Medium: only weak rules fired.",
+  low: "Low: no rule fired. That is not proof the file is safe.",
+};
+const RING_COLOR = { bad: "#ff5470", warn: "#ff9a3c", ok: "#4cd7a0" };
+
+// Outside evidence for one file: the worst of whatever VirusTotal / Hybrid Analysis answered. Counts are shown, no score is invented.
+function ringOf(on) {
+  const marks = [];
+  if (on && on.vt && on.vt.state === "found") marks.push(on.vt.stats.malicious > 0 ? "bad" : on.vt.stats.suspicious > 0 ? "warn" : "ok");
+  if (on && on.ha && on.ha.state === "found") marks.push(on.ha.verdict === "malicious" ? "bad" : on.ha.verdict === "suspicious" ? "warn" : "ok");
+  return ["bad", "warn", "ok"].find((m) => marks.includes(m)) || null;
+}
+
+function nodeOnline(mine, sha) {
+  const on = { ...(mine.NODEON[sha] || {}) };
+  if (sha === mine.DATA.triage.hashes.sha256) { if (mine.VT && !on.vt) on.vt = mine.VT; if (mine.HA && !on.ha) on.ha = mine.HA; }
+  return on;
+}
+
+function rerenderKeepScroll() {
+  const y = window.scrollY;
+  render();
+  window.scrollTo(0, y);
+}
 
 function Graph() {
   const g = DATA.graph;
-  const maxDepth = Math.max(0, ...g.nodes.filter((n) => n.depth != null).map((n) => n.depth));
-  const colOf = (n) => (n.depth == null ? maxDepth + 1 : n.depth);
-  const cols = {};
-  g.nodes.forEach((n) => (cols[colOf(n)] = cols[colOf(n)] || []).push(n));
-  const pos = {};
-  let maxRows = 1;
-  for (const [c, arr] of Object.entries(cols)) {
-    maxRows = Math.max(maxRows, arr.length);
-    arr.forEach((n, r) => (pos[n.id] = { x: 130 + Number(c) * 300, y: 50 + r * 64 }));
-  }
-  const W = 130 + (maxDepth + 1) * 300 + 360, H = 100 + maxRows * 64;
+  const mine = SESSIONS[CUR];
+  mine.SEL = mine.SEL || null; mine.NODE = mine.NODE || {}; mine.NODEON = mine.NODEON || {};
+  const pick = (id) => { mine.SEL = mine.SEL === id ? null : id; if (SESSIONS[CUR] === mine) rerenderKeepScroll(); };
+  // Tree layout: a node sits level with its children, so every edge stays short and nothing crosses.
+  const ids = new Set(g.nodes.map((n) => n.id));
+  const kids = {}, hasParent = new Set();
+  g.edges.forEach((e) => {
+    if (!ids.has(e.source) || !ids.has(e.target) || e.source === e.target) return;
+    // EXTRACTED_BY and LOADED_BY point from the inner item to its container/importer; NETWORK_BEACON_TO points from the file to what it contacts.
+    const [parent, child] = e.type === "EXTRACTED_BY" || e.type === "LOADED_BY" ? [e.target, e.source] : [e.source, e.target];
+    (kids[parent] = kids[parent] || []).push(child);
+    hasParent.add(child);
+  });
+  const ROW = 52, COL = 250;
+  const pos = {}, seen = new Set();
+  let row = 0, maxLevel = 0;
+  const place = (id, level) => {
+    seen.add(id);
+    maxLevel = Math.max(maxLevel, level);
+    const sub = (kids[id] || []).filter((k) => !seen.has(k));
+    const ys = [];
+    sub.forEach((k) => { if (!seen.has(k)) ys.push(place(k, level + 1)); });
+    const y = ys.length ? (ys[0] + ys[ys.length - 1]) / 2 : 40 + row++ * ROW;
+    pos[id] = { x: 130 + level * COL, y, leaf: !ys.length };
+    return y;
+  };
+  g.nodes.filter((n) => !hasParent.has(n.id)).forEach((n) => { if (!seen.has(n.id)) place(n.id, 0); });
+  g.nodes.forEach((n) => { if (!seen.has(n.id)) place(n.id, 0); });
+  const W = 130 + (maxLevel + 1) * COL + 260, H = 40 + Math.max(1, row) * ROW + 20;
   const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
   g.edges.forEach((e) => {
     const a = pos[e.source], b = pos[e.target];
@@ -270,18 +315,96 @@ function Graph() {
     path.append(svg("title", {}, e.type));
     root.append(path);
   });
+  const nameOf = (n) => (n.kind === "url" || n.kind === "ip" ? n.label : n.label.split(/[!/\\]/).pop() || n.label);
   g.nodes.forEach((n) => {
     const p = pos[n.id];
-    const c = svg("circle", { cx: p.x, cy: p.y, r: 14, fill: KIND_COLOR[n.kind] || "#8a96ad" });
-    c.append(svg("title", {}, `${n.kind}: ${n.label}`));
-    root.append(c, svg("text", { x: p.x + 20, y: p.y + 4, fill: "#dce8ff", "font-size": 12, stroke: "#050e1f", "stroke-width": 5, "paint-order": "stroke", "stroke-linejoin": "round" }, short(n.label, 40)));
+    const ring = ringOf(nodeOnline(mine, n.id));
+    if (mine.SEL === n.id) root.append(svg("circle", { cx: p.x, cy: p.y, r: 22, fill: "none", stroke: "#ffffff", "stroke-width": 2, "stroke-dasharray": "4 3" }));
+    const c = svg("circle", { cx: p.x, cy: p.y, r: 14, fill: (n.level && LEVEL_COLOR[n.level]) || KIND_COLOR[n.kind] || "#8a96ad", style: "cursor:pointer" });
+    if (ring) { c.setAttribute("stroke", RING_COLOR[ring]); c.setAttribute("stroke-width", "5"); }
+    c.append(svg("title", {}, `${n.kind}: ${n.label}${n.level ? "\n" + LEVEL_TEXT[n.level] : ""}${ring ? "\nOnline check: " + ({ bad: "flagged", warn: "suspicious", ok: "nothing flagged" })[ring] : ""}`));
+    c.addEventListener("click", () => pick(n.id));
+    const label = short(nameOf(n), 34);
+    const t = p.leaf
+      ? svg("text", { x: p.x + 20, y: p.y + 4, fill: "#dce8ff", "font-size": 12, style: "cursor:pointer" }, label)
+      : svg("text", { x: p.x, y: p.y - 22, fill: "#dce8ff", "font-size": 12, "text-anchor": "middle", style: "cursor:pointer" }, label);
+    t.setAttribute("stroke", "#050e1f"); t.setAttribute("stroke-width", "5"); t.setAttribute("paint-order", "stroke"); t.setAttribute("stroke-linejoin", "round");
+    t.append(svg("title", {}, n.label));
+    t.addEventListener("click", () => pick(n.id));
+    root.append(c, t);
   });
+  const dot = (color, text) => h("span", {}, h("i", { class: "dot", style: `background:${color}` }), text);
   const legend = h("div", { class: "legend" },
-    [["pe", "PE"], ["zip", "ZIP"], ["file", "other file"], ["url", "URL / IP"]].map(([k, t]) => h("span", {}, h("i", { class: "dot", style: `background:${KIND_COLOR[k]}` }), t)),
-    h("span", {}, "blue edge: EXTRACTED_BY (found inside)"), h("span", {}, "green: LOADED_BY"), h("span", {}, "red: NETWORK_BEACON_TO"));
-  return [h("div", { class: "note" }, `${g.nodes.length} nodes, ${g.edges.length} edges. Limits: depth ${g.limits.max_depth}, ${g.limits.max_nodes} nodes. ${g.risk_propagation}.`),
-    legend, root,
+    dot(LEVEL_COLOR.high, "PE: strong rule fired"), dot(LEVEL_COLOR.medium, "PE: weak rules only"), dot(LEVEL_COLOR.low, "PE: no rule fired (not proof of safety)"),
+    dot(KIND_COLOR.zip, "ZIP"), dot(KIND_COLOR.file, "other file"), dot(KIND_COLOR.url, "URL / IP"),
+    h("span", {}, "Thick ring = VirusTotal / Hybrid Analysis result for a file you checked (red flagged, orange suspicious, green nothing flagged)."),
+    h("span", {}, "Blue edge: found inside. Green: loaded by. Red: contacts."));
+  const sel = mine.SEL ? g.nodes.find((n) => n.id === mine.SEL) : null;
+  if (sel) { root.style.width = Math.round(W * 0.8) + "px"; root.style.height = Math.round(H * 0.8) + "px"; }  // keep text readable; the box scrolls
+  const box = h("div", { class: "graphbox" }, root);
+  return [h("div", { class: "note" }, `${g.nodes.length} nodes, ${g.edges.length} edges. Click a node for details. Colors come from the app's named rules, not from a score. Limits: depth ${g.limits.max_depth}, ${g.limits.max_nodes} nodes.`),
+    legend,
+    h("div", { class: sel ? "graphwrap with" : "graphwrap" }, box, sel ? NodePanel(mine, sel, g) : null),
     ...(g.truncated.length ? [h("h3", {}, "Skipped or truncated"), table(["Reason", "Detail"], g.truncated.map((t) => [t.reason, t.detail]))] : [])];
+}
+
+function NodePanel(mine, n, g) {
+  const head = [h("div", { class: "row" }, h("h3", {}, n.label.split(/[!/\\]/).pop() || n.label), h("button", { class: "ghost", onclick: () => { mine.SEL = null; rerenderKeepScroll(); } }, "Close"))];
+  if (n.kind === "url" || n.kind === "ip") {
+    const from = g.edges.filter((e) => e.target === n.id && e.type === "NETWORK_BEACON_TO").map((e) => (g.nodes.find((x) => x.id === e.source) || {}).label || e.source);
+    return h("div", { class: "nodepanel" }, ...head, kv([["Kind", n.kind === "url" ? "URL found in a file's strings" : "IP address found in a file's strings"], ["Value", n.label], ["Found in", from.join(", ") || "unknown"]]),
+      h("div", { class: "note" }, "A string inside a file is an indicator. It does not prove the file ever contacted it."));
+  }
+  const d = mine.NODE[n.id];
+  if (d === undefined) {
+    mine.NODE[n.id] = null;
+    fetch(`/api/analysis/${mine.id}/node/${n.id}`)
+      .then(async (r) => { mine.NODE[n.id] = r.ok ? await r.json() : { error: await detail(r) }; if (SESSIONS[CUR] === mine && ACTIVE === "Graph") rerenderKeepScroll(); })
+      .catch(() => { mine.NODE[n.id] = { error: "Request failed" }; if (SESSIONS[CUR] === mine && ACTIVE === "Graph") rerenderKeepScroll(); });
+  }
+  const out = [...head, kv([["Kind", n.kind], ["SHA-256", n.id], ["Size", n.size_bytes == null ? null : `${n.size_bytes} bytes`]])];
+  out.push(n.level ? h("div", { class: "lvl " + n.level }, LEVEL_TEXT[n.level]) : h("div", { class: "note" }, n.kind === "pe" ? "No rule result for this file." : "Not a program, so the rules do not score it."));
+  if (!d) return h("div", { class: "nodepanel" }, ...out, h("div", { class: "note" }, d === null ? "Loading details…" : ""));
+  if (d.error) return h("div", { class: "nodepanel" }, ...out, h("div", { class: "note" }, `Details not available: ${d.error}`));
+
+  const iocs = d.iocs || {};
+  const list = (name, arr) => (arr && arr.length ? [h("h4", {}, `${name} (${arr.length})`), h("pre", {}, arr.slice(0, 25).join("\n") + (arr.length > 25 ? `\n… ${arr.length - 25} more` : ""))] : []);
+  if (d.heuristics) {
+    out.push(h("h4", {}, "Rules that fired"),
+      d.heuristics.length ? table(["Rule", "Strength", "Evidence"], d.heuristics.map((x) => [x.rule_id + " " + x.name, h("span", { class: "tag " + x.strength }, x.strength), x.evidence.map((e) => e.detail).join("; ")])) : h("div", { class: "note" }, "none"));
+    out.push(h("h4", {}, "ATT&CK techniques (indicators only)"),
+      d.mitre.length ? table(["ID", "Technique", "Rules"], d.mitre.map((m) => [m.technique_id, m.name, m.rules.join(", ")])) : h("div", { class: "note" }, "none"));
+    out.push(h("h4", {}, "Imports worth a look"),
+      d.import_indicators.length ? table(["DLL", "Function", "Why"], d.import_indicators.slice(0, 60).map((i) => [i.dll, i.function, `${i.category}: ${i.note}`])) : h("div", { class: "note" }, "none"));
+    out.push(h("h4", {}, "Packing"), kv([["Overall entropy", String(d.packing.overall_entropy)], ["Indicators", d.packing.indicators.map((i) => i.detail).join("; ") || "none"]]));
+  }
+  out.push(...list("URLs", iocs.urls), ...list("IPv4", iocs.ipv4), ...list("Emails", iocs.emails), ...list("Registry keys", iocs.registry_keys), ...list("File paths", iocs.file_paths));
+  if (d.disasm) {
+    out.push(h("h4", {}, "Code at the entry point"));
+    if (!d.disasm.supported) out.push(h("div", { class: "note" }, d.disasm.reason));
+    else out.push(h("div", { class: "note" }, `${d.disasm.arch}, entry RVA ${d.disasm.entry_rva}. ${d.disasm.note}`),
+      d.disasm.calls.length ? kv([["Imported calls near entry", d.disasm.calls.join(", ")]]) : null,
+      h("pre", { class: "code" }, d.disasm.instructions.slice(0, 40).map((i) => `${i.address}  ${(i.mnemonic + " " + i.operands).trim().padEnd(34)}${i.note ? "; " + i.note : ""}`).join("\n")));
+  }
+  // Online check for this one file: only its hash is sent.
+  const on = mine.NODEON[n.id] || {};
+  const svcs = [["virustotal", "vt", "VirusTotal"], ["hybrid", "ha", "Hybrid Analysis"]].filter(([id]) => NET.services[id] && NET.services[id].configured && NET.services[id].enabled);
+  out.push(h("h4", {}, "Online check (hash only)"));
+  if (!svcs.length) out.push(h("div", { class: "note" }, "Add a service in Services to check this file's hash online."));
+  svcs.forEach(([id, slot, title]) => {
+    const r = on[slot];
+    const btn = h("button", { class: "ghost", onclick: async () => {
+      mine.NODEON[n.id] = { ...(mine.NODEON[n.id] || {}), [slot]: { state: "loading" } }; rerenderKeepScroll();
+      let j; try { j = await (await fetch(`/api/intel/${id}/lookup/${n.id}`)).json(); } catch { j = { state: "offline", message: "Request failed." }; }
+      mine.NODEON[n.id] = { ...(mine.NODEON[n.id] || {}), [slot]: j }; if (SESSIONS[CUR] === mine && ACTIVE === "Graph") rerenderKeepScroll();
+    } }, r && r.state !== "loading" ? `Check ${title} again` : `Check ${title}`);
+    let line = "";
+    if (r && r.state === "loading") line = "asking…";
+    else if (r && r.state === "found") line = slot === "vt" ? `${r.stats.malicious} malicious, ${r.stats.suspicious} suspicious, ${r.stats.harmless + r.stats.undetected} clean or undetected` : `verdict ${r.verdict || "not given"}, threat score ${r.threat_score == null ? "not given" : r.threat_score}`;
+    else if (r) line = r.message || r.state;
+    out.push(h("div", { class: "row" }, btn, h("span", { class: "note" }, line)));
+  });
+  return h("div", { class: "nodepanel" }, ...out.filter(Boolean));
 }
 
 function Mitre() {
@@ -317,6 +440,69 @@ function Yara() {
   if (!DATA.yara.rules.length) out.push(h("div", {}, "No rule generated: no usable strings or imports."));
   DATA.yara.rules.forEach((r) => out.push(h("h3", {}, r.artifact), h("div", { class: "row" }, saver(`${r.sha256.slice(0, 12)}.yar`, r.rule)), h("pre", {}, r.rule)));
   return out;
+}
+
+function VirusTotal() {
+  const mine = SESSIONS[CUR];
+  const run = async () => {
+    mine.VT = { state: "loading" };
+    if (SESSIONS[CUR] === mine) { VT = mine.VT; render(); }
+    let j;
+    try { j = await (await fetch(`/api/analysis/${mine.id}/virustotal`)).json(); } catch { j = { state: "offline", message: "Could not reach VirusTotal." }; }
+    mine.VT = j;
+    if (SESSIONS[CUR] === mine) { VT = j; if (ACTIVE === "VirusTotal") render(); }
+  };
+  const intro = h("div", { class: "note" }, "Optional. Only this file's SHA-256 hash is sent to VirusTotal, never the file. It tells you whether other people's antivirus engines already know this exact file. It is outside evidence, not our verdict.");
+  if (!NET.services.virustotal || !NET.services.virustotal.configured) {
+    return [intro, h("div", { class: "row" }, "No API key yet. A free VirusTotal account gives you one (Profile, API key)."), h("button", { onclick: () => { openServices(true); } }, "Add key in Services")];
+  }
+  const sha = DATA.triage.hashes.sha256;
+  const head = [intro, kv([["SHA-256 sent", sha]])];
+  if (!VT) return [...head, h("div", { class: "row" }, h("button", { onclick: run }, "Check on VirusTotal"))];
+  if (VT.state === "loading") return [...head, h("div", { class: "note" }, "Asking VirusTotal…")];
+  const again = h("div", { class: "row" }, h("button", { class: "ghost", onclick: run }, "Check again"));
+  if (VT.state === "found") {
+    const s = VT.stats, total = s.malicious + s.suspicious + s.harmless + s.undetected;
+    return [...head, h("h3", {}, "Result"),
+      kv([["Engines flagging it", `${s.malicious} malicious, ${s.suspicious} suspicious, out of ${total} that gave an answer`],
+          ["Threat label", VT.threat_label || "none given"], ["Family names", VT.threat_names.join(", ") || "none given"],
+          ["Type", VT.type], ["Seen under names", VT.names.join(", ") || "none"], ["VirusTotal page", VT.link]]),
+      h("div", { class: "note" }, "A low count does not prove a file is safe, and a high count can include false alarms. Compare it with the evidence in the other tabs."), again];
+  }
+  const cls = VT.state === "not_found" ? "warn" : "bad";
+  return [...head, h("div", { class: cls }, VT.message || "Failed."), VT.link ? kv([["VirusTotal page", VT.link]]) : null, again].filter(Boolean);
+}
+
+function HybridAnalysis() {
+  const mine = SESSIONS[CUR];
+  const run = async () => {
+    mine.HA = { state: "loading" };
+    if (SESSIONS[CUR] === mine) { HA = mine.HA; render(); }
+    let j;
+    try { j = await (await fetch(`/api/analysis/${mine.id}/hybrid`)).json(); } catch { j = { state: "offline", message: "Could not reach Hybrid Analysis." }; }
+    mine.HA = j;
+    if (SESSIONS[CUR] === mine) { HA = j; if (ACTIVE === "Hybrid Analysis") render(); }
+  };
+  const intro = h("div", { class: "note" }, "Optional. Only this file's SHA-256 hash is sent to Hybrid Analysis, never the file. It shows whether their sandbox already ran this exact file and what it concluded. It is outside evidence, not our verdict.");
+  const svc = NET.services.hybrid;
+  if (!svc || !svc.configured) {
+    return [intro, h("div", { class: "row" }, "No API key yet. A free Hybrid Analysis account gives you one (profile menu, API key tab)."), h("button", { onclick: () => { openServices(true); } }, "Add key in Services")];
+  }
+  const head = [intro, kv([["SHA-256 sent", DATA.triage.hashes.sha256]])];
+  if (!HA) return [...head, h("div", { class: "row" }, h("button", { onclick: run }, "Check on Hybrid Analysis"))];
+  if (HA.state === "loading") return [...head, h("div", { class: "note" }, "Asking Hybrid Analysis…")];
+  const again = h("div", { class: "row" }, h("button", { class: "ghost", onclick: run }, "Check again"));
+  if (HA.state === "found") {
+    const none = "not given";
+    return [...head, h("h3", {}, "Result"),
+      kv([["Sandbox reports", HA.finished == null || HA.finished === HA.reports ? String(HA.reports) : `${HA.reports} (${HA.finished} finished, the rest failed to run)`], ["Verdict (worst of the finished reports)", HA.verdict || none],
+          ["Threat score", HA.threat_score == null ? none : `${HA.threat_score} / 100`], ["Antivirus engines flagging it (their own scan)", HA.av_detect == null ? none : `${HA.av_detect}%`],
+          ["Family names", HA.families.join(", ") || none], ["Verdict per environment", HA.environments.join("; ") || none],
+          ["Last analysis", HA.last_analysis || none], ["Hybrid Analysis page", HA.link]]),
+      h("div", { class: "note" }, "A sandbox verdict describes what happened when it ran there. It can miss behavior that waits or checks its environment. Compare it with the evidence in the other tabs."), again];
+  }
+  const cls = HA.state === "not_found" ? "warn" : "bad";
+  return [...head, h("div", { class: cls }, HA.message || "Failed."), HA.link ? kv([["Hybrid Analysis page", HA.link]]) : null, again].filter(Boolean);
 }
 
 function Report() {
@@ -358,3 +544,97 @@ $("forget").addEventListener("click", async () => {
   setTimeout(() => status(""), 4000);
   SIM = null;
 });
+
+// ---- optional online services (hash lookups; only the SHA-256 is ever sent) ----
+let NET = { online: false, types: [], services: {} };
+let ADDING = false;
+
+async function refreshNet() {
+  try {
+    const j = await (await fetch("/api/intel/status")).json();
+    NET = { online: j.online, types: j.types || [], services: j.services || {} };
+  } catch { NET = { ...NET, online: false }; }
+  // online === null: no service is switched on, so the app contacts nobody (not even to test the connection)
+  $("net").className = "net " + (NET.online ? "on" : "off");
+  $("netlabel").textContent = NET.online === null ? "Local only" : NET.online ? "Online" : "Offline";
+}
+
+const intelCall = async (method, path, body) => {
+  const r = await fetch("/api/intel/" + path, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  return r.json();
+};
+
+function openServices(force) {
+  const box = $("services");
+  box.hidden = force === true ? false : !box.hidden;
+  if (box.hidden) return;
+  ADDING = false;
+  drawServices();
+}
+
+function drawServices() {
+  const box = $("services");
+  const msg = h("div", { class: "note" }, "");
+  const say = (t, cls) => { msg.textContent = t; msg.className = "note " + (cls || ""); };
+  const reload = async () => { await refreshNet(); drawServices(); if (DATA) render(); };
+  const types = NET.types || [];
+  const mine = types.filter((t) => NET.services[t.id] && NET.services[t.id].configured);
+  const free = types.filter((t) => t.available && !(NET.services[t.id] && NET.services[t.id].configured));
+  const soon = types.filter((t) => !t.available).map((t) => t.title);
+
+  const rows = mine.map((t) => {
+    const info = NET.services[t.id];
+    const on = h("input", { type: "checkbox", title: "Use this service" });
+    on.checked = info.enabled;
+    on.addEventListener("change", async () => { await intelCall("PATCH", t.id, { enabled: on.checked }); await reload(); });
+    const name = h("input", { type: "text", value: info.name, maxlength: "40", "aria-label": "Service name" });
+    name.addEventListener("change", async () => { await intelCall("PATCH", t.id, { name: name.value.trim() }); await reload(); });
+    return h("div", { class: "row svcrow" }, on, name,
+      h("span", { class: "note" }, `${t.title} · key ${info.hint}`),
+      h("button", { class: "ghost", onclick: async () => { say("Testing…"); const r = await intelCall("POST", t.id + "/test"); say(`${info.name}: ${r.message}`, r.ok ? "good" : "bad"); } }, "Test"),
+      h("button", { class: "ghost", onclick: async () => { await intelCall("PUT", t.id, { api_key: "" }); await reload(); } }, "Remove"));
+  });
+
+  const parts = [h("h3", {}, "Services"),
+    h("div", { class: "note" }, "Optional. Only a file's SHA-256 hash is sent to a service, never the file. Keys stay in a private file on this computer and are never shown again. Tick a service to use it.")];
+  parts.push(...(rows.length ? rows : [h("div", { class: "note" }, "No service added yet. The app works fully without one.")]));
+
+  if (ADDING || (!rows.length && free.length)) {
+    const HELP = {
+      virustotal: "VirusTotal: free key from virustotal.com (profile, API key). 4 lookups a minute and 500 a day, non-commercial use.",
+      hybrid: "Hybrid Analysis: free account at hybrid-analysis.com, then profile menu, API key tab, Create API key. A new free account gets a restricted key, which is enough to search by hash.",
+    };
+    const kind = h("select", {}, ...free.map((t) => h("option", { value: t.id }, t.title)));
+    const help = h("div", { class: "note" }, HELP[free[0].id] || "");
+    kind.addEventListener("change", () => { help.textContent = HELP[kind.value] || ""; });
+    const name = h("input", { type: "text", placeholder: "Name (optional)", maxlength: "40" });
+    const key = h("input", { type: "password", placeholder: "Paste the API key", autocomplete: "off", spellcheck: "false" });
+    parts.push(h("h3", {}, "Add a service"),
+      help,
+      h("div", { class: "row" }, kind, name),
+      h("div", { class: "row" }, key,
+        h("button", { class: "ghost", onclick: async () => {
+          let t = "";
+          try { t = (await navigator.clipboard.readText()).trim(); } catch { /* the web view may block this; ask the app instead */ }
+          if (!t) {
+            try { const r = await (await fetch("/api/intel/clipboard")).json(); if (r.ok) t = r.key; else return say(r.message, "bad"); }
+            catch { return say("Could not read the clipboard. Click the box and paste with Cmd+V (Ctrl+V on Windows).", "bad"); }
+          }
+          key.value = t; say("Pasted. Press Save.", "good");
+        } }, "Paste"),
+        h("button", { onclick: async () => {
+          if (!key.value.trim()) return say("Paste a key first.", "bad");
+          await intelCall("PUT", kind.value, { api_key: key.value, name: name.value.trim() });
+          ADDING = false; await reload();
+        } }, "Save"),
+        rows.length ? h("button", { class: "ghost", onclick: () => { ADDING = false; drawServices(); } }, "Cancel") : null));
+  } else if (free.length) {
+    parts.push(h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => { ADDING = true; drawServices(); } }, "+ Add service")));
+  }
+  if (soon.length) parts.push(h("div", { class: "note" }, "Planned, not available yet: " + soon.join(", ") + "."));
+  parts.push(msg);
+  box.replaceChildren(...parts);
+}
+$("svc").addEventListener("click", () => openServices());
+refreshNet();
+setInterval(refreshNet, 30000);

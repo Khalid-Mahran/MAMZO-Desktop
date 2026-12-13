@@ -7,18 +7,20 @@ Safety rules:
   * Per-member and total byte budgets stop zip bombs. Encrypted members are skipped.
 Risk propagation (gamma) is NOT implemented here: no per-node risk score exists yet.
 """
-import io
-import mmap
 import zipfile
+import zlib
 from collections import Counter, deque
 
-from app.services.static_analysis import triage
+from app.services.static_analysis import rules, triage
+from app.services.static_analysis.zipio import open_zip
 from app.services.static_analysis.pipeline import analyze_artifact
 from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
 
 MAX_MEMBER_BYTES = 50 * 1024 * 1024
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 MAX_BEACONS_PER_ARTIFACT = 20
+# What zipfile raises for a damaged member: wrong CRC, broken deflate stream, unsupported compression, bad password flag.
+MEMBER_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError, ValueError)
 
 
 def _kind(data: bytes) -> str:
@@ -118,7 +120,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             note("depth_limit", f"container {nodes[parent_id]['label']} at depth {depth} not opened (max_depth={max_depth})")
             continue
         try:
-            z = zipfile.ZipFile(data if isinstance(data, mmap.mmap) else io.BytesIO(data))
+            z = open_zip(data)
             infos = z.infolist()
         except (zipfile.BadZipFile, NotImplementedError, ValueError):
             note("unreadable_zip", nodes[parent_id]["label"])
@@ -137,8 +139,12 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                 if budget["bytes"] + info.file_size > MAX_TOTAL_BYTES:
                     note("total_size_budget", f"stopped at {label}")
                     break
-                with z.open(info) as fh:
-                    blob = fh.read(MAX_MEMBER_BYTES + 1)
+                try:
+                    with z.open(info) as fh:
+                        blob = fh.read(MAX_MEMBER_BYTES + 1)
+                except MEMBER_ERRORS:  # one damaged member must not cancel the analysis of the others
+                    note("unreadable_member", label)
+                    continue
                 if len(blob) > MAX_MEMBER_BYTES:
                     note("member_too_large", label)
                     continue
@@ -181,6 +187,18 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             if target and target != importer and not _would_cycle(edges, target, importer):
                 add_edge(target, importer, "LOADED_BY")
 
+    # Per-file rule result, using the same named rules as the report. A level is only given to PE files that were
+    # analyzed: "high" = a strong rule fired, "medium" = only weak rules fired, "low" = no rule fired (not proof of safety).
+    for ev in evidence:
+        node = nodes.get(ev["node_id"])
+        if node is None or node["kind"] != "pe":
+            continue
+        hits = rules.evaluate([ev])["heuristics"]
+        strong = sum(1 for x in hits if x["strength"] == "strong")
+        weak = sum(1 for x in hits if x["strength"] != "strong")
+        node["rules"] = {"strong": strong, "weak": weak, "ids": [x["rule_id"] for x in hits]}
+        node["level"] = "high" if strong else "medium" if weak else "low"
+
     return {
         "graph": {
             "nodes": list(nodes.values()),
@@ -192,3 +210,40 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
         },
         "evidence": evidence,
     }
+
+
+def find_member(source, target_sha256: str, max_depth: int = 10):
+    """Return the bytes of the nested file with this SHA-256, or None. In memory only; same size and depth limits as build().
+
+    `source` is a binary file object (or bytes) holding the top-level ZIP.
+    """
+    queue: deque = deque([(source, 0)])
+    total = 0
+    while queue:
+        src, depth = queue.popleft()
+        if depth >= max_depth:
+            continue
+        try:
+            z = open_zip(src)
+            infos = z.infolist()
+        except (zipfile.BadZipFile, NotImplementedError, ValueError):
+            continue
+        with z:
+            for info in infos:
+                if info.is_dir() or info.flag_bits & 0x1 or info.file_size > MAX_MEMBER_BYTES:
+                    continue
+                if total + info.file_size > MAX_TOTAL_BYTES:
+                    return None
+                try:
+                    with z.open(info) as fh:
+                        blob = fh.read(MAX_MEMBER_BYTES + 1)
+                except MEMBER_ERRORS:
+                    continue
+                if len(blob) > MAX_MEMBER_BYTES:
+                    continue
+                total += len(blob)
+                if triage.compute_hashes(blob)["sha256"] == target_sha256:
+                    return blob
+                if _kind(blob) == "zip":
+                    queue.append((blob, depth + 1))
+    return None

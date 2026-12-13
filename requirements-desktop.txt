@@ -1,10 +1,11 @@
-fastapi==0.115.6
-uvicorn==0.34.0
-pydantic==2.10.4
-pydantic-settings==2.7.1
-sqlalchemy==2.0.36
-redis==5.2.1
+fastapi==0.168.0
+uvicorn==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+sqlalchemy==2.1.10
+redis==8.2.0
 pefile==2024.8.26
-python-multipart==0.0.20
+python-multipart==0.0.34
 pywebview; sys_platform != "linux"
-capstone==5.0.7
+capstone==5.0.9
+certifi

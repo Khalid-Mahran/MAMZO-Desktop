@@ -33,8 +33,11 @@ def tiny_pe() -> bytes:
     return head + b"\x31\xc0\xc3" + b"\0" * (0x200 - 3)
 
 
+TOKEN = "smoke-test-token"
+
+
 def call(url, data=None, headers=None):
-    req = urllib.request.Request(url, data=data, headers=headers or {})
+    req = urllib.request.Request(url, data=data, headers={**(headers or {}), "X-MAMZO-Token": TOKEN})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.status, r.read()
 
@@ -46,7 +49,7 @@ def main(exe: str) -> None:
         port = sock.getsockname()[1]
     base = f"http://127.0.0.1:{port}"
     env = dict(os.environ, MAMZO_HEADLESS="1", MAMZO_PORT=str(port), HOME=home, XDG_DATA_HOME=home,
-               APPDATA=home, PYTHONUNBUFFERED="1")
+               APPDATA=home, PYTHONUNBUFFERED="1", MAMZO_TOKEN=TOKEN)
     log = open(os.path.join(home, "run.log"), "w")
     proc = subprocess.Popen([exe], stdout=log, stderr=subprocess.STDOUT, env=env)
     try:
@@ -61,6 +64,16 @@ def main(exe: str) -> None:
         else:
             raise AssertionError("the app did not start")
         assert call(base + "/")[0] == 200, "UI not served"
+        for hdr in ({}, {"X-MAMZO-Token": "wrong"}):  # a program that does not know the secret must be refused
+            req = urllib.request.Request(base + "/api/history", headers=hdr)
+            req.remove_header("X-mamzo-token")
+            if hdr:
+                req.add_header("X-MAMZO-Token", hdr["X-MAMZO-Token"])
+            try:
+                urllib.request.urlopen(req, timeout=10)
+                raise AssertionError("API answered without the session token")
+            except urllib.error.HTTPError as e:
+                assert e.code == 401, e.code
 
         boundary = uuid.uuid4().hex
         body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"tiny.exe\"\r\n"
