@@ -70,7 +70,7 @@ function localTime(t) {
   return isNaN(d) ? t : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
 }
 
-function upload(file) {
+function upload(file, pwOverride) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/files/upload");
@@ -83,13 +83,19 @@ function upload(file) {
     xhr.onerror = () => reject(new Error("Request failed"));
     const fd = new FormData();
     fd.append("file", file);
-    const pw = document.getElementById("zippw");
-    if (pw && pw.value) { fd.append("zip_password", pw.value); pw.value = ""; }  // sent once, kept in server memory only
+    if (pwOverride !== undefined) {
+      if (pwOverride) fd.append("zip_password", pwOverride);
+    } else {
+      const pw = document.getElementById("zippw");
+      if (pw && pw.value) { fd.append("zip_password", pw.value); pw.value = ""; }  // sent once, kept in server memory only
+    }
     xhr.send(fd);
   });
 }
 
-async function openAnalysis(id, name) {
+async function openAnalysis(id, name, opts) {
+  const { quiet = false, noShow = false } = opts || {};
+  const fail = (msg) => { if (quiet) throw new Error(msg); status(msg, true); return null; };
   status("Running static analysis… (large files can take a minute)");
   // WebKit drops requests that stay open ~1 minute, so a big file needs retries.
   // The server keeps working and answers 409 until the result is ready.
@@ -100,14 +106,15 @@ async function openAnalysis(id, name) {
     if (r && r.status !== 409) break;
     await new Promise((ok) => setTimeout(ok, 3000));
   }
-  if (!r) return status("Analysis is taking too long or the connection was lost.", true);
-  if (!r.ok) return status(`Analysis failed: ${await detail(r)}`, true);
+  if (!r) return fail("Analysis is taking too long or the connection was lost.");
+  if (!r.ok) return fail(`Analysis failed: ${await detail(r)}`);
   const data = await r.json();
   const m = await fetch(`/api/reports/${id}?format=markdown`);
   snapshot();
   SESSIONS.push({ name: (name || data.filename).slice(0, 28), id, DATA: data, REPORT_MD: m.ok ? await m.text() : "", ACTIVE: "Overview", DISASM: {}, DIS_MEMBER: null, SIM: null, COMPARE: null, VT: null, HA: null });
   status("");
-  show(SESSIONS.length - 1);
+  if (!noShow) show(SESSIONS.length - 1);
+  return SESSIONS.length - 1;
 }
 
 async function analyze(file) {
@@ -118,6 +125,59 @@ async function analyze(file) {
   } catch (e) {
     status(`Upload refused: ${e.message}`, true);
   }
+}
+
+const BATCH_MAX = 100;
+const csvCell = (v) => {
+  let t = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;  // file names are hostile: stop spreadsheet formulas
+  return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+};
+
+async function analyzeMany(fileList) {
+  const files = [...fileList].slice(0, BATCH_MAX);
+  if (!files.length) return;
+  if (files.length === 1) return analyze(files[0]);
+  const pw = $("zippw").value;
+  $("zippw").value = "";  // used for every ZIP of this batch, then forgotten
+  const rows = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    status(`File ${i + 1} of ${files.length}: ${f.name}`);
+    try {
+      const meta = await upload(f, pw);
+      const idx = await openAnalysis(meta.analysis_id, f.name, { quiet: true, noShow: true });
+      rows.push({ name: f.name, idx, err: null });
+    } catch (e) {
+      rows.push({ name: f.name, idx: null, err: e.message });
+    }
+  }
+  status(files.length < fileList.length ? `Only the first ${BATCH_MAX} files were analyzed.` : "");
+  drawBatch(rows);
+  const first = rows.find((r) => r.idx != null);
+  if (first) show(first.idx);
+}
+
+function batchRow(r) {
+  if (r.idx == null) return [r.name, "refused", "", "", "", "", "", "", r.err || "failed"];
+  const d = SESSIONS[r.idx].DATA, hits = d.risk.terms.heuristic_hits;
+  const pk = [...new Set(d.packing.indicators.map((i) => ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
+  const sg = d.structure && d.structure.signature;
+  return [r.name, d.triage.file_type.format, d.triage.hashes.sha256.slice(0, 16), fmtBytes(d.triage.size_bytes), String(d.graph.nodes.length),
+    `${hits.strong} / ${hits.weak}`, pk || "none", sg ? (sg.present ? "present, not verified" : "none") : "n/a", ""];
+}
+
+function drawBatch(rows) {
+  const box = $("batch");
+  const data = rows.map(batchRow);
+  const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", ""];
+  const csv = [head.slice(0, 8).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
+  const view = data.map((r, i) => r.map((c, j) => (j === 8 ? (rows[i].idx != null ? h("button", { class: "ghost", onclick: () => show(rows[i].idx) }, "Open") : c) : c)));
+  box.hidden = false;
+  box.replaceChildren(h("h3", {}, `Batch results (${rows.length} files)`),
+    h("div", { class: "row" }, saver("mamzo_batch.csv", csv), h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Hide")),
+    table(head, view),
+    h("div", { class: "note" }, "Hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
 }
 
 const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Report"];
@@ -190,6 +250,14 @@ function Similar() {
   return out;
 }
 
+function PyiContents(pk) {
+  const arc = pk.pyinstaller && pk.pyinstaller.archive;
+  if (!arc || !arc.entries || !arc.entries.length) return [];
+  return [h("h3", {}, `PyInstaller archive (${arc.entry_count} entries, listed only, nothing extracted)`),
+    table(["Name", "Type", "Size"], arc.entries.map((e) => [e.name, e.type, fmtBytes(e.size)])),
+    ...(arc.truncated ? [h("div", { class: "note" }, "List shortened.")] : [])];
+}
+
 function Overview() {
   const t = DATA.triage, pk = DATA.packing;
   return [
@@ -198,6 +266,8 @@ function Overview() {
         ["MD5", t.hashes.md5], ["SHA-1", t.hashes.sha1], ["SHA-256", t.hashes.sha256], ["Analyzed", DATA.analyzed_at]]),
     h("h3", {}, "Packing and entropy"),
     kv([["Overall entropy", String(pk.overall_entropy)], ["Assessment", pk.assessment]]),
+    ...(pk.indicators.length ? [table(["Indicator", "Section", "Detail"], pk.indicators.map((i) => [i.type, i.section || "", i.detail]))] : []),
+    ...PyiContents(pk),
     h("h3", {}, "Risk"),
     h("div", {}, DATA.risk.score === null ? "No score. " + DATA.risk.reason : String(DATA.risk.score)),
     h("div", { class: "note" }, `Heuristic hits: ${DATA.risk.terms.heuristic_hits.strong} strong, ${DATA.risk.terms.heuristic_hits.weak} weak. Findings are indicators, not a verdict.`),
@@ -225,7 +295,26 @@ function Structure() {
     h("h3", {}, "Sections"),
     table(["Name", "VA", "Virt size", "Raw size", "Entropy", "Flags"],
       s.sections.map((x) => [x.name, x.virtual_address, String(x.virtual_size), String(x.raw_size), String(x.entropy),
-        [x.executable ? "X " : "", x.writable ? "W " : "", x.high_entropy ? "high-entropy " : "", x.packer_name_match ? "UPX-name" : ""].join("")]))];
+        [x.executable ? "X " : "", x.writable ? "W " : "", x.high_entropy ? "high-entropy " : "", x.packer_name_match ? "UPX-name" : ""].join("")])),
+    ...OverlayAndSignature(s), ...Resources()];
+}
+
+function OverlayAndSignature(s) {
+  const ov = s.overlay, sg = s.signature;
+  if (!ov || !sg) return [];
+  return [h("h3", {}, "Overlay and digital signature"),
+    kv([["Overlay", ov.present ? `${fmtBytes(ov.size)} at ${ov.offset}` : "none"], ["Overlay entropy", ov.entropy == null ? "n/a" : String(ov.entropy)],
+        ["Overlay looks like", ov.looks_like || (ov.present ? "unknown (first bytes " + ov.first_bytes + ")" : "n/a")],
+        ["Signature", sg.present ? `present (${fmtBytes(sg.size)}), NOT verified` : "none"]]),
+    h("div", { class: "note" }, sg.note)];
+}
+
+function Resources() {
+  const r = DATA.resources;
+  if (!r) return [];
+  if (r.error) return [h("h3", {}, "Resources"), h("div", { class: "note" }, r.error)];
+  return [h("h3", {}, `Resources (${r.entries.length}${r.truncated ? ", list shortened" : ""})`),
+    r.entries.length ? table(["Type", "Name", "Size", "Entropy", "Starts with MZ"], r.entries.map((e) => [e.type, e.name, fmtBytes(e.size), e.entropy == null ? "" : String(e.entropy), e.embedded_pe ? "yes" : ""])) : h("div", {}, "none")];
 }
 
 function Imports() {
@@ -507,18 +596,41 @@ function HybridAnalysis() {
   return [...head, h("div", { class: cls }, HA.message || "Failed."), HA.link ? kv([["Hybrid Analysis page", HA.link]]) : null, again].filter(Boolean);
 }
 
+function wordButton() {
+  return h("button", { class: "ghost", onclick: async () => {
+    const name = `mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.docx`;
+    status("Building the Word report…");
+    let r;
+    try { r = await fetch(`/api/reports/${SESSIONS[CUR].id}?format=docx`); } catch { r = null; }
+    if (!r || !r.ok) return status("Could not build the Word report" + (r ? ": " + await detail(r) : "."), true);
+    const blob = await r.blob();
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_b64) {
+      const b64 = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
+      const out = await window.pywebview.api.save_b64(name, b64);
+      status(out.saved ? "Saved to " + out.path : "");
+    } else {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      status("Downloaded " + name);
+    }
+  } }, "Save as Word (.docx)");
+}
+
 function Report() {
-  return [h("div", { class: "row" }, saver(`mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.md`, REPORT_MD),
+  return [h("div", { class: "row" }, wordButton(), saver(`mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.md`, REPORT_MD),
           saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, JSON.stringify(DATA, null, 2))),
     h("pre", {}, REPORT_MD || "report unavailable")];
 }
 
 const drop = $("drop"), input = $("file");
 $("pick").addEventListener("click", () => input.click());
-input.addEventListener("change", () => input.files[0] && analyze(input.files[0]));
+input.addEventListener("change", () => { if (input.files.length) analyzeMany(input.files); input.value = ""; });
 ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) analyze(f); });
+drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) analyzeMany(e.dataTransfer.files); });
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 

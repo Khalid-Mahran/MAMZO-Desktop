@@ -23,9 +23,9 @@ COVERAGE = {
     "2_initial_triage": "implemented (hashes, file type)",
     "3_structural_analysis": "implemented for PE",
     "4_import_and_api_analysis": "implemented for PE",
-    "5_strings_and_resources": "strings and IOCs implemented; resources not implemented",
-    "6_code_level_insights": "not implemented (needs a disassembler)",
-    "7_packing_and_entropy": "implemented (entropy, UPX section names)",
+    "5_strings_and_resources": "implemented (strings, IOCs, resource list with entropy)",
+    "6_code_level_insights": "partial (entry-point listing with Capstone, no control-flow graph)",
+    "7_packing_and_entropy": "implemented (entropy, UPX and PyInstaller markers, overlay, signature presence)",
     "8_documentation_and_reporting": "implemented (reports endpoint, lecture 3 form)",
 }
 
@@ -33,7 +33,7 @@ COVERAGE = {
 def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: bytes) -> dict:
     """Base analysis of ONE file (no nesting, no graph)."""
     file_type = triage.sniff_type(data)
-    structure, imports, exports, indicators, arch = None, [], [], [], None
+    structure, imports, exports, indicators, arch, resources = None, [], [], [], None, None
 
     if detected_type == "pe":
         try:
@@ -43,6 +43,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
                 imports = pe_parse.list_imports(pe)
                 exports = pe_parse.list_exports(pe)
                 indicators = pe_parse.import_indicators(imports)
+                resources = pe_parse.list_resources(pe)
                 file_type["description"] = f"PE{structure['bits'] or '?'} executable (Windows)"
             finally:
                 pe.close()
@@ -65,6 +66,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "import_indicators": indicators,
         "exports": exports,
         "archive": arch,
+        "resources": resources,
         "packing": packing.assess(data, structure),
         "strings": strings,
         "iocs": strings_iocs.find_iocs(strings),
@@ -73,7 +75,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def analyze(
@@ -112,13 +114,16 @@ EXTRA_COVERAGE = {
     "yara_generation": "implemented (rule from imports/strings of each PE artifact)",
     "ml_classifier": "not implemented (needs a labeled dataset, e.g. EMBER)",
     "shap_explainability": "not implemented (depends on the ML classifier)",
-    "disassembly": "not implemented",
+    "disassembly": "entry-point listing only (Capstone), no control-flow graph",
+    "authenticode": "signature presence is reported, it is not verified",
+    "pyinstaller_upx": "detected from markers; PyInstaller contents are listed, nothing is extracted or unpacked",
     "risk_score": "not computed (ML term and heuristic weights are not defined yet)",
 }
 
 LIMITATIONS_V2 = [
     "Static analysis only: no sample is executed, and nested files are processed in memory only.",
-    "Only ZIP containers are opened. PyInstaller, UPX unpacking and other formats are not extracted.",
+    "Only ZIP containers are opened. PyInstaller and UPX are detected (PyInstaller contents are listed), but nothing is unpacked.",
+    "A digital signature is reported as present or absent. It is not verified, so present does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
-    "No ML score, no SHAP, no disassembly, no antivirus or threat-intelligence lookup.",
+    "No ML score and no SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
 ]

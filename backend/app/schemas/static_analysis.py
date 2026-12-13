@@ -35,6 +35,37 @@ class Section(BaseModel):
     packer_name_match: bool
 
 
+class Overlay(BaseModel):
+    present: bool
+    offset: Optional[str] = None
+    size: int = 0
+    entropy: Optional[float] = None
+    first_bytes: Optional[str] = None
+    looks_like: Optional[str] = None
+
+
+class Signature(BaseModel):
+    present: bool
+    verified: bool = False
+    offset: Optional[int] = None
+    size: Optional[int] = None
+    note: str
+
+
+class ResourceEntry(BaseModel):
+    type: str
+    name: str
+    size: int
+    entropy: Optional[float] = None
+    embedded_pe: bool = False
+
+
+class Resources(BaseModel):
+    error: Optional[str] = None
+    entries: list[ResourceEntry] = []
+    truncated: bool = False
+
+
 class Structure(BaseModel):
     parse_error: Optional[str] = None
     bits: Optional[int] = None
@@ -47,6 +78,8 @@ class Structure(BaseModel):
     subsystem: Optional[str] = None
     number_of_sections: Optional[int] = None
     sections: list[Section] = []
+    overlay: Optional[Overlay] = None
+    signature: Optional[Signature] = None
 
 
 class ImportEntry(BaseModel):
@@ -92,6 +125,9 @@ class Packing(BaseModel):
     overall_entropy: float
     indicators: list[PackingIndicator]
     assessment: str
+    entropy_note: Optional[str] = None
+    upx: Optional[dict] = None
+    pyinstaller: Optional[dict] = None
 
 
 class Strings(BaseModel):
@@ -171,6 +207,7 @@ class StaticResultOut(BaseModel):
     import_indicators: list[ImportIndicator]
     exports: list[str]
     archive: Optional[Archive] = None
+    resources: Optional[Resources] = None
     packing: Packing
     strings: Strings
     iocs: IOCs

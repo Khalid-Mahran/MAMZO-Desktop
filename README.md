@@ -32,14 +32,15 @@ User manual (v0.2.1) with real screenshots: download and install on macOS, Windo
 
 ## What it does
 
-- **Overview:** hashes, file type, size, entropy of the whole file, packing indicators.
-- **Structure and Imports:** PE headers and sections, imported DLLs and functions, a watch-list of suspicious APIs.
+- **Overview:** hashes, file type, size, entropy of the whole file, packing indicators (UPX and PyInstaller markers; the PyInstaller contents are listed, nothing is extracted).
+- **Structure and Imports:** PE headers and sections, overlay, resources with entropy, whether a digital signature is present (not verified), imported DLLs and functions, a watch-list of suspicious APIs.
 - **Strings and IOCs:** URLs, IP addresses and other indicators. Values that are never real hosts (0.0.0.0, netmasks, 1.0.0.0) are left out.
 - **ZIP files:** opens nested archives and analyzes each member. For a password-protected ZIP (most malware archives, often `infected`) type the password in the box under the drop zone; it is used in memory only and never saved. Only the classic ZIP encryption is supported, not AES.
 - **Graph:** interactive map of how the files, URLs and indicators in an archive relate to each other. Click a node for its details.
 - **Disassembly:** x86/x64 listing from the entry point.
 - **ATT&CK and YARA:** technique hints from the evidence and a draft YARA rule you can save.
-- **Report:** a Markdown report and the full JSON result.
+- **Report:** a Word (.docx) report, a Markdown report and the full JSON result.
+- **Several files at once:** choose or drop many files to get a results table (saved as CSV) and one tab per file.
 - **History and Similar:** past analyses stay on your computer (you can switch this off), and new files are compared with them.
 - Files up to 5 GB.
 

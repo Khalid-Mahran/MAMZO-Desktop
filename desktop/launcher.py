@@ -74,6 +74,20 @@ class Api:
         pathlib.Path(path).write_text(text, encoding="utf-8")
         return {"saved": True, "path": str(path)}
 
+    def save_b64(self, filename: str, b64: str):
+        """Same as save_text for binary files (the Word report). The content is base64."""
+        import base64
+
+        import webview
+
+        safe = "".join(c for c in filename if c.isalnum() or c in "._- ")[:80] or "mamzo.bin"
+        picked = self.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=safe)
+        if not picked:
+            return {"saved": False}
+        path = picked if isinstance(picked, str) else picked[0]
+        pathlib.Path(path).write_bytes(base64.b64decode(b64))
+        return {"saved": True, "path": str(path)}
+
 
 def start_server():
     import uvicorn

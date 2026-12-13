@@ -81,7 +81,10 @@ def describe_structure(pe: pefile.PE) -> dict:
             }
         )
     raw_ts = int(pe.FILE_HEADER.TimeDateStamp)
+    overlay, signature = describe_overlay_and_signature(pe)
     return {
+        "overlay": overlay,
+        "signature": signature,
         "bits": bits,
         "machine": MACHINES.get(pe.FILE_HEADER.Machine, hex(pe.FILE_HEADER.Machine)),
         "is_dll": bool(pe.is_dll()),
@@ -93,6 +96,99 @@ def describe_structure(pe: pefile.PE) -> dict:
         "number_of_sections": len(sections),
         "sections": sections,
     }
+
+
+SECURITY_DIR = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]
+RESOURCE_DIR = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]
+MAX_RESOURCES = 200
+MAX_RESOURCE_ENTROPY_BYTES = 8 * 1024 * 1024
+
+
+def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
+    """Overlay = bytes after the last section. Signature = the Authenticode blob in the security directory.
+
+    The signature is only detected, never verified: checking the chain and the hash needs a full
+    Authenticode implementation, so "present" does not mean "valid".
+    """
+    data = pe.__data__
+    total = len(data)
+    end = int(pe.OPTIONAL_HEADER.SizeOfHeaders)
+    for s in pe.sections:
+        end = max(end, int(s.PointerToRawData) + int(s.SizeOfRawData))
+    sec = pe.OPTIONAL_HEADER.DATA_DIRECTORY[SECURITY_DIR]
+    sig_off, sig_size = int(sec.VirtualAddress), int(sec.Size)  # for this directory VirtualAddress is a FILE offset
+    sig_ok = sig_size > 0 and 0 < sig_off < total and sig_off + sig_size <= total
+    signature = {
+        "present": bool(sig_size > 0),
+        "verified": False,
+        "offset": sig_off if sig_size else None,
+        "size": sig_size if sig_size else None,
+        "note": ("An Authenticode signature blob is present but NOT verified by MAMZO. Present does not mean valid or trusted."
+                 if sig_size else "No Authenticode signature found."),
+    }
+    if sig_size and not sig_ok:
+        signature["note"] = "The security directory points outside the file (damaged or tampered header). Not verified."
+    overlay_end = sig_off if sig_ok and sig_off >= end else total
+    ov_size = max(0, overlay_end - end) if end < total else 0
+    overlay = {"present": ov_size > 0, "offset": hex(end) if ov_size else None, "size": ov_size}
+    if ov_size:
+        head = bytes(data[end:end + 8])
+        overlay.update({"entropy": shannon_range(data, end, ov_size), "first_bytes": head.hex(),
+                        "looks_like": _magic_name(head)})
+    return overlay, signature
+
+
+def _magic_name(head: bytes) -> Optional[str]:
+    if head[:2] == b"MZ":
+        return "PE file"
+    if head[:4] == b"PK\x03\x04":
+        return "ZIP archive"
+    if head[:4] == b"\x7fELF":
+        return "ELF file"
+    if head[:4] == b"Rar!":
+        return "RAR archive"
+    if head[:6] == b"7z\xbc\xaf\x27\x1c":
+        return "7-Zip archive"
+    return None
+
+
+def list_resources(pe: pefile.PE) -> dict:
+    """Resource entries (type, size, entropy). Flags resources that start with the PE magic ('MZ')."""
+    try:
+        pe.parse_data_directories(directories=[RESOURCE_DIR])
+    except Exception as exc:  # damaged resource tree
+        return {"error": f"resource directory not readable: {exc}", "entries": [], "truncated": False}
+    root = getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None)
+    out, truncated = [], False
+    if root is None:
+        return {"error": None, "entries": [], "truncated": False}
+    for t in root.entries:
+        tname = pefile.RESOURCE_TYPE.get(t.id) if t.id is not None else str(t.name)
+        tname = (tname or f"id {t.id}").replace("RT_", "")
+        for n in getattr(getattr(t, "directory", None), "entries", []) or []:
+            for lang in getattr(getattr(n, "directory", None), "entries", []) or []:
+                d = getattr(lang, "data", None)
+                if d is None:
+                    continue
+                if len(out) >= MAX_RESOURCES:
+                    truncated = True
+                    break
+                rva, size = int(d.struct.OffsetToData), int(d.struct.Size)
+                entry = {"type": tname, "name": str(n.name) if n.name is not None else str(n.id), "size": size,
+                         "entropy": None, "embedded_pe": False}
+                try:
+                    if 0 < size <= MAX_RESOURCE_ENTROPY_BYTES:
+                        blob = pe.get_data(rva, size)
+                        entry["entropy"] = shannon_range(blob)
+                        entry["embedded_pe"] = blob[:2] == b"MZ"
+                except Exception:
+                    pass
+                out.append(entry)
+            if truncated:
+                break
+        if truncated:
+            break
+    return {"error": None, "entries": out, "truncated": truncated}
 
 
 def list_imports(pe: pefile.PE) -> list:

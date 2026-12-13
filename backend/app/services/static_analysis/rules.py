@@ -67,13 +67,18 @@ def evaluate(artifacts: list) -> dict:
                                    [{"artifact": who, "detail": run_keys[0][:120]}]))
 
         pk = art["packing_indicators"]
-        names = [p for p in pk if p["type"] == "packer_section_name"]
+        names = [p for p in pk if p["type"] == "packer_section_name" or (p["type"] == "upx_marker" and "banner and" in p["detail"])]
+        one_marker = [p for p in pk if p["type"] == "upx_marker" and "banner and" not in p["detail"]]
+        entropy_hits = [p for p in pk if p["type"] == "high_section_entropy"]
         if names:
-            heuristics.append(_hit("H-PACKER", "UPX-style section name", "strong", ["T1027.002"],
-                                   [{"artifact": who, "detail": p.get("section", "")} for p in names]))
-        elif pk:
+            heuristics.append(_hit("H-PACKER", "UPX marker or UPX-style section name", "strong", ["T1027.002"],
+                                   [{"artifact": who, "detail": p.get("section") or p["detail"]} for p in names]))
+        elif one_marker:
+            heuristics.append(_hit("H-UPXSTR", "Single UPX marker (banner or magic only)", "weak", ["T1027.002"],
+                                   [{"artifact": who, "detail": p["detail"]} for p in one_marker]))
+        elif entropy_hits:
             heuristics.append(_hit("H-ENTROPY", "High-entropy section", "weak", ["T1027"],
-                                   [{"artifact": who, "detail": p.get("section", "")} for p in pk]))
+                                   [{"artifact": who, "detail": p.get("section", "")} for p in entropy_hits]))
 
     mitre: dict[str, dict] = {}
     for h in heuristics:

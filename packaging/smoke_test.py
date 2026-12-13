@@ -95,6 +95,8 @@ def main(exe: str) -> None:
         for ep in ("mitre", "yara", "graph", "disasm"):
             assert call(f"{base}/api/analysis/{aid}/{ep}")[0] == 200, ep
         assert call(f"{base}/api/reports/{aid}")[0] == 200, "report"
+        status, raw = call(f"{base}/api/reports/{aid}?format=docx")
+        assert status == 200 and raw[:2] == b"PK", "Word report (python-docx must be bundled)"
         print("SMOKE TEST PASSED")
     finally:
         proc.terminate()

@@ -38,6 +38,8 @@ def build_report(info: dict, st: dict) -> dict:
                     "entry_point_rva": struct.get("entry_point_rva"),
                     "sections": [s["name"] for s in struct.get("sections", [])],
                 },
+                "overlay": struct.get("overlay"),
+                "digital_signature": struct.get("signature"),
                 "imported_functions": {i["dll"]: i["functions"] for i in st["imports"]},
                 "exported_functions": st["exports"],
                 "strings_of_interest": iocs,
@@ -47,7 +49,8 @@ def build_report(info: dict, st: dict) -> dict:
                 "obfuscation_techniques": st["packing"]["indicators"] or "no packing indicators found",
                 "archive_indicators": (st.get("archive") or {}).get("indicators"),
                 "suspicious_code_segments": "not assessed (needs disassembly)",
-                "embedded_resources": "not assessed",
+                "embedded_resources": _resource_summary(st.get("resources")),
+                "pyinstaller_contents": _pyi_summary(st["packing"].get("pyinstaller")),
             },
             "5_behavioral_indicators": {
                 "potential_capabilities": categories or ND,
@@ -84,6 +87,34 @@ def build_report(info: dict, st: dict) -> dict:
             "9_additional_notes": st["limitations"],
         },
     }
+
+
+def _resource_summary(res: dict | None):
+    if not res:
+        return "not assessed (not a PE file)" if res is None else ND
+    if res.get("error"):
+        return res["error"]
+    entries = res["entries"]
+    if not entries:
+        return "no resources found"
+    embedded = [f"{e['type']}/{e['name']}" for e in entries if e.get("embedded_pe")]
+    top = sorted(entries, key=lambda e: e["size"], reverse=True)[:5]
+    return {
+        "count": len(entries),
+        "embedded_pe_resources": embedded or "none",
+        "largest": [f"{e['type']}/{e['name']} {e['size']} bytes, entropy {e['entropy']}" for e in top],
+    }
+
+
+def _pyi_summary(pyi: dict | None):
+    arc = (pyi or {}).get("archive")
+    if not arc:
+        return "not detected" if not pyi else "bootloader strings only, archive not read"
+    if arc.get("parse_error") and not arc.get("entries"):
+        return arc["parse_error"]
+    return {"entry_count": arc["entry_count"], "python_library": arc.get("python_library"),
+            "scripts": [e["name"] for e in arc["entries"] if e["type"] == "script"],
+            "note": "listed from the archive table of contents; nothing was extracted"}
 
 
 def to_markdown(rep: dict) -> str:

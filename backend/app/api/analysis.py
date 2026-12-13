@@ -4,7 +4,7 @@ import uuid
 import zipfile
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -12,6 +12,7 @@ from app.models.investigation import Investigation
 from app.schemas.static_analysis import Graph, StaticResultOut, YaraOut
 from app.services.analysis_runner import AnalysisError, _open_sample, get_or_run
 from app.services.static_analysis import report as report_mod
+from app.services.static_analysis import report_docx
 from app.services.static_analysis import ecosystem, rules
 from app.services.static_analysis.disasm import disassemble_entry
 from app.services.static_analysis.pipeline import analyze_artifact
@@ -55,10 +56,15 @@ def get_yara(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
 
 @router.get("/reports/{analysis_id}")
 def get_report(analysis_id: uuid.UUID, format: str = "json", db: Session = Depends(get_db)):
-    if format not in ("json", "markdown"):
-        raise HTTPException(status_code=400, detail="format must be 'json' or 'markdown'")
+    if format not in ("json", "markdown", "docx"):
+        raise HTTPException(status_code=400, detail="format must be 'json', 'markdown' or 'docx'")
     item, result = _result_for(db, analysis_id)
     rep = report_mod.build_report({"filename": item.filename}, result)
+    if format == "docx":
+        body = report_docx.build(item.filename, result, rep)
+        name = f"mamzo_report_{result['triage']['hashes']['sha256'][:12]}.docx"
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
     if format == "markdown":
         return PlainTextResponse(report_mod.to_markdown(rep), media_type="text/markdown")
     return rep

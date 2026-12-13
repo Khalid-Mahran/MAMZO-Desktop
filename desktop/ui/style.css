@@ -41,6 +41,7 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .sess .x{padding:0 8px}
 .sw{color:var(--mut);font-size:13px;display:flex;gap:6px;align-items:center}
 #history{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px;max-height:300px;overflow:auto}
+#batch{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:10px}
 
 .net{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mut)}
 .net .dot{background:#6b7a96;margin:0}.net.on .dot{background:var(--ok)}.net.off .dot{background:#6b7a96}
