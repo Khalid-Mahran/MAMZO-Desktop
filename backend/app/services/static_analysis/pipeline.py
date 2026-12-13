@@ -115,7 +115,7 @@ EXTRA_COVERAGE = {
     "ml_classifier": "not implemented (needs a labeled dataset, e.g. EMBER)",
     "shap_explainability": "not implemented (depends on the ML classifier)",
     "disassembly": "entry-point listing only (Capstone), no control-flow graph",
-    "authenticode": "signature presence is reported, it is not verified",
+    "authenticode": "offline check: does the signature fit this file, who signed it. Certificate chain, revocation and timestamp are not checked",
     "pyinstaller_upx": "detected from markers; PyInstaller contents are listed, nothing is extracted or unpacked",
     "risk_score": "not computed (ML term and heuristic weights are not defined yet)",
 }
@@ -123,7 +123,7 @@ EXTRA_COVERAGE = {
 LIMITATIONS_V2 = [
     "Static analysis only: no sample is executed, and nested files are processed in memory only.",
     "Only ZIP containers are opened. PyInstaller and UPX are detected (PyInstaller contents are listed), but nothing is unpacked.",
-    "A digital signature is reported as present or absent. It is not verified, so present does not mean trusted.",
+    "A digital signature is checked offline (it fits the file or not, and who signed it). The signer is not checked against a trust store, so a signature that fits does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
     "No ML score and no SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
 ]

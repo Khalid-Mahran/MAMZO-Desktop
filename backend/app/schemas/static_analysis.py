@@ -50,6 +50,7 @@ class Signature(BaseModel):
     offset: Optional[int] = None
     size: Optional[int] = None
     note: str
+    verification: Optional[dict] = None
 
 
 class ResourceEntry(BaseModel):
@@ -119,6 +120,7 @@ class PackingIndicator(BaseModel):
     type: str
     section: Optional[str] = None
     detail: str
+    packer: Optional[str] = None
 
 
 class Packing(BaseModel):

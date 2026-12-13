@@ -107,8 +107,8 @@ MAX_RESOURCE_ENTROPY_BYTES = 8 * 1024 * 1024
 def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
     """Overlay = bytes after the last section. Signature = the Authenticode blob in the security directory.
 
-    The signature is only detected, never verified: checking the chain and the hash needs a full
-    Authenticode implementation, so "present" does not mean "valid".
+    The signature is checked offline (does it fit this exact file, who signed it). Trust in the signer is NOT
+    established (no trust store, revocation or timestamp check), so "valid for this file" does not mean "trusted".
     """
     data = pe.__data__
     total = len(data)
@@ -123,11 +123,15 @@ def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
         "verified": False,
         "offset": sig_off if sig_size else None,
         "size": sig_size if sig_size else None,
-        "note": ("An Authenticode signature blob is present but NOT verified by MAMZO. Present does not mean valid or trusted."
+        "note": ("An Authenticode signature is present. MAMZO checks it offline (see verification); the signer is NOT checked against a trust store."
                  if sig_size else "No Authenticode signature found."),
     }
     if sig_size and not sig_ok:
         signature["note"] = "The security directory points outside the file (damaged or tampered header). Not verified."
+    elif sig_size:
+        from app.services.static_analysis import authenticode
+
+        signature["verification"] = authenticode.verify(data, pe)
     overlay_end = sig_off if sig_ok and sig_off >= end else total
     ov_size = max(0, overlay_end - end) if end < total else 0
     overlay = {"present": ov_size > 0, "offset": hex(end) if ov_size else None, "size": ov_size}

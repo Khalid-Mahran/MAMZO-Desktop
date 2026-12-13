@@ -94,9 +94,26 @@ def _find_pyinstaller(data) -> dict | None:
     return out
 
 
+# Section names these packers/protectors are known to use. A name can be forged or reused, so a match is a hint, not proof.
+KNOWN_PACKER_SECTIONS = {
+    ".aspack": "ASPack", ".adata": "ASPack",
+    ".mpress1": "MPRESS", ".mpress2": "MPRESS",
+    ".vmp0": "VMProtect", ".vmp1": "VMProtect", ".vmp2": "VMProtect",
+    ".themida": "Themida/WinLicense", ".winlice": "Themida/WinLicense",
+    "pec2": "PECompact", "pec2mo": "PECompact", "pec2to": "PECompact",
+    ".petite": "Petite",
+    ".nsp0": "NsPack", ".nsp1": "NsPack", ".nsp2": "NsPack",
+    ".enigma1": "Enigma Protector", ".enigma2": "Enigma Protector",
+}
+
+
 def assess(data: bytes, structure: dict | None) -> dict:
     indicators = []
     for s in (structure or {}).get("sections", []):
+        packer = KNOWN_PACKER_SECTIONS.get(s["name"].strip().strip("\x00").lower())
+        if packer:
+            indicators.append({"type": "known_packer_section", "section": s["name"], "packer": packer,
+                               "detail": f"section name used by {packer} (a name alone is not proof)"})
         if s["high_entropy"]:
             indicators.append(
                 {

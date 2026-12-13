@@ -11,6 +11,7 @@ TECHNIQUES = {
     "T1027": "Obfuscated Files or Information",
     "T1027.002": "Obfuscated Files or Information: Software Packing",
     "T1027.007": "Obfuscated Files or Information: Dynamic API Resolution",
+    "T1036.001": "Masquerading: Invalid Code Signature",
     "T1071.001": "Application Layer Protocol: Web Protocols",
     "T1105": "Ingress Tool Transfer",
     "T1112": "Modify Registry",
@@ -79,6 +80,15 @@ def evaluate(artifacts: list) -> dict:
         elif entropy_hits:
             heuristics.append(_hit("H-ENTROPY", "High-entropy section", "weak", ["T1027"],
                                    [{"artifact": who, "detail": p.get("section", "")} for p in entropy_hits]))
+
+        known = [p for p in pk if p["type"] == "known_packer_section"]
+        if known:
+            heuristics.append(_hit("H-PACKER2", "Section name of a known packer or protector (not UPX)", "weak", ["T1027.002"],
+                                   [{"artifact": who, "detail": f"{p['packer']}: {p.get('section')}"} for p in known]))
+
+        if art.get("signature_integrity") in ("file_modified_after_signing", "signature_broken"):
+            heuristics.append(_hit("H-SIGBAD", "Signature present but does not fit the file", "weak", ["T1036.001"],
+                                   [{"artifact": who, "detail": art["signature_integrity"].replace("_", " ")}]))
 
     mitre: dict[str, dict] = {}
     for h in heuristics:

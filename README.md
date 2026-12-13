@@ -32,8 +32,8 @@ User manual (v0.2.1) with real screenshots: download and install on macOS, Windo
 
 ## What it does
 
-- **Overview:** hashes, file type, size, entropy of the whole file, packing indicators (UPX and PyInstaller markers; the PyInstaller contents are listed, nothing is extracted).
-- **Structure and Imports:** PE headers and sections, overlay, resources with entropy, whether a digital signature is present (not verified), imported DLLs and functions, a watch-list of suspicious APIs.
+- **Overview:** hashes, file type, size, entropy of the whole file, packing indicators (UPX and PyInstaller markers, section names of ASPack, MPRESS, VMProtect, Themida, PECompact, Petite, NsPack and Enigma; the PyInstaller contents are listed, nothing is extracted).
+- **Structure and Imports:** PE headers and sections, overlay, resources with entropy, the digital signature: who signed it and whether it fits this exact file (checked offline; the signer is **not** checked against a trust store), imported DLLs and functions, a watch-list of suspicious APIs.
 - **Strings and IOCs:** URLs, IP addresses and other indicators. Values that are never real hosts (0.0.0.0, netmasks, 1.0.0.0) are left out.
 - **ZIP files:** opens nested archives and analyzes each member. For a password-protected ZIP (most malware archives, often `infected`) type the password in the box under the drop zone; it is used in memory only and never saved. Only the classic ZIP encryption is supported, not AES.
 - **Graph:** interactive map of how the files, URLs and indicators in an archive relate to each other. Click a node for its details.

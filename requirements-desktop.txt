@@ -11,3 +11,5 @@ capstone==5.0.9
 certifi
 python-docx==1.2.0
 mcp==2.3.0
+asn1crypto==1.5.1
+cryptography>=42

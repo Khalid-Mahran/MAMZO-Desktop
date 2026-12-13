@@ -158,13 +158,21 @@ async function analyzeMany(fileList) {
   if (first) show(first.idx);
 }
 
+const SIG_TEXT = {
+  valid_for_this_file: "fits this file (signer NOT checked against a trust store)",
+  file_modified_after_signing: "DOES NOT fit this file: it was changed after signing, or the signature was copied",
+  signature_broken: "signature itself is broken",
+  not_checked: "present, could not be checked",
+};
+const sigShort = (sg) => !sg ? "n/a" : !sg.present ? "none" : ({ valid_for_this_file: "fits file", file_modified_after_signing: "MODIFIED after signing", signature_broken: "broken" }[sg.verification && sg.verification.integrity] || "present, unchecked");
+
 function batchRow(r) {
   if (r.idx == null) return [r.name, "refused", "", "", "", "", "", "", r.err || "failed"];
   const d = SESSIONS[r.idx].DATA, hits = d.risk.terms.heuristic_hits;
-  const pk = [...new Set(d.packing.indicators.map((i) => ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
+  const pk = [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
   const sg = d.structure && d.structure.signature;
   return [r.name, d.triage.file_type.format, d.triage.hashes.sha256.slice(0, 16), fmtBytes(d.triage.size_bytes), String(d.graph.nodes.length),
-    `${hits.strong} / ${hits.weak}`, pk || "none", sg ? (sg.present ? "present, not verified" : "none") : "n/a", ""];
+    `${hits.strong} / ${hits.weak}`, pk || "none", sigShort(sg), ""];
 }
 
 function drawBatch(rows) {
@@ -305,8 +313,19 @@ function OverlayAndSignature(s) {
   return [h("h3", {}, "Overlay and digital signature"),
     kv([["Overlay", ov.present ? `${fmtBytes(ov.size)} at ${ov.offset}` : "none"], ["Overlay entropy", ov.entropy == null ? "n/a" : String(ov.entropy)],
         ["Overlay looks like", ov.looks_like || (ov.present ? "unknown (first bytes " + ov.first_bytes + ")" : "n/a")],
-        ["Signature", sg.present ? `present (${fmtBytes(sg.size)}), NOT verified` : "none"]]),
-    h("div", { class: "note" }, sg.note)];
+        ["Signature", sg.present ? `present (${fmtBytes(sg.size)}): ${SIG_TEXT[(sg.verification || {}).integrity] || SIG_TEXT.not_checked}` : "none"],
+        ...(sigSigner(sg))]),
+    h("div", { class: "note" }, sg.note + (sg.verification ? " " + sg.verification.detail : ""))];
+}
+
+function sigSigner(sg) {
+  const v = sg.verification;
+  if (!v) return [];
+  const rows = [];
+  if (v.signer) rows.push(["Signed by", v.signer.subject], ["Issuer", v.signer.issuer], ["Certificate valid", `${v.signer.not_before.slice(0, 10)} to ${v.signer.not_after.slice(0, 10)}`], ["Serial", v.signer.serial]);
+  rows.push(["Digest check", v.digest_match == null ? "not done" : v.digest_match ? `matches (${v.digest_algorithm})` : `MISMATCH (${v.digest_algorithm})`],
+            ["Signature maths", v.signature_math == null ? "not done" : v.signature_math ? "correct" : "WRONG"], ["Certificate chain", "not checked"]);
+  return rows;
 }
 
 function Resources() {

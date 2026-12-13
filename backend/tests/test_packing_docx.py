@@ -71,13 +71,14 @@ def test_overlay_is_measured_and_identified():
     assert ov["present"] and ov["size"] == 64 and ov["looks_like"] == "ZIP archive"
 
 
-def test_signature_is_present_but_never_verified_and_not_counted_as_overlay():
+def test_signature_is_present_never_trusted_and_not_counted_as_overlay():
     base = tiny_pe()
     blob = b"\x01" * 200
     data = with_security_dir(base, len(base), len(blob)) + blob
     st = analyze_pe(data)["structure"]
     assert st["signature"]["present"] and st["signature"]["verified"] is False
-    assert "NOT verified" in st["signature"]["note"]
+    assert "NOT checked against a trust store" in st["signature"]["note"]
+    assert st["signature"]["verification"]["integrity"] == "not_checked"  # a blob of 0x01 bytes is not a signature
     assert st["overlay"]["present"] is False  # the signature blob is not an overlay
 
 

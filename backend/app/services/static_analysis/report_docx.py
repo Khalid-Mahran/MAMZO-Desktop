@@ -100,7 +100,11 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
         doc.add_heading("Overlay and digital signature", 2)
         _kv(doc, [("Overlay present", ov.get("present")), ("Overlay size (bytes)", ov.get("size")),
                   ("Overlay entropy", ov.get("entropy")), ("Overlay looks like", ov.get("looks_like")),
-                  ("Signature present", sg.get("present")), ("Signature verified", sg.get("verified")),
+                  ("Signature present", sg.get("present")),
+                  ("Signature fits this file", (sg.get("verification") or {}).get("integrity")),
+                  ("Signed by", ((sg.get("verification") or {}).get("signer") or {}).get("subject")),
+                  ("Issuer", ((sg.get("verification") or {}).get("signer") or {}).get("issuer")),
+                  ("Certificate chain trusted", "not checked"),
                   ("Signature note", sg.get("note"))])
         res = st.get("resources") or {}
         if res.get("entries"):
