@@ -304,3 +304,11 @@ def test_redaction_truncation_scheme_spoof_and_names():
     assert fake["exfil_endpoints"] == []
     # secrets in names (a zip member) are caught by the central pass
     assert "AbCdEfGhIj" not in pipeline._redact_tree({"a": [{"name": "discord.com/api/webhooks/123456789012345678/" + sec + ".txt"}]})["a"][0]["name"]
+
+
+def test_markers_rule_runs_and_context_markers_never_make_it_strong():
+    a = art(); a["iocs"] = {**a["iocs"], "family_markers": ["Chromium encryption component reference", "onion address"]}
+    h = [x for x in rules.evaluate([a])["heuristics"] if x["rule_id"] == "H-MARKERS"][0]
+    assert h["strength"] == "weak" and h["techniques"] == []
+    b = art(); b["iocs"] = {**b["iocs"], "family_markers": ["shadow copy deletion", "ransom note text"]}
+    assert [x for x in rules.evaluate([b])["heuristics"] if x["rule_id"] == "H-MARKERS"][0]["strength"] == "strong"

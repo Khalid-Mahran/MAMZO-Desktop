@@ -27,7 +27,7 @@ TECHNIQUES = {
 
 import re
 
-from app.services.static_analysis import capabilities
+from app.services.static_analysis import capabilities, strings_iocs
 
 _RUNKEY = re.compile(r"\\Run(?:Once|Services|ServicesOnce|Ex|OnceEx)?(?:\\|$|\s)", re.I)
 
