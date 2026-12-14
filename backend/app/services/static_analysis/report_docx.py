@@ -15,8 +15,9 @@ MAX_CELL = 600
 MAX_ROWS = 400
 
 
-def clean(v, limit: int = MAX_CELL) -> str:
-    text = defang_text(_BAD.sub("�", "" if v is None else str(v)))
+def clean(v, limit: int = MAX_CELL, defang: bool = True) -> str:
+    text = _BAD.sub("�", "" if v is None else str(v))
+    text = defang_text(text) if defang else text
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -48,7 +49,7 @@ def _kv(doc, pairs: list):
 
 def _mono(doc, text: str):
     p = doc.add_paragraph()
-    run = p.add_run(clean(text, 20000))
+    run = p.add_run(clean(text, 20000, defang=False))  # a YARA rule keeps its line breaks and symbols; it contains no live URLs
     run.font.name = "Courier New"
     run.font.size = Pt(8)
     return p

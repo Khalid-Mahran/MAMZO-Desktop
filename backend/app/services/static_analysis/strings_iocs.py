@@ -1,7 +1,7 @@
 """Step 5 of lecture 4 (Strings and Resources): ASCII/UTF-16 strings and simple IOC patterns."""
 import re
 
-from app.services.static_analysis.sanitize import REDACTED_URL, redact_secrets
+from app.services.static_analysis.sanitize import REDACTED_URL, redact_secrets, scrub
 
 _MAXLEN = 300
 
@@ -13,11 +13,11 @@ def extract_strings(data: bytes, min_len: int, cap: int) -> dict:
     for m in ascii_re.finditer(data):  # stop at cap + 1: a huge file must not build a huge list
         if len(ascii_all) > cap:
             break
-        ascii_all.append(redact_secrets(m.group().decode("ascii")[:_MAXLEN]))
+        ascii_all.append(scrub(m.group().decode("ascii"))[:_MAXLEN])
     for m in utf16_re.finditer(data):
         if len(utf16_all) > cap:
             break
-        utf16_all.append(redact_secrets(m.group().decode("utf-16-le")[:_MAXLEN]))
+        utf16_all.append(scrub(m.group().decode("utf-16-le"))[:_MAXLEN])
     truncated = len(ascii_all) > cap or len(utf16_all) > cap
     return {"ascii": ascii_all[:cap], "utf16": utf16_all[:cap], "truncated": truncated}
 
@@ -39,12 +39,13 @@ _BROWSER_DATA = re.compile(
     r"|\blogins\.json\b|\bkey4\.db\b|\\(?:discord|discordptb|discordcanary)\\Local Storage", re.I)
 _MARKERS = {
     "browser password SQL": re.compile(r"select\s+origin_url\s*,\s*(?:action_url\s*,\s*)?username_value\s*,\s*password_value|from\s+moz_logins|encrypted_value\s+from\s+cookies", re.I),
-    "Chromium key theft": re.compile(r"os_crypt", re.I),
+    "Chromium encryption component reference": re.compile(r"\bos_crypt\b", re.I),
     "Discord token format": re.compile(r"dQw4w9WgXcQ:|mfa\\?\.\[?\\?w-\]\{84\}", re.I),
     "shadow copy deletion": re.compile(r"vssadmin(?:\.exe)?\s+delete\s+shadows|wmic\s+shadowcopy\s+delete|bcdedit.{0,40}recoveryenabled\s+no", re.I),
     "onion address": re.compile(r"\b[a-z2-7]{16}\.onion\b|\b[a-z2-7]{56}\.onion\b", re.I),
     "ransom note text": re.compile(r"your\s+files\s+(?:have\s+been|are)\s+encrypted", re.I),
 }
+CONTEXT_MARKERS = {"Chromium encryption component reference", "onion address"}
 _GATEWAY_EXT = re.compile(r"\.(?:php\d?|aspx?|cgi|bin)(?:[?#]|$)", re.I)
 
 
@@ -75,7 +76,7 @@ _OID_PREFIX = ("2.5.", "1.3.6.", "1.2.840.", "2.16.840.", "1.3.14.", "2.23.")
 def _is_gateway(u: str) -> bool:
     """A drop-point style URL: a script or blob name right under a bare IP address, or as the only path segment (host/gate.php).
     Documentation links such as vendor.com/help/index.aspx have deeper paths and are not reported."""
-    rest = u.rstrip(".,;)]}'\"").split("://", 1)[-1]
+    rest = _trim(u).split("://", 1)[-1]
     host, _, path = rest.partition("/")
     path = path.split("?", 1)[0].split("#", 1)[0]
     if not path or not _GATEWAY_EXT.search(path + "?"):
@@ -105,12 +106,20 @@ def _uniq(items, cap=200):
     return out[:cap]
 
 
+def _trim(u: str) -> str:
+    """Drop sentence punctuation after a URL; keep a closing bracket that belongs to it."""
+    u = u.rstrip(".,;'\"")
+    while u and u[-1] in ")]}" and u.count(u[-1]) > u.count({")": "(", "]": "[", "}": "{"}[u[-1]]):
+        u = u[:-1].rstrip(".,;'\"")
+    return u
+
+
 def find_iocs(strings: dict) -> dict:
     text = [redact_secrets(x) for x in list(strings["ascii"]) + list(strings["utf16"])]  # idempotent: also covers strings from other readers
     urls, ips, emails, regs, paths = [], [], [], [], []
     hooks, browser, marks = [], [], set()
     for s in text:
-        hooks += [h if h.lower().startswith("http") else "https://" + h for h in REDACTED_URL.findall(s)]
+        hooks += [h if h.lower().startswith("http") else "https://" + h for h in REDACTED_URL.findall(s) if re.search(r"discord|slack|bot\d", h, re.I)]  # a bare hashed token is not an endpoint
         marks.update(n for n, rx in _MARKERS.items() if rx.search(s))
         urls += _URL.findall(s)
         ips += [m for m in _IPV4.findall(s) if _valid_ip(m)]
@@ -118,7 +127,7 @@ def find_iocs(strings: dict) -> dict:
         regs += _REG.findall(s)
         paths += _PATH.findall(s)
         browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
-    urls = [u.rstrip(".,;)]}'\"") for u in urls]
+    urls = [_trim(u) for u in urls]
     urls = [u for u in urls if not _boring_url(u) and "[redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
     ips = [i for i in ips if not _boring_ip(i)]
     return {

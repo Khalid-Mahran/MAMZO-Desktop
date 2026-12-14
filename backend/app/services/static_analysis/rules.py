@@ -32,7 +32,7 @@ from app.services.static_analysis import capabilities
 _RUNKEY = re.compile(r"\\Run(?:Once|Services|ServicesOnce|Ex|OnceEx)?(?:\\|$|\s)", re.I)
 
 
-NOISY_WHEN_WEAK = {"T1622", "T1027", "T1112", "T1105", "T1057", "T1055", "T1056.001", "T1547.001", "T1555.003", "T1567"}
+NOISY_WHEN_WEAK = {"T1622", "T1027", "T1112", "T1105", "T1057", "T1055", "T1056.001", "T1547.001", "T1555.003", "T1567", "T1543.003", "T1027.002"}
 
 
 def _funcs(art: dict, category: str) -> set:
@@ -117,7 +117,8 @@ def evaluate(artifacts: list) -> dict:
         reg_api = _funcs(art, "registry_modification")
         run_keys = [k for k in art["iocs"].get("registry_keys", []) if _RUNKEY.search(k)]
         if reg_api and run_keys:
-            heuristics.append(_hit("H-PERSIST", "Registry write plus Run key string", "strong", ["T1112", "T1547.001"],
+            odd = any(re.search(r"(?i)\\(temp|appdata|programdata|users\\public)\\", k) for k in art["iocs"].get("registry_keys", []))  # installers also set Run keys: strong only with a user-writable path
+            heuristics.append(_hit("H-PERSIST", "Autostart indicators: registry write plus Run key string", "strong" if odd else "weak", ["T1112", "T1547.001"],
                                    [{"artifact": who, "detail": f"{', '.join(sorted(reg_api))}; {run_keys[0][:120]}"}]))
         elif reg_api:
             heuristics.append(_hit("H-REGWRITE", "Registry write API", "weak", ["T1112"],
@@ -144,7 +145,7 @@ def evaluate(artifacts: list) -> dict:
         # It is strong only next to a packing sign or injection APIs.
         dyn = _funcs(art, "dynamic_api_resolution")
         if dyn:
-            corroborated = bool(inj or names or entropy_hits or [p for p in pk if p["type"] == "known_packer_section"])
+            corroborated = bool(inj_cap or names or [p for p in pk if p["type"] == "known_packer_section"])  # entropy alone is also compressed resources
             heuristics.append(_hit("H-DYNAPI", "Runtime API resolution", "strong" if corroborated and len(dyn) >= 2 else "weak",
                                    ["T1027.007"] if corroborated and len(dyn) >= 2 else [],
                                    [{"artifact": who, "detail": ", ".join(sorted(dyn))}]))
@@ -159,22 +160,22 @@ def evaluate(artifacts: list) -> dict:
         bpaths = iocs.get("browser_data_paths", [])
         gates = iocs.get("gateway_urls", [])
         steal_api = "CryptUnprotectData" in set(art.get("import_names") or [])
-        signed_ok = False  # "fits the file" is an integrity check only and stealers can be signed too: a signature does not lower these rules
         cred_paths = [b for b in bpaths if re.search(r"Login Data|key4\.db|logins\.json|leveldb", b, re.I)]
         if hooks:
-            strong_exfil = bool(cred_paths) and steal_api and not signed_ok
+            strong_exfil = bool(cred_paths) and steal_api
             heuristics.append(_hit("H-EXFIL", "Chat webhook or bot endpoint string present" + (" next to browser credential access" if strong_exfil else ""),
                                    "strong" if strong_exfil else "weak", ["T1567"] if strong_exfil else [],
                                    [{"artifact": who, "detail": h[:120]} for h in hooks[:5]]))
         if bpaths:
-            strong_b = bool(cred_paths) and steal_api and bool(net or hooks) and not signed_ok
+            strong_b = bool(cred_paths) and steal_api and bool(net or hooks)
             heuristics.append(_hit("H-BROWSERDATA", "Browser or chat-app data path strings" + (" with a decryption API and a way to send out" if strong_b else ""),
                                    "strong" if strong_b else "weak", ["T1555.003"] if strong_b else [],
                                    [{"artifact": who, "detail": b[:120]} for b in bpaths[:5]]))
         marks = iocs.get("family_markers", [])
         if marks:
-            heuristics.append(_hit("H-MARKERS", "Text typical of stealers, ransomware or onion services (" + ", ".join(marks[:4]) + ")",
-                                   "strong" if len(marks) >= 2 else "weak", [], [{"artifact": who, "detail": m} for m in marks[:6]]))
+            specific = [m for m in marks if m not in strings_iocs.CONTEXT_MARKERS]  # Chromium and Tor text is also in browsers and privacy apps
+            heuristics.append(_hit("H-MARKERS", "Strings seen in stealer or ransomware code, also found in AV, backup and browser software (" + ", ".join(marks[:4]) + ")",
+                                   "strong" if len(specific) >= 2 else "weak", [], [{"artifact": who, "detail": m} for m in marks[:6]]))
         if gates:
             heuristics.append(_hit("H-GATEWAY", "URL ending in a script or blob name (.php .asp .bin)", "weak", [],
                                    [{"artifact": who, "detail": g[:120]} for g in gates[:5]]))

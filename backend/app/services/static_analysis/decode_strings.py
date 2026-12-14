@@ -8,7 +8,7 @@ import base64
 import re
 
 from app.services.static_analysis import deadline, strings_iocs
-from app.services.static_analysis.sanitize import redact_secrets
+from app.services.static_analysis.sanitize import scrub
 
 MARKERS = {b"http://": "URL", b"https://": "URL", b"This program cannot be run": "embedded PE (DOS stub text)"}
 B64_MARKS = (b"aHR0cDovL", b"aHR0cHM6Ly")  # base64 of "http://" and "https://" at the start of a group
@@ -43,7 +43,7 @@ def find(data) -> dict:
                 text = re.match(rb"[\x20-\x7e]{%d,}" % len(marker), win)
                 if text and (pos, kind) not in seen:
                     seen.add((pos, kind))
-                    shown = redact_secrets(text.group().decode("ascii")[:200])
+                    shown = scrub(text.group().decode("ascii"))[:200]
                     out["xor"].append({"key": f"0x{key:02x}", "offset": pos, "kind": kind, "decoded": shown})
                 pos = raw.find(enc, pos + 1)
     for mark in B64_MARKS:
@@ -57,7 +57,7 @@ def find(data) -> dict:
                 try:
                     txt = base64.b64decode(chunk + b"=" * (-len(chunk) % 4), validate=True).decode("ascii")
                     if txt.startswith("http"):
-                        out["base64_urls"].append({"offset": pos, "decoded": redact_secrets(txt[:200])})
+                        out["base64_urls"].append({"offset": pos, "decoded": scrub(txt)[:200]})
                 except Exception:
                     pass
             pos = raw.find(mark, pos + 1)

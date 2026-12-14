@@ -124,7 +124,19 @@ def analyze(
     )
     result["coverage"] = {**COVERAGE, **EXTRA_COVERAGE}
     result["limitations"] = LIMITATIONS_V2
-    return result
+    return _redact_tree(result)
+
+
+def _redact_tree(o):
+    """Last line of defence: any webhook or bot token left in ANY text field (zip member names, section names, graph labels, file name) is hashed."""
+    from app.services.static_analysis.sanitize import redact_secrets
+    if isinstance(o, str):
+        return redact_secrets(o)
+    if isinstance(o, list):
+        return [_redact_tree(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _redact_tree(v) for k, v in o.items()}
+    return o
 
 
 EXTRA_COVERAGE = {

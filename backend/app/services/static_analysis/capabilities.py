@@ -3,8 +3,6 @@
 A capability needs SEVERAL independent API groups to match together, so one common API alone never fires one.
 The result still says what the sample CAN do according to its imports, not that it did. No score is produced.
 """
-import re
-
 # Each rule: id, name, ATT&CK id or None, list of groups. Every group must have at least one member imported.
 RULES = [
     ("C-INJECT", "Inject code into another process", "T1055",
@@ -15,7 +13,7 @@ RULES = [
       ("SetThreadContext", "ResumeThread")]),
     ("C-KEYLOG", "Capture keystrokes", "T1056.001",
      [("SetWindowsHookEx",), ("GetAsyncKeyState", "GetKeyboardState", "GetKeyState", "ToUnicode")]),
-    ("C-DLEXEC", "Download a file and run it", "T1105",
+    ("C-DLEXEC", "Network read plus process creation APIs (possible download-and-execute)", "T1105",
      [("URLDownloadToFile", "URLDownloadToCacheFile", "InternetReadFile", "WinHttpReadData"),
       ("CreateProcess", "ShellExecute", "WinExec")]),
     ("C-SERVICE", "Install and start a Windows service", "T1543.003",
@@ -54,7 +52,7 @@ def evaluate(names: set) -> list:
                 break
             evidence.append(found)
         if ok and len(set(evidence)) == len(evidence):  # one API cannot satisfy two groups
-            # Only injection and hollowing are rarely benign; everything else (hooks, sockets, services, downloads) is also normal software.
+            # Injection and hollowing import combinations are uncommon in ordinary software but debuggers, EDR and trainers have them; the label says capability, not behavior.
             strength = "strong" if rid in ("C-INJECT", "C-HOLLOW") else "weak"
             hits.append({"rule_id": rid, "name": title, "technique": tech, "functions": evidence, "strength": strength})
     dbg = [m for m in (_has(names, t) for t in ("IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess",
@@ -63,5 +61,3 @@ def evaluate(names: set) -> list:
         hits.append({"rule_id": "C-ANTIDBG", "name": "Several debugger checks", "technique": "T1622", "functions": dbg, "strength": "weak"})
     return hits
 
-
-_ = re  # kept for future string-based rules

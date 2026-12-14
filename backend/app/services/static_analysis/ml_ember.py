@@ -28,10 +28,16 @@ MEMORY_LIMIT = 3 * 1024 ** 3
 
 _CHILD = r"""
 import json, sys
-try:  # limits first, before any native code reads the hostile file (POSIX only)
-    import resource
-    resource.setrlimit(resource.RLIMIT_AS, (%d, %d))
-    resource.setrlimit(resource.RLIMIT_CPU, (%d, %d))
+try:  # limits first, before any native code reads the hostile file (POSIX; each one on its own, macOS refuses some)
+    import resource, os
+    for _name, _soft in (("RLIMIT_AS", %d), ("RLIMIT_CPU", %d)):
+        try:
+            if _name == "RLIMIT_AS" and sys.platform == "darwin":
+                continue
+            _lim = getattr(resource, _name)
+            resource.setrlimit(_lim, (_soft, _soft))
+        except Exception:
+            pass
 except Exception:
     pass
 import lightgbm as lgb
@@ -39,9 +45,9 @@ import thrember
 data = sys.stdin.buffer.read()
 booster = lgb.Booster(model_file=sys.argv[1])
 print(json.dumps({"p": float(thrember.predict_sample(booster, data))}))
-""" % (MEMORY_LIMIT, MEMORY_LIMIT, TIMEOUT_SECONDS, TIMEOUT_SECONDS + 5)
+""" % (MEMORY_LIMIT, TIMEOUT_SECONDS * 8)
 
-_ENV_KEEP = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LD_LIBRARY_PATH",
+_ENV_KEEP = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "TMPDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LD_LIBRARY_PATH",
              "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "VIRTUAL_ENV", "CONDA_PREFIX"}
 
 

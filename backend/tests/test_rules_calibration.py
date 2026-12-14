@@ -26,7 +26,7 @@ def test_getprocaddress_plus_loadlibrary_alone_is_weak_and_makes_no_attack_claim
 
 
 def test_dynamic_resolution_is_strong_next_to_a_packing_sign():
-    pk = [{"type": "high_section_entropy", "detail": "7.9", "section": ".text"}]
+    pk = [{"type": "packer_section_name", "detail": "UPX0", "section": "UPX0"}]
     h = [x for x in rules.evaluate([art(DYN, pk=pk)])["heuristics"] if x["rule_id"] == "H-DYNAPI"][0]
     assert h["strength"] == "strong" and h["techniques"] == ["T1027.007"]
 
@@ -82,7 +82,7 @@ def test_capability_hits_flow_into_heuristics_and_attack():
     a["import_names"] = ["OpenSCManagerA", "CreateServiceW", "StartServiceA"]
     out = rules.evaluate([a])
     assert any(h["rule_id"] == "C-SERVICE" for h in out["heuristics"])
-    assert [m["technique_id"] for m in out["mitre"]] == ["T1543.003"]
+    assert [m["technique_id"] for m in out["mitre"]] == []  # a service installer is common: weak, so no ATT&CK claim
 
 
 def test_decode_single_byte_xor_and_base64_urls():
@@ -142,7 +142,7 @@ def test_special_iocs_are_found_and_defined():
     hook = "https://discord.com/api/webhooks/123456789012345678/" + "a" * 40
     r = si.find_iocs({"ascii": [hook, "http://evil.example.net/gate.php?id=1", "http://evil.example.net/readme.html",
                                 r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data"], "utf16": []})
-    assert r["exfil_endpoints"] == ["https://discord.com/api/webhooks/123456789012345678/[redacted:sha256-e33cdf9c]"]
+    assert r["exfil_endpoints"] == ["https://discord.com/api/webhooks/123456789012345678/⟦redacted:sha256-e33cdf9c⟧"]
     assert hook not in str(r)  # the secret is never kept whole
     assert r["gateway_urls"] == ["http://evil.example.net/gate.php?id=1"]
     assert r["browser_data_paths"] == ["\\User Data\\Default", "\\Login Data"]
@@ -200,7 +200,7 @@ def test_telegram_needs_its_prefix_and_tokens_are_masked():
     token = "123456789:" + "A" * 35
     assert si.find_iocs({"ascii": [token], "utf16": []})["exfil_endpoints"] == []  # looks like many other keys
     r = si.find_iocs({"ascii": ["https://api.telegram.org/bot" + token + "/sendMessage"], "utf16": []})
-    assert r["exfil_endpoints"] == ["https://api.telegram.org/bot123456789:[redacted:sha256-015c5063]"]
+    assert r["exfil_endpoints"] == ["https://api.telegram.org/bot123456789:⟦redacted:sha256-015c5063⟧"]
     assert token not in str(r)
 
 
@@ -218,7 +218,7 @@ def test_slack_webhook_is_masked():
     from app.services.static_analysis import strings_iocs as si
     h = "https://hooks.slack.com/services/T01234567/B01234567/" + "x" * 24
     r = si.find_iocs({"ascii": [h], "utf16": []})
-    assert r["exfil_endpoints"] == ["https://hooks.slack.com/services/T01234567/B01234567/[redacted:sha256-a649dbb0]"] and "x" * 24 not in str(r)
+    assert r["exfil_endpoints"] == ["https://hooks.slack.com/services/T01234567/B01234567/⟦redacted:sha256-a649dbb0⟧"] and "x" * 24 not in str(r)
 
 
 def test_chain_with_same_name_files_and_split_assignment():
@@ -280,4 +280,27 @@ def test_no_secret_survives_anywhere_in_the_result():
     st = pipeline.analyze("t", "t.exe", "pe", data)
     dump = json.dumps(st, default=str)
     assert secret not in dump and "Zz9Zz9Zz9" not in dump
-    assert any("[redacted:" in x for x in st["iocs"]["exfil_endpoints"])
+    assert any("⟦redacted:" in x for x in st["iocs"]["exfil_endpoints"])
+    assert any("⟦redacted:" in h["decoded"] for h in st["decoded_strings"]["base64_urls"]) and st["decoded_strings"]["xor"]  # the decoders really ran
+
+
+def test_redaction_truncation_scheme_spoof_and_names():
+    from app.services.static_analysis import sanitize, strings_iocs as si, pipeline
+    sec = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" * 2
+    # a secret cut by the string limit is still hashed (redaction runs before truncation)
+    cut = si.extract_strings(b"A" * 238 + b"https://discord.com/api/webhooks/123456789012345678/" + sec.encode(), 5, 500)["ascii"][0]
+    assert "AbCdEfGhIj" not in cut
+    # no scheme, JSON-escaped slashes, bare Telegram token, very long token
+    for t in ("discord.com/api/webhooks/123456789012345678/" + sec, "https:\\/\\/discord.com\\/api\\/webhooks\\/123456789012345678\\/" + sec,
+              "1234567890:AA" + "b" * 33, "api.telegram.org/bot123456789:" + "Q" * 70):
+        assert "AbCdEfGhIj" not in sanitize.redact_secrets(t) and "bbbbbbbbbb" not in sanitize.redact_secrets(t) and "QQQQQQQQQQ" not in sanitize.redact_secrets(t)
+    once = sanitize.redact_secrets("https://discord.com/api/webhooks/123456789012345678/" + sec)
+    assert sanitize.redact_secrets(once) == once  # idempotent
+    # a zero-width character inside a secret does not rebuild it in the defanged text
+    zw = "https://discord.com/api/webhooks/123456789012345678/" + sec[:10] + "\u200b" + sec[10:]
+    assert sec[:10] not in sanitize.defang_text(zw)
+    # a sample cannot forge a redacted endpoint
+    fake = si.find_iocs({"ascii": [sanitize.scrub("x.com/\u27e6redacted:sha256-deadbeef\u27e7")], "utf16": []})
+    assert fake["exfil_endpoints"] == []
+    # secrets in names (a zip member) are caught by the central pass
+    assert "AbCdEfGhIj" not in pipeline._redact_tree({"a": [{"name": "discord.com/api/webhooks/123456789012345678/" + sec + ".txt"}]})["a"][0]["name"]
