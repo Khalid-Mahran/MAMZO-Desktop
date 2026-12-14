@@ -191,13 +191,13 @@ def evaluate(artifacts: list) -> dict:
     return {"heuristics": heuristics, "mitre": sorted(mitre.values(), key=lambda m: m["technique_id"])}
 
 
-def risk_terms(heuristics: list) -> dict:
+def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
     """The paper's consensus terms, reported separately. Only the heuristic term has data."""
     return {
         "score": None,
-        "reason": "not computed: ML term, heuristic weights and threat-intel are not defined yet",
+        "reason": "not computed: the weights that would combine the ML term, heuristics and threat-intel are not defined",
         "terms": {
-            "ml_probability": None,
+            "ml_probability": ml["malicious_probability"] if ml and ml.get("available") else None,
             "heuristic_hits": {
                 "strong": sum(1 for h in heuristics if h["strength"] == "strong"),
                 "weak": sum(1 for h in heuristics if h["strength"] == "weak"),

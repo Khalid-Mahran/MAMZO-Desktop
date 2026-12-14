@@ -161,3 +161,26 @@ def test_chain_needs_steps_in_different_files():
     assert not any(h["rule_id"].startswith("X-") for h in one["heuristics"])
     alone = rules.evaluate([_art("a.dll", cats=["process_injection"]), _art("b.dll", cats=["anti_analysis"])])
     assert not any(h["rule_id"].startswith("X-") for h in alone["heuristics"])
+
+
+def test_ml_is_optional_and_never_breaks_the_analysis(tmp_path, monkeypatch):
+    from app.services.static_analysis import ml_ember
+    monkeypatch.setenv("MAMZO_EMBER_MODEL", str(tmp_path / "missing.model"))
+    r = ml_ember.score(b"MZ" + b"\0" * 100)
+    assert r["available"] is False and "model file not found" in r["reason"]
+    model = tmp_path / "EMBER2024_PE.model"
+    model.write_bytes(b"x")
+    monkeypatch.setenv("MAMZO_EMBER_MODEL", str(model))
+    monkeypatch.setattr(ml_ember, "_predict", lambda path, data: 0.91234)
+    ok = ml_ember.score(b"MZ")
+    assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "malicious"
+    monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ValueError("bad")))
+    assert ml_ember.score(b"MZ")["available"] is False
+    monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ImportError("x", name="thrember")))
+    assert "thrember" in ml_ember.score(b"MZ")["reason"]
+
+
+def test_ml_probability_goes_into_risk_terms_but_no_score():
+    out = rules.risk_terms([], {"available": True, "malicious_probability": 0.7})
+    assert out["terms"]["ml_probability"] == 0.7 and out["score"] is None
+    assert rules.risk_terms([])["terms"]["ml_probability"] is None

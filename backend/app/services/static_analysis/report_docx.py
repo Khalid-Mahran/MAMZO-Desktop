@@ -151,6 +151,14 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
         doc.add_heading("Techniques", 2)
         _table(doc, ["ID", "Name", "Rules"], [[m["technique_id"], m["name"], ", ".join(m["rules"])] for m in st["mitre"]])
     doc.add_paragraph("Techniques are mapped from imports and strings (indicators), not from observed behavior.")
+    ml = st.get("ml") or {}
+    doc.add_heading("Machine-learning estimate (separate from the rules)", 2)
+    if ml.get("available"):
+        doc.add_paragraph(f"Estimated probability of malicious: {ml['malicious_probability']:.1%} (leans {ml['leans']} at threshold {ml['threshold']}). "
+                          f"Model: {ml['model']}. {ml['source']}.")
+        doc.add_paragraph(ml["note"])
+    else:
+        doc.add_paragraph(f"Not available: {ml.get('reason', 'not run')}.")
 
     g = st.get("graph") or {}
     doc.add_heading("7. Ecosystem graph", 1)

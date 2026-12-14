@@ -105,9 +105,10 @@ def analyze(
     zip_password: bytes | None = None,
 ) -> dict:
     """Full ecosystem analysis: root file + safely listed nested artifacts + graph + rules."""
-    from app.services.static_analysis import ecosystem, rules, yara_gen
+    from app.services.static_analysis import ecosystem, ml_ember, rules, yara_gen
 
     result = analyze_artifact(analysis_id, filename, detected_type, data)
+    ml = ml_ember.score(data) if detected_type == "pe" else {"available": False, "reason": "only scored for single PE files"}
     eco = ecosystem.build(result, data, max_depth=max_depth, max_nodes=max_nodes, password=zip_password)
     hits = rules.evaluate(eco["evidence"])
     result.update(
@@ -116,7 +117,8 @@ def analyze(
             "graph": eco["graph"],
             "heuristics": hits["heuristics"],
             "mitre": hits["mitre"],
-            "risk": rules.risk_terms(hits["heuristics"]),
+            "ml": ml,
+            "risk": rules.risk_terms(hits["heuristics"], ml),
             "yara": yara_gen.generate(eco["evidence"]),
         }
     )
@@ -129,7 +131,7 @@ EXTRA_COVERAGE = {
     "ecosystem_graph": "implemented (in-memory ZIP extraction, SHA-256 visited set, depth and node caps)",
     "mitre_mapping": "implemented as indicator mapping from imports/strings (not observed behavior)",
     "yara_generation": "implemented (rule from imports/strings of each PE artifact)",
-    "ml_classifier": "not implemented (needs a labeled dataset, e.g. EMBER)",
+    "ml_classifier": "optional: pre-trained EMBER2024 LightGBM (PE) when the model file and thrember/lightgbm are installed; shown separately, not merged into a score",
     "shap_explainability": "not implemented (depends on the ML classifier)",
     "disassembly": "entry-point listing only (Capstone), no control-flow graph",
     "authenticode": "offline check: does the signature fit this file, who signed it. Certificate chain, revocation and timestamp are not checked",
@@ -142,5 +144,5 @@ LIMITATIONS_V2 = [
     "Only ZIP containers are opened. PyInstaller and UPX are detected (PyInstaller contents are listed), but nothing is unpacked.",
     "A digital signature is checked offline (it fits the file or not, and who signed it). The signer is not checked against a trust store, so a signature that fits does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
-    "No ML score and no SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
+    "The ML probability (when shown) comes from a pre-trained public model and is not combined with the rule hits. No SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
 ]
