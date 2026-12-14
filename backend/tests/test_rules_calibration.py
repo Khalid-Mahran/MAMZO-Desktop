@@ -1,0 +1,47 @@
+"""Rules must not shout about things nearly every program does."""
+import os
+import tempfile
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:1/0")
+os.environ.setdefault("SECRET_KEY", "test")
+os.environ.setdefault("QUARANTINE_DIR", tempfile.mkdtemp())
+
+from app.services.static_analysis import rules, yara_gen  # noqa: E402
+
+
+def art(imports=(), keys=(), pk=(), urls=()):
+    return {"name": "a.exe", "sha256": "0" * 64, "import_indicators": [{"dll": d, "function": f, "category": c, "note": ""} for d, f, c in imports],
+            "iocs": {"registry_keys": list(keys), "urls": list(urls), "file_paths": []}, "packing_indicators": list(pk)}
+
+
+DYN = [("KERNEL32.dll", "GetProcAddress", "dynamic_api_resolution"), ("KERNEL32.dll", "LoadLibraryA", "dynamic_api_resolution")]
+
+
+def test_getprocaddress_plus_loadlibrary_alone_is_weak_and_makes_no_attack_claim():
+    out = rules.evaluate([art(DYN)])
+    h = [x for x in out["heuristics"] if x["rule_id"] == "H-DYNAPI"][0]
+    assert h["strength"] == "weak" and h["techniques"] == [] and out["mitre"] == []
+
+
+def test_dynamic_resolution_is_strong_next_to_a_packing_sign():
+    pk = [{"type": "high_section_entropy", "detail": "7.9", "section": ".text"}]
+    h = [x for x in rules.evaluate([art(DYN, pk=pk)])["heuristics"] if x["rule_id"] == "H-DYNAPI"][0]
+    assert h["strength"] == "strong" and h["techniques"] == ["T1027.007"]
+
+
+def test_run_key_must_be_a_real_run_key_not_runtime():
+    assert not [x for x in rules.evaluate([art(keys=[r"HKLM\Software\Microsoft\.NETFramework\Runtime"])])["heuristics"] if x["rule_id"] == "H-RUNKEY"]
+    assert [x for x in rules.evaluate([art(keys=[r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"])])["heuristics"] if x["rule_id"] == "H-RUNKEY"]
+
+
+def test_network_and_exec_apis_alone_claim_no_technique():
+    out = rules.evaluate([art([("WININET.dll", "InternetOpenA", "network"), ("KERNEL32.dll", "CreateProcessA", "process_execution")])])
+    assert out["mitre"] == []
+
+
+def test_yara_skips_generic_strings_and_imports():
+    a = art([("WS2_32.dll", "connect", "network"), ("WS2_32.dll", "send", "network")], urls=["http://schemas.microsoft.com/SMI/2005/WindowsSettings"])
+    assert yara_gen._rule(a) is None
+    b = art(urls=["http://evil-c2.example.net/gate.php"])
+    assert "evil-c2.example.net" in yara_gen._rule(b)

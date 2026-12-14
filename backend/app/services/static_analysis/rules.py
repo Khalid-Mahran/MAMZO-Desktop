@@ -20,6 +20,11 @@ TECHNIQUES = {
 }
 
 
+import re
+
+_RUNKEY = re.compile(r"\\Run(?:Once|Services|ServicesOnce|Ex|OnceEx)?(?:\\|$|\s)", re.I)
+
+
 def _funcs(art: dict, category: str) -> set:
     return {i["function"] for i in art["import_indicators"] if i["category"] == category}
 
@@ -41,22 +46,18 @@ def evaluate(artifacts: list) -> dict:
         if ana:
             heuristics.append(_hit("H-ANTIDEBUG", "Debugger check API", "weak", ["T1622"],
                                    [{"artifact": who, "detail": ", ".join(sorted(ana))}]))
-        dyn = _funcs(art, "dynamic_api_resolution")
-        if dyn:
-            heuristics.append(_hit("H-DYNAPI", "Runtime API resolution", "strong" if len(dyn) >= 2 else "weak",
-                                   ["T1027.007"], [{"artifact": who, "detail": ", ".join(sorted(dyn))}]))
         net = _funcs(art, "network")
         if net:
-            techs = ["T1071.001"] + (["T1105"] if any(f.startswith("URLDownloadToFile") for f in net) else [])
+            techs = ["T1105"] if any(f.startswith("URLDownloadToFile") for f in net) else []
             heuristics.append(_hit("H-NETWORK", "Network APIs", "weak", techs,
                                    [{"artifact": who, "detail": ", ".join(sorted(net))}]))
         pex = _funcs(art, "process_execution")
         if pex:
-            heuristics.append(_hit("H-EXEC", "Process execution APIs", "weak", ["T1106"],
+            heuristics.append(_hit("H-EXEC", "Process execution APIs", "weak", [],
                                    [{"artifact": who, "detail": ", ".join(sorted(pex))}]))
 
         reg_api = _funcs(art, "registry_modification")
-        run_keys = [k for k in art["iocs"].get("registry_keys", []) if "\\run" in k.lower()]
+        run_keys = [k for k in art["iocs"].get("registry_keys", []) if _RUNKEY.search(k)]
         if reg_api and run_keys:
             heuristics.append(_hit("H-PERSIST", "Registry write plus Run key string", "strong", ["T1112", "T1547.001"],
                                    [{"artifact": who, "detail": f"{', '.join(sorted(reg_api))}; {run_keys[0][:120]}"}]))
@@ -80,6 +81,15 @@ def evaluate(artifacts: list) -> dict:
         elif entropy_hits:
             heuristics.append(_hit("H-ENTROPY", "High-entropy section", "weak", ["T1027"],
                                    [{"artifact": who, "detail": p.get("section", "")} for p in entropy_hits]))
+
+        # LoadLibrary + GetProcAddress is in nearly every program, so by itself it is only a weak note with no ATT&CK claim.
+        # It is strong only next to a packing sign or injection APIs.
+        dyn = _funcs(art, "dynamic_api_resolution")
+        if dyn:
+            corroborated = bool(inj or names or entropy_hits or [p for p in pk if p["type"] == "known_packer_section"])
+            heuristics.append(_hit("H-DYNAPI", "Runtime API resolution", "strong" if corroborated and len(dyn) >= 2 else "weak",
+                                   ["T1027.007"] if corroborated and len(dyn) >= 2 else [],
+                                   [{"artifact": who, "detail": ", ".join(sorted(dyn))}]))
 
         known = [p for p in pk if p["type"] == "known_packer_section"]
         if known:

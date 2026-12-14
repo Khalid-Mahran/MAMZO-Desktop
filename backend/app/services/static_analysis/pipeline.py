@@ -9,7 +9,8 @@ import pefile
 from app.services.static_analysis import archive, packing, pe_parse, strings_iocs, triage
 
 MIN_STRING_LEN = 5
-MAX_STRINGS = 5000
+MAX_STRINGS = 5000   # strings shown
+IOC_STRINGS = 100000  # strings searched for IOCs (wider than the list shown)
 
 LIMITATIONS = [
     "Static analysis only: the sample is never executed.",
@@ -54,7 +55,9 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         arch = archive.list_zip(data)
 
     # ZIP members are compressed, so strings from the container itself would be noise.
-    strings = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, MAX_STRINGS)
+    full = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, IOC_STRINGS)
+    strings = {"ascii": full["ascii"][:MAX_STRINGS], "utf16": full["utf16"][:MAX_STRINGS],
+               "truncated": full["truncated"] or len(full["ascii"]) > MAX_STRINGS or len(full["utf16"]) > MAX_STRINGS}
     pk = packing.assess(data, structure)
     return {
         "analysis_id": analysis_id,
@@ -70,7 +73,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "resources": resources,
         "packing": pk,
         "strings": strings,
-        "iocs": packing.merge_script_iocs(strings_iocs.find_iocs(strings), pk),
+        "iocs": packing.merge_script_iocs(strings_iocs.find_iocs(full), pk),
         "coverage": COVERAGE,
         "limitations": LIMITATIONS,
     }

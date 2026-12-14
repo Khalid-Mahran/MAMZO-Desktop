@@ -7,7 +7,14 @@ import re
 
 MAX_STRINGS = 8
 MAX_IMPORTS = 4
-WANTED = ("process_injection", "network", "anti_analysis", "dynamic_api_resolution")
+WANTED = ("process_injection", "network", "anti_analysis", "hooking", "service_control", "crypto", "kernel")
+# Things nearly every Windows program contains: a rule built on them matches clean files.
+GENERIC_IMPORTS = {"InternetOpen", "InternetOpenA", "InternetOpenW", "connect", "send", "recv", "WSAStartup", "OpenProcessToken",
+                   "IsDebuggerPresent", "OutputDebugStringA", "OutputDebugStringW", "CryptAcquireContextA", "CryptAcquireContextW",
+                   "getaddrinfo", "gethostbyname"}
+GENERIC_STRINGS = ("schemas.microsoft.com", "schemas.openxmlformats", "www.w3.org", "microsoft.com/", "windowsupdate",
+                   "google\\update", "google.com/", "verisign.com", "digicert.com", "symantec.com", "sectigo.com",
+                   "currentversion\\run", "software\\microsoft\\windows\\currentversion\\explorer", "openssl.org", "mozilla.org")
 _SAFE = re.compile(r"^[\x20-\x7e]{5,200}$")
 
 
@@ -17,15 +24,18 @@ def _esc(s: str) -> str:
 
 def _rule(art: dict) -> str | None:
     cands = art["iocs"]["urls"] + art["iocs"]["registry_keys"] + art["iocs"]["file_paths"]
-    strings = [s for s in cands if _SAFE.match(s)][:MAX_STRINGS]
+    strings = [s for s in cands if _SAFE.match(s) and not any(g in s.lower() for g in GENERIC_STRINGS)][:MAX_STRINGS]
     imports, seen = [], set()
     for i in art["import_indicators"]:
+        if not (_SAFE.match(i["dll"]) and _SAFE.match(i["function"])) or i["function"] in GENERIC_IMPORTS:
+            continue
         if i["category"] in WANTED and (i["dll"].lower(), i["function"]) not in seen:
             seen.add((i["dll"].lower(), i["function"]))
             imports.append(i)
         if len(imports) >= MAX_IMPORTS:
             break
-    if not strings and not imports:
+    # Imports alone are too common to identify anything: need a specific string, or at least 3 distinct rare imports.
+    if not strings and len(imports) < 3:
         return None
     name = "MAMZO_" + art["sha256"][:12]
     lines = ['import "pe"', "", f"rule {name} {{", "  meta:",
