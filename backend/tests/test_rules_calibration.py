@@ -58,3 +58,27 @@ def test_pe_extra_on_plain_pe_and_dotnet_absent():
     r = analyze_artifact("x", "t.exe", "pe", mod.tiny_pe())
     x = r["pe_extra"]
     assert x["dotnet"] is None and isinstance(x["anomalies"], list) and "imphash" in x
+
+
+def _names(*n):
+    return set(n)
+
+
+def test_capabilities_need_every_group_and_distinct_apis():
+    from app.services.static_analysis import capabilities as cap
+
+    assert not cap.evaluate({"VirtualAllocEx", "WriteProcessMemory"})              # no thread/APC step
+    hit = cap.evaluate({"VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread"})
+    assert [h["rule_id"] for h in hit] == ["C-INJECT"] and hit[0]["strength"] == "strong"
+    assert not cap.evaluate({"GetProcAddress", "LoadLibraryA", "CreateProcessA", "VirtualAlloc"})  # common APIs alone: nothing
+    sock = cap.evaluate({"WSAStartup", "connect", "send", "gethostbyname"})
+    assert sock[0]["rule_id"] == "C-SOCKET" and sock[0]["strength"] == "weak" and sock[0]["technique"] is None
+    assert cap.evaluate({"CreateProcessW", "ShellExecuteW"}) == []                  # one API cannot satisfy two groups of one rule
+
+
+def test_capability_hits_flow_into_heuristics_and_attack():
+    a = art()
+    a["import_names"] = ["OpenSCManagerA", "CreateServiceW", "StartServiceA"]
+    out = rules.evaluate([a])
+    assert any(h["rule_id"] == "C-SERVICE" for h in out["heuristics"])
+    assert [m["technique_id"] for m in out["mitre"]] == ["T1543.003"]

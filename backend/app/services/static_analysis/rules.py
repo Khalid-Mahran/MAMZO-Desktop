@@ -17,10 +17,16 @@ TECHNIQUES = {
     "T1112": "Modify Registry",
     "T1547.001": "Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder",
     "T1106": "Native API",
+    "T1055.012": "Process Injection: Process Hollowing",
+    "T1056.001": "Input Capture: Keylogging",
+    "T1543.003": "Create or Modify System Process: Windows Service",
+    "T1057": "Process Discovery",
 }
 
 
 import re
+
+from app.services.static_analysis import capabilities
 
 _RUNKEY = re.compile(r"\\Run(?:Once|Services|ServicesOnce|Ex|OnceEx)?(?:\\|$|\s)", re.I)
 
@@ -37,6 +43,10 @@ def evaluate(artifacts: list) -> dict:
     heuristics = []
     for art in artifacts:
         who = art["name"]
+
+        for c in capabilities.evaluate(set(art.get("import_names") or [])):
+            heuristics.append(_hit(c["rule_id"], c["name"], c["strength"], [c["technique"]] if c["technique"] else [],
+                                   [{"artifact": who, "detail": ", ".join(c["functions"])}]))
 
         inj = _funcs(art, "process_injection")
         if inj:

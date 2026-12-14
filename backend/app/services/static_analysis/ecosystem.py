@@ -81,6 +81,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                 "name": name,
                 "sha256": res["triage"]["hashes"]["sha256"],
                 "import_indicators": res["import_indicators"],
+                "import_names": sorted({f for e in res.get("imports", []) for f in e["functions"]}),
                 "packing_indicators": res["packing"]["indicators"],
                 "signature_integrity": (((res.get("structure") or {}).get("signature") or {}).get("verification") or {}).get("integrity"),
                 "iocs": res["iocs"],
