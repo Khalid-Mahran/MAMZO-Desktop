@@ -125,4 +125,4 @@ MIT, see [LICENSE](LICENSE).
 
 ## Credits
 
-MAMZO continues the course project that Zyad Ahmed started, as assigned by Dr. Mohamed Elhamahmy. The cross-file attack-chain rules and the chat-webhook, gateway-URL and browser-data indicators were inspired by the public project "mamzo-suite-for-static-malware-analysis" by Ahmed Ibrahim Abdelkader (github.com/abdelkadirr112). They are written from scratch here; no code was copied.
+MAMZO continues the course project created by the original MAMZO team (Mohamed Salah, Ahmed Ibrahim, Marwan Atef, Ziad Ahmed and Omar Hany; the name comes from their first names), as assigned by Dr. Mohamed Elhamahmy. The cross-file attack-chain rules and the chat-webhook, gateway-URL and browser-data indicators were inspired by the team's public repository "mamzo-suite-for-static-malware-analysis" (github.com/abdelkadirr112). They are written from scratch here; no code was copied.
