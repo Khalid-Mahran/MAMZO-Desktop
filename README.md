@@ -80,7 +80,7 @@ analyze a sample for you and read the results, instead of you copying text into 
 
 ## What it does not do
 
-It gives evidence, not a verdict: there is no "malware / clean" score and no machine-learning model.
+It gives evidence, not a verdict: there is no "malware / clean" score. An optional, uncalibrated pre-trained EMBER2024 estimate exists only when running from source with the model file and the `thrember` and `lightgbm` packages; it is not in the packaged apps, it is shown separately and never merged into a verdict. The rules have not been measured for false positives on ordinary software.
 It does not run samples, so it cannot see runtime behavior (use an isolated VM for that). A packed or
 encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 

@@ -26,7 +26,7 @@ def test_getprocaddress_plus_loadlibrary_alone_is_weak_and_makes_no_attack_claim
 
 
 def test_dynamic_resolution_is_strong_next_to_a_packing_sign():
-    pk = [{"type": "packer_section_name", "detail": "UPX0", "section": "UPX0"}]
+    pk = [{"type": "known_packer_section", "detail": "ASPack .aspack", "packer": "ASPack", "section": ".aspack"}]
     h = [x for x in rules.evaluate([art(DYN, pk=pk)])["heuristics"] if x["rule_id"] == "H-DYNAPI"][0]
     assert h["strength"] == "strong" and h["techniques"] == ["T1027.007"]
 
@@ -182,7 +182,7 @@ def test_ml_is_optional_and_never_breaks_the_analysis(tmp_path, monkeypatch):
     monkeypatch.setenv("MAMZO_EMBER_MODEL", str(model))
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: 0.91234)
     ok = ml_ember.score(b"MZ")
-    assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "flagged" and ok["calibrated"] is False
+    assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "above the 0.5 line" and ok["calibrated"] is False
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ValueError("bad")))
     assert ml_ember.score(b"MZ")["available"] is False
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ImportError("x", name="thrember")))
@@ -240,7 +240,7 @@ def test_analyze_puts_ml_in_the_result_and_the_word_report(monkeypatch, tmp_path
     from tests.test_packing_docx import tiny_pe
     from app.services.static_analysis import ml_ember, pipeline, report_docx
     monkeypatch.setattr(ml_ember, "score", lambda data: {"available": True, "malicious_probability": 0.42, "calibrated": False, "threshold": 0.5,
-                                                         "leans": "not flagged", "model": "m", "source": "s", "note": "n"})
+                                                         "leans": "below the 0.5 line", "model": "m", "source": "s", "note": "n"})
     st = pipeline.analyze("a", "x.exe", "pe", tiny_pe())
     assert st["ml"]["malicious_probability"] == 0.42 and st["risk"]["terms"]["ml_probability"] == 0.42 and st["risk"]["score"] is None
     assert st["schema_version"] == 7
@@ -312,3 +312,17 @@ def test_markers_rule_runs_and_context_markers_never_make_it_strong():
     assert h["strength"] == "weak" and h["techniques"] == []
     b = art(); b["iocs"] = {**b["iocs"], "family_markers": ["shadow copy deletion", "ransom note text"]}
     assert [x for x in rules.evaluate([b])["heuristics"] if x["rule_id"] == "H-MARKERS"][0]["strength"] == "strong"
+
+
+def test_redaction_is_linear_and_closes_encoded_forms():
+    import time
+    from app.services.static_analysis import sanitize
+    for x in ("a" * 1000000, "bot123456:" + "a" * 1000000 + "!", "12345678:" * 100000, "webhooks/" * 100000):
+        t0 = time.time(); sanitize.redact_secrets(x)
+        assert time.time() - t0 < 3
+    sec = "AbCdEfGhIjKlMnOpQrStUvWxYz0123"
+    base = "discord.com/api/webhooks/123456789012345678/"
+    for t in ("https://" + base + "ABC\u200bDEFGHIJKLMNOPQRSTUV", "https%253A%252F%252Fdiscord.com%252Fapi%252Fwebhooks%252F123456789012345678%252F" + sec,
+              "\uff48\uff54\uff54\uff50\uff53://" + base + sec, base[:-1] + "\\" + sec, base + "ABCDEFGHIJ%2FKLMNOPQRSTUV", "bot123456789:" + sec + "\u2026"):
+        r = sanitize.redact_secrets(t)
+        assert sec[:10] not in r and "ABCDEFGHIJ" not in r and "KLMNOPQRSTUV" not in r and "ABC\u200bDEF" not in r, t

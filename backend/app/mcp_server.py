@@ -37,7 +37,8 @@ INSTRUCTIONS = f"""MAMZO is a static malware-analysis tool. It reads files as by
 Typical flow: mamzo_info -> analyze_file(path) -> get_section(...) for details -> get_report.
 {UNTRUSTED}
 Facts only from the results: if a result says "not determined" or "not computed", say so. MAMZO has no risk score; an optional ML probability from a pre-trained public model may appear in section "ml" and is never a verdict,
-and heuristics/ATT&CK entries are indicators from imports and strings, not observed behavior."""
+and heuristics/ATT&CK entries are indicators from imports and strings, not observed behavior.
+strong/weak are rule-confidence labels, not maliciousness: ordinary software triggers them and the false-positive rate on benign software has not been measured. Never call a file malicious or clean from them."""
 
 mcp = MCPServer("MAMZO", instructions=INSTRUCTIONS, version=VERSION)
 
@@ -192,7 +193,7 @@ def mamzo_info() -> dict:
         "can": ["analyze a file as bytes (PE, ZIP incl. nested ZIPs)", "read results, report, YARA, ATT&CK indicators, graph",
                 "compare with earlier analyses"],
         "cannot": ["execute anything", "read files outside the allowed folders", "use VirusTotal/Hybrid Analysis or any API key",
-                   "compute an ML verdict or a risk score (not implemented)"],
+                   "produce a verdict or a combined risk score (an optional ML estimate appears only in source builds)"],
         "warning": UNTRUSTED,
     }
 

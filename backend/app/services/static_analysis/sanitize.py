@@ -18,11 +18,11 @@ def _strip_invisible(t: str, joiners: bool = False) -> str:
 
 # ---- attacker secrets: a webhook URL or bot token in a sample is a live credential of someone else.
 # They are replaced by a short hash tag, so the full value never reaches a result, a log, a report or an AI client.
-_DISCORD = re.compile(r"((?:https?://)?(?:[\w-]+\.)?discord(?:app)?\.com/api(?:/v\d+)?/webhooks/\d{5,25}/+)([\w.~-]{8,})", re.I)
-_SLACK = re.compile(r"((?:https?://)?hooks\.slack\.com/services/T\w{4,30}/B\w{4,30}/+)(\w{8,})", re.I)
+_DISCORD = re.compile(r"((?<![\w-])(?:https?://)?(?:[\w-]+\.)?discord(?:app)?\.com/api(?:/v\d+)?/webhooks/\d{5,25}[^\w\u27e6]{1,3})([\w.~/+=-]{8,})", re.I)
+_SLACK = re.compile(r"((?<![\w-])(?:https?://)?hooks\.slack\.com/services/T\w{4,30}/B\w{4,30}[^\w\u27e6]{1,3})(\w{8,})", re.I)
 _TELEGRAM = re.compile(r"(\bbot\d{6,12}:)([A-Za-z0-9_-]{20,})", re.I)
 _TG_BARE = re.compile(r"(?<![\w:-])(\d{8,10}:)(AA[\w-]{33})(?![\w-])")
-_TAIL = re.compile(r"((?:webhooks/\d{5,25}/+|\bbot\d{6,12}:|services/T\w{4,30}/B\w{4,30}/+))([\w.~-]{1,})$", re.I)  # a secret cut at a string limit
+_TAIL = re.compile(r"((?:webhooks/\d{5,25}[^\w\u27e6]{1,3}|\bbot\d{6,12}:|services/T\w{4,30}/B\w{4,30}[^\w\u27e6]{1,3}))([\w.~-]{1,})(?:\u2026)?$", re.I)  # a secret cut at a string limit
 _OPEN, _CLOSE = "\u27e6", "\u27e7"
 REDACTED_URL = re.compile(r"(?:https?://)?[\w.:/\-]*" + _OPEN + r"redacted:sha256-[0-9a-f]{8}" + _CLOSE, re.I)
 
@@ -31,17 +31,36 @@ def _tag(m) -> str:
     return m.group(1) + _OPEN + "redacted:sha256-" + hashlib.sha256(m.group(2).encode("utf-8", "replace")).hexdigest()[:8] + _CLOSE
 
 
+_QUICK = re.compile(r"webhooks|services/T|bot\d|\d:AA", re.I)
+
+
 def redact_secrets(text: str) -> str:
-    """Idempotent. Call it BEFORE cutting a string to a length limit."""
-    if "\\/" in text:
-        text = text.replace("\\/", "/")  # JSON-escaped slashes
-    if "%2" in text or "%3" in text:
-        un = unquote(text)
-        if un != text and any(rx.search(un) for rx in (_DISCORD, _SLACK, _TELEGRAM)):
-            text = un
+    """Idempotent and linear in the length of the text. Call it BEFORE cutting a string to a length limit.
+    Escaped slashes, percent-encoding, fullwidth letters and zero-width characters are undone on a working copy; when a secret is
+    found, the cleaned and redacted copy is returned, otherwise the text is returned untouched."""
+    if not text or not _QUICK.search(text):
+        if text and (not text.isascii() or "%" in text or "\\/" in text):
+            pass  # the encoded forms below may still hide a keyword: fall through
+        else:
+            return text
+    work = text
+    if not work.isascii():
+        work = _strip_invisible(unicodedata.normalize("NFKC", work), joiners=True)
+    if "\\/" in work:
+        work = work.replace("\\/", "/")
+    for _ in range(3):
+        if "%" not in work:
+            break
+        un = unquote(work)
+        if un == work:
+            break
+        work = un
+    if not _QUICK.search(work):
+        return text
+    out = work
     for rx in (_DISCORD, _SLACK, _TELEGRAM, _TG_BARE, _TAIL):
-        text = rx.sub(_tag, text)
-    return text
+        out = rx.sub(_tag, out)
+    return out if out != work else text
 
 
 def scrub(text: str) -> str:

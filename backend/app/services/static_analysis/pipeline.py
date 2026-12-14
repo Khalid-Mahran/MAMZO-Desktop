@@ -135,7 +135,7 @@ def _redact_tree(o):
     if isinstance(o, list):
         return [_redact_tree(x) for x in o]
     if isinstance(o, dict):
-        return {k: _redact_tree(v) for k, v in o.items()}
+        return {(redact_secrets(k) if isinstance(k, str) else k): _redact_tree(v) for k, v in o.items()}
     return o
 
 
@@ -156,5 +156,7 @@ LIMITATIONS_V2 = [
     "Only ZIP containers are opened. PyInstaller and UPX are detected (PyInstaller contents are listed), but nothing is unpacked.",
     "A digital signature is checked offline (it fits the file or not, and who signed it). The signer is not checked against a trust store, so a signature that fits does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
+    "Strong and weak are rule-confidence labels, not maliciousness. The rules were checked on a few hand-made cases and on a set of known malware; their false-positive rate on ordinary software has not been measured, and ordinary software can trigger them.",
+    "The optional ML estimate works only when running from source with the model file and the thrember and lightgbm packages. It is not in the packaged apps, only scores single PE files up to 50 MB, and is a raw model output, not a calibrated probability.",
     "The ML probability (when shown) comes from a pre-trained public model and is not combined with the rule hits. No SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
 ]

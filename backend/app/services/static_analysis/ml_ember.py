@@ -106,4 +106,4 @@ def score(data: bytes) -> dict:
     except Exception as e:  # noqa: BLE001 - a broken model or odd file must not stop the analysis
         return {"available": False, "reason": f"could not score this file ({type(e).__name__})"}
     return {"available": True, "malicious_probability": round(p, 4), "calibrated": False, "threshold": THRESHOLD,
-            "leans": "flagged" if p >= THRESHOLD else "not flagged", "model": path.name, "source": SOURCE, "note": NOTE}
+            "leans": "above the 0.5 line" if p >= THRESHOLD else "below the 0.5 line", "model": path.name, "source": SOURCE, "note": NOTE}

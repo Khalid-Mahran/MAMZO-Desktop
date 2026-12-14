@@ -117,7 +117,7 @@ def evaluate(artifacts: list) -> dict:
         reg_api = _funcs(art, "registry_modification")
         run_keys = [k for k in art["iocs"].get("registry_keys", []) if _RUNKEY.search(k)]
         if reg_api and run_keys:
-            odd = any(re.search(r"(?i)\\(temp|appdata|programdata|users\\public)\\", k) for k in art["iocs"].get("registry_keys", []))  # installers also set Run keys: strong only with a user-writable path
+            odd = any(re.search(r"(?i)\\(temp|appdata|programdata|users\\public)\\", k) for k in art["iocs"].get("file_paths", []))  # installers also set Run keys: strong only with a user-writable path
             heuristics.append(_hit("H-PERSIST", "Autostart indicators: registry write plus Run key string", "strong" if odd else "weak", ["T1112", "T1547.001"],
                                    [{"artifact": who, "detail": f"{', '.join(sorted(reg_api))}; {run_keys[0][:120]}"}]))
         elif reg_api:
@@ -132,7 +132,7 @@ def evaluate(artifacts: list) -> dict:
         one_marker = [p for p in pk if p["type"] == "upx_marker" and "banner and" not in p["detail"]]
         entropy_hits = [p for p in pk if p["type"] == "high_section_entropy"]
         if names:
-            heuristics.append(_hit("H-PACKER", "UPX marker or UPX-style section name", "strong", ["T1027.002"],
+            heuristics.append(_hit("H-PACKER", "UPX marker or UPX-style section name (UPX is also used by legitimate software)", "strong", ["T1027.002"],
                                    [{"artifact": who, "detail": p.get("section") or p["detail"]} for p in names]))
         elif one_marker:
             heuristics.append(_hit("H-UPXSTR", "Single UPX marker (banner or magic only)", "weak", ["T1027.002"],
@@ -145,7 +145,7 @@ def evaluate(artifacts: list) -> dict:
         # It is strong only next to a packing sign or injection APIs.
         dyn = _funcs(art, "dynamic_api_resolution")
         if dyn:
-            corroborated = bool(inj_cap or names or [p for p in pk if p["type"] == "known_packer_section"])  # entropy alone is also compressed resources
+            corroborated = bool([p for p in pk if p["type"] == "known_packer_section"]) and not names  # entropy and injection imports do not show hidden API resolution; a UPX hit is already reported by H-PACKER
             heuristics.append(_hit("H-DYNAPI", "Runtime API resolution", "strong" if corroborated and len(dyn) >= 2 else "weak",
                                    ["T1027.007"] if corroborated and len(dyn) >= 2 else [],
                                    [{"artifact": who, "detail": ", ".join(sorted(dyn))}]))
@@ -167,8 +167,8 @@ def evaluate(artifacts: list) -> dict:
                                    "strong" if strong_exfil else "weak", ["T1567"] if strong_exfil else [],
                                    [{"artifact": who, "detail": h[:120]} for h in hooks[:5]]))
         if bpaths:
-            strong_b = bool(cred_paths) and steal_api and bool(net or hooks)
-            heuristics.append(_hit("H-BROWSERDATA", "Browser or chat-app data path strings" + (" with a decryption API and a way to send out" if strong_b else ""),
+            strong_b = bool(cred_paths) and steal_api and bool(hooks or (gates and net))  # any network API alone is also true of browsers and backup tools
+            heuristics.append(_hit("H-BROWSERDATA", "Possible credential-store access: browser or chat-app data path strings" + (" with a decryption API and a send-out indicator" if strong_b else ""),
                                    "strong" if strong_b else "weak", ["T1555.003"] if strong_b else [],
                                    [{"artifact": who, "detail": b[:120]} for b in bpaths[:5]]))
         marks = iocs.get("family_markers", [])

@@ -282,7 +282,7 @@ function MlBlock() {
   const ml = DATA.ml;
   if (!ml) return [];
   const body = ml.available
-    ? [kv([["Estimate (0 to 1)", String(ml.malicious_probability)], ["Leans", ml.leans + " (threshold " + ml.threshold + ")"], ["Model", ml.model || ""]]),
+    ? [kv([["Estimate (0 to 1)", String(ml.malicious_probability)], ["Raw model output vs line", ml.leans + " (line " + ml.threshold + ")"], ["Model", ml.model || ""]]),
        h("div", { class: "note" }, "Separate from the rules, not merged into a score. Pre-trained public EMBER2024 model, not calibrated on our own data; it can be wrong both ways. " + (ml.note || ""))]
     : [h("div", { class: "note" }, "Not available: " + (ml.reason || "optional model or packages not installed") + ". The rules above do not depend on it.")];
   return [h("h3", {}, "Machine-learning estimate (optional)"), ...body];
@@ -298,7 +298,7 @@ function Overview() {
     kv([["Overall entropy", String(pk.overall_entropy)], ["Assessment", pk.assessment]]),
     ...(pk.indicators.length ? [table(["Indicator", "Section", "Detail"], pk.indicators.map((i) => [i.type, i.section || "", i.detail]))] : []),
     ...PyiContents(pk),
-    h("h3", {}, "Risk"),
+    h("h3", {}, "Rule results (no risk score)"),
     h("div", {}, DATA.risk.score === null ? "No score. " + DATA.risk.reason : String(DATA.risk.score)),
     h("div", { class: "note" }, `Heuristic hits: ${DATA.risk.terms.heuristic_hits.strong} strong, ${DATA.risk.terms.heuristic_hits.weak} weak. Findings are indicators, not a verdict.`),
     ...MlBlock(),
@@ -401,11 +401,11 @@ function Strings() {
 }
 
 const KIND_COLOR = { pe: "#3b9cff", zip: "#7c8cff", file: "#8a96ad", url: "#c77dff", ip: "#c77dff" };
-const LEVEL_COLOR = { high: "#ff5470", medium: "#ff9a3c", low: "#4cd7a0" };
+const LEVEL_COLOR = { high: "#c77dff", medium: "#8a96ad", low: "#5f6b82" };  // neutral: these are rule labels, not a risk rating
 const LEVEL_TEXT = {
-  high: "High: at least one strong rule fired.",
-  medium: "Medium: only weak rules fired.",
-  low: "Low: no rule fired. That is not proof the file is safe.",
+  high: "Strong rule matched (a confidence label, not a verdict).",
+  medium: "Only weak rules matched.",
+  low: "No rule matched. That is not proof the file is safe.",
 };
 const RING_COLOR = { bad: "#ff5470", warn: "#ff9a3c", ok: "#4cd7a0" };
 
