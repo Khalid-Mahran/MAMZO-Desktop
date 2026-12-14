@@ -31,6 +31,9 @@ from app.services.static_analysis import capabilities
 _RUNKEY = re.compile(r"\\Run(?:Once|Services|ServicesOnce|Ex|OnceEx)?(?:\\|$|\s)", re.I)
 
 
+NOISY_WHEN_WEAK = {"T1622", "T1027", "T1112", "T1105", "T1057"}
+
+
 def _funcs(art: dict, category: str) -> set:
     return {i["function"] for i in art["import_indicators"] if i["category"] == category}
 
@@ -44,7 +47,10 @@ def evaluate(artifacts: list) -> dict:
     for art in artifacts:
         who = art["name"]
 
+        inj_strong = len(_funcs(art, "process_injection")) >= 2  # H-INJECT below already reports that: do not count it twice
         for c in capabilities.evaluate(set(art.get("import_names") or [])):
+            if c["rule_id"] == "C-INJECT" and inj_strong:
+                continue
             heuristics.append(_hit(c["rule_id"], c["name"], c["strength"], [c["technique"]] if c["technique"] else [],
                                    [{"artifact": who, "detail": ", ".join(c["functions"])}]))
 
@@ -110,9 +116,13 @@ def evaluate(artifacts: list) -> dict:
             heuristics.append(_hit("H-SIGBAD", "Signature present but does not fit the file", "weak", ["T1036.001"],
                                    [{"artifact": who, "detail": art["signature_integrity"].replace("_", " ")}]))
 
+    # A weak hit on a very common API must not put an ATT&CK technique on the report by itself.
     mitre: dict[str, dict] = {}
     for h in heuristics:
         for t in h["techniques"]:
+            if h["strength"] == "weak" and t in NOISY_WHEN_WEAK and not any(
+                    o["strength"] == "strong" and t in o["techniques"] for o in heuristics):
+                continue
             m = mitre.setdefault(t, {"technique_id": t, "name": TECHNIQUES[t], "rules": [], "evidence_count": 0,
                                      "basis": "import/string indicator, not observed behavior"})
             if h["rule_id"] not in m["rules"]:

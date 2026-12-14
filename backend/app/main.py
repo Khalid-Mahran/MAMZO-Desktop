@@ -6,7 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import analysis, files, health, history, intel
 
+_desktop = bool(os.environ.get("MAMZO_SETTINGS"))
 app = FastAPI(
+    docs_url=None if _desktop else "/docs", redoc_url=None if _desktop else "/redoc", openapi_url=None if _desktop else "/openapi.json",
     title="MAMZO API",
     description="Multi-Artifact Malware Zone Observer",
     version="0.2.1",

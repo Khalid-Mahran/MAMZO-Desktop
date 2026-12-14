@@ -24,6 +24,21 @@ HOME = pathlib.Path(getattr(sys, "_MEIPASS", pathlib.Path(__file__).resolve().pa
 UI_DIR = HOME / "desktop" / "ui"
 
 
+def setup_logging(folder: pathlib.Path) -> None:
+    """A log file next to the data, so a failed analysis can be diagnosed even in a windowed build with no console."""
+    import logging
+    import logging.handlers
+
+    try:
+        h = logging.handlers.RotatingFileHandler(folder / "mamzo.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+        root = logging.getLogger("mamzo")
+        root.setLevel(logging.INFO)
+        root.addHandler(h)
+    except OSError:
+        pass
+
+
 def data_dir() -> pathlib.Path:
     if sys.platform == "darwin":
         return pathlib.Path.home() / "Library" / "Application Support" / "MAMZO"
@@ -37,6 +52,7 @@ DATA = data_dir()
 
 def prepare_environment() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
+    setup_logging(DATA)
     quarantine = DATA / "quarantine"
     quarantine.mkdir(mode=0o700, exist_ok=True)
     os.environ["DATABASE_URL"] = f"sqlite:///{(DATA / 'mamzo.db').as_posix()}"

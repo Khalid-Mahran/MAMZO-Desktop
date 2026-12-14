@@ -136,9 +136,9 @@ def to_markdown(rep: dict) -> str:
 
 def md_safe(text: str) -> str:
     """Sample text is hostile: no backtick can end a code span, no link or image syntax survives, URLs are defanged."""
-    t = str(text).replace("`", "\u2019").replace("](", "] (").replace("![", "! [")
-    t = t.replace("http://", "hxxp://").replace("https://", "hxxps://").replace("<", "\u2039")
-    return t
+    from app.services.static_analysis.sanitize import defang_text
+
+    return defang_text(text)
 
 
 def _fmt(v) -> str:

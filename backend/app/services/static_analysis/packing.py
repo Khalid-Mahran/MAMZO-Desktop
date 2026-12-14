@@ -92,26 +92,32 @@ def _read_pyi_toc(data, pos: int, size: int) -> dict:
     return info
 
 
-_SHORT_STR = re.compile(rb"[\x7a\x5a\xfa\xda]([\x06-\xff])")                       # marshal short ASCII: type byte, 1-byte length
-_LONG_STR = re.compile(rb"[\x61\x41\xe1\xc1\x75\x74\xf5\xf4]([\x00-\xff][\x00-\xff])\x00\x00")  # ASCII/UTF-8: type byte, 4-byte length
+# One combined pattern: a single search per step, so a pattern that never matches cannot make every step rescan the blob.
+_MARSHAL_STR = re.compile(rb"[\x7a\x5a\xfa\xda](?P<s>[\x06-\xff])|[\x61\x41\xe1\xc1\x75\x74\xf5\xf4](?P<l>[\x00-\xff]{2})\x00\x00")
+MARSHAL_SCAN_CAP = 4 * 1024 * 1024
+_PRINTABLE = re.compile(rb"[\x20-\x7e\x80-\xff]*")
 
 
 def marshal_strings(blob: bytes, min_len: int = STR_MIN, cap: int = 400) -> dict:
     """String constants of a marshalled code object, read as plain bytes (the data is never unmarshalled or run).
     Knowing the length prefix means no stray type byte is glued to the end of a string."""
-    found, pos, n = [], 0, len(blob)
+    blob = blob[:MARSHAL_SCAN_CAP]
+    found, pos, n, steps = [], 0, len(blob), 0
     while pos < n and len(found) <= cap:
-        a, b = _SHORT_STR.search(blob, pos), _LONG_STR.search(blob, pos)
-        cands = []
-        if a:
-            cands.append((a.start(), 1, blob[a.start() + 1]))
-        if b:
-            cands.append((b.start(), 4, int.from_bytes(b.group(1), "little")))
-        if not cands:
+        steps += 1
+        if steps % 1000 == 0:
+            deadline.check()
+        m = _MARSHAL_STR.search(blob, pos)
+        if m is None:
             break
-        at, head, ln = min(cands)
-        body = blob[at + 1 + head:at + 1 + head + ln]
-        if ln >= min_len and len(body) == ln and all(32 <= c < 127 or c >= 128 for c in body):
+        at = m.start()
+        if m.group("s") is not None:
+            head, ln = 1, m.group("s")[0]
+        else:
+            head, ln = 4, int.from_bytes(m.group("l"), "little")
+        start = at + 1 + head
+        if ln >= min_len and start + ln <= n and _PRINTABLE.fullmatch(blob, start, start + ln):
+            body = blob[start:start + ln]
             try:
                 text = body.decode("utf-8")
             except UnicodeDecodeError:

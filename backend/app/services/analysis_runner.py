@@ -51,6 +51,7 @@ def _result_path(item: Investigation) -> Path:
 
 _running: set = set()  # analyses running in THIS process; the database status alone can be stale after a crash
 _guard = threading.Lock()
+_timed_out: set = set()  # items whose analysis hit the time limit in this run: not retried, so zombie threads cannot stack up
 
 
 def _read_cached(item: Investigation):
@@ -78,6 +79,8 @@ def get_or_run(db: Session, item: Investigation) -> dict:
         if cached is not None:
             return cached
     key = str(item.id)
+    if key in _timed_out:
+        raise AnalysisError(504, f"Analysis stopped earlier: it took longer than {int(TIME_LIMIT)} seconds. Restart MAMZO to try again.")
     with _guard:
         if key in _running:
             raise AnalysisError(409, "Analysis already running")
@@ -114,6 +117,7 @@ def _analyze_limited(item: Investigation, data) -> dict:
     t.start()
     t.join(TIME_LIMIT + 15)
     if t.is_alive():
+        _timed_out.add(str(item.id))
         raise deadline.AnalysisTimeout("worker did not stop")
     if "error" in box:
         raise box["error"]
@@ -131,7 +135,13 @@ def _run(db: Session, item: Investigation) -> dict:
         item.status = "failed"
         db.commit()
         raise AnalysisError(404, "Sample file not found in quarantine")
-    except deadline.AnalysisTimeout:
+    except (deadline.AnalysisTimeout, BufferError) as err:
+        if isinstance(err, BufferError) and str(item.id) not in _timed_out:
+            log.exception("analysis %s failed", item.id)
+            item.status = "failed"
+            db.commit()
+            raise AnalysisError(500, "Analysis failed (details are in the MAMZO log)")
+        _timed_out.add(str(item.id))
         log.warning("analysis %s stopped: time limit (%ss)", item.id, TIME_LIMIT)
         item.status = "failed"
         db.commit()

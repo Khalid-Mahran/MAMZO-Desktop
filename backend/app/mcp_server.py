@@ -24,6 +24,7 @@ from app.models.investigation import Investigation
 from app.services import history, ingest
 from app.services.analysis_runner import AnalysisError, _open_sample, get_or_run
 from app.services.static_analysis import report as report_mod
+from app.services.static_analysis.sanitize import defang_text
 from app.services.static_analysis.disasm import disassemble_entry
 from app.services.validation import ValidationError
 
@@ -82,14 +83,13 @@ def _uuid(value: str) -> uuid.UUID:
 
 
 def _defang(v):
-    """Strings from a sample reach an AI client: break out of code spans and link syntax, defang URLs."""
+    """Strings from a sample reach an AI client: break out of code spans and link syntax, defang URLs, drop control characters."""
     if isinstance(v, str):
-        return (v.replace("`", "\u2019").replace("](", "] (").replace("![", "! [")
-                .replace("http://", "hxxp://").replace("https://", "hxxps://"))
+        return defang_text(v)
     if isinstance(v, list):
         return [_defang(x) for x in v]
     if isinstance(v, dict):
-        return {k: _defang(x) for k, x in v.items()}
+        return {_defang(k): _defang(x) for k, x in v.items()}
     return v
 
 

@@ -50,6 +50,24 @@ def _valid_ip(s: str) -> bool:
     return True
 
 
+_BORING_URL = re.compile(r"(?:ocsp|crl|pki|cacerts?|certs?)\.|(?:^|[./])(?:microsoft|windowsupdate|verisign|digicert|thawte|symcb|symcd|usertrust|sectigo|comodoca|"
+                         r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)", re.I)
+_OID_PREFIX = ("2.5.", "1.3.6.", "1.2.840.", "2.16.840.", "1.3.14.", "2.23.")
+
+
+def _boring_url(u: str) -> bool:
+    return bool(_BORING_URL.search(u))
+
+
+def _boring_ip(ip: str) -> bool:
+    """Object ids (2.5.29.15) and version numbers (6.9.1.5) look like addresses. Private ranges are kept."""
+    if ip.startswith(_OID_PREFIX):
+        return True
+    p = [int(x) for x in ip.split(".")]
+    # a version number: small octets everywhere. Well-known public resolvers are kept.
+    return ip not in ("8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9") and p[0] not in (10, 127, 172, 192) and all(x <= 20 for x in p)
+
+
 def _uniq(items, cap=200):
     seen, out = set(), []
     for i in items:
@@ -68,6 +86,8 @@ def find_iocs(strings: dict) -> dict:
         emails += _EMAIL.findall(s)
         regs += _REG.findall(s)
         paths += _PATH.findall(s)
+    urls = [u for u in urls if not _boring_url(u)]
+    ips = [i for i in ips if not _boring_ip(i)]
     return {
         "urls": _uniq(urls),
         "ipv4": _uniq(ips),

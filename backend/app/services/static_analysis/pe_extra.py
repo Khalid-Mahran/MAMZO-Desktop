@@ -67,8 +67,8 @@ def describe(pe, data) -> dict:
             an.append({"type": "zero_timestamp", "detail": "compile timestamp is 0 (stripped or reproducible build)"})
         elif ts > 1893456000:  # after 2030
             an.append({"type": "future_timestamp", "detail": "compile timestamp is far in the future (likely forged)"})
-        want, have = pe.OPTIONAL_HEADER.CheckSum, pe.generate_checksum()
-        if want and want != have:
+        want = pe.OPTIONAL_HEADER.CheckSum
+        if want and len(data) <= 32 * 1024 * 1024 and want != pe.generate_checksum():  # the checksum routine is slow in pure Python
             an.append({"type": "checksum_mismatch", "detail": "header checksum does not match the file"})
     except Exception:
         pass

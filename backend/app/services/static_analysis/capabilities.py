@@ -25,9 +25,6 @@ RULES = [
     ("C-HTTP", "HTTP client (open a session, connect, send and read)", None,
      [("InternetOpen", "WinHttpOpen"), ("InternetConnect", "WinHttpConnect", "InternetOpenUrl"),
       ("HttpSendRequest", "InternetReadFile", "WinHttpSendRequest", "WinHttpReadData")]),
-    ("C-ANTIDBG", "Several debugger checks", "T1622",
-     [("IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess", "OutputDebugString"),
-      ("IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess", "NtSetInformationThread")]),
     ("C-PROCENUM", "List running processes", "T1057",
      [("CreateToolhelp32Snapshot", "EnumProcesses", "NtQuerySystemInformation"), ("Process32First", "Process32Next", "EnumProcessModules")]),
     ("C-ENCFILES", "Walk files and encrypt data (possible file encryptor; not proof)", None,
@@ -60,6 +57,10 @@ def evaluate(names: set) -> list:
             # Only injection and hollowing are rarely benign; everything else (hooks, sockets, services, downloads) is also normal software.
             strength = "strong" if rid in ("C-INJECT", "C-HOLLOW") else "weak"
             hits.append({"rule_id": rid, "name": title, "technique": tech, "functions": evidence, "strength": strength})
+    dbg = [m for m in (_has(names, t) for t in ("IsDebuggerPresent", "CheckRemoteDebuggerPresent", "NtQueryInformationProcess",
+                                                 "NtSetInformationThread", "OutputDebugString")) if m]
+    if len(dbg) >= 2:  # two different debugger checks
+        hits.append({"rule_id": "C-ANTIDBG", "name": "Several debugger checks", "technique": "T1622", "functions": dbg, "strength": "weak"})
     return hits
 
 

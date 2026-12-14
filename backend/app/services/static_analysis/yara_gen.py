@@ -14,7 +14,7 @@ GENERIC_IMPORTS = {"InternetOpen", "InternetOpenA", "InternetOpenW", "connect", 
                    "getaddrinfo", "gethostbyname"}
 GENERIC_STRINGS = ("schemas.microsoft.com", "schemas.openxmlformats", "www.w3.org", "microsoft.com/", "windowsupdate",
                    "google\\update", "google.com/", "verisign.com", "digicert.com", "symantec.com", "sectigo.com",
-                   "currentversion\\run", "software\\microsoft\\windows\\currentversion\\explorer", "openssl.org", "mozilla.org")
+                   "currentversion\\run", "software\\microsoft\\windows\\currentversion\\explorer", "openssl.org", "mozilla.org", "thawte", "usertrust", "sectigo", "comodo", "ocsp.", "nsis.sf.net", "sysprep", "gnu.org")
 _SAFE = re.compile(r"^[\x20-\x7e]{5,200}$")
 
 
@@ -24,7 +24,8 @@ def _esc(s: str) -> str:
 
 def _rule(art: dict) -> str | None:
     cands = art["iocs"]["urls"] + art["iocs"]["registry_keys"] + art["iocs"]["file_paths"]
-    strings = [s for s in cands if _SAFE.match(s) and not any(g in s.lower() for g in GENERIC_STRINGS)][:MAX_STRINGS]
+    hidden = set(art.get("iocs_not_in_file") or [])  # decoded or decompressed indicators are not plain text in the file
+    strings = [s for s in cands if s not in hidden and len(s) >= 12 and not re.match(r"^[A-Za-z]:\\\\\w+$", s) and _SAFE.match(s) and not any(g in s.lower() for g in GENERIC_STRINGS)][:MAX_STRINGS]
     imports, seen = [], set()
     for i in art["import_indicators"]:
         if not (_SAFE.match(i["dll"]) and _SAFE.match(i["function"])) or i["function"] in GENERIC_IMPORTS:

@@ -207,6 +207,7 @@ class StaticResultOut(BaseModel):
     structure: Optional[Structure] = None
     pe_extra: Optional[dict] = None
     decoded_strings: Optional[dict] = None
+    iocs_not_in_file: list[str] = []
     imports: list[ImportEntry]
     import_indicators: list[ImportIndicator]
     exports: list[str]

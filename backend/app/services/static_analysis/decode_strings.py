@@ -13,6 +13,7 @@ MARKERS = {b"http://": "URL", b"https://": "URL", b"This program cannot be run":
 B64_MARKS = (b"aHR0cDovL", b"aHR0cHM6Ly")  # base64 of "http://" and "https://" at the start of a group
 _B64 = re.compile(rb"[A-Za-z0-9+/]{16,400}={0,2}")
 MAX_HITS = 40
+SCAN_EDGE = 6 * 1024 * 1024
 WINDOW = 300
 
 
@@ -22,10 +23,12 @@ def _xor(buf: bytes, key: int) -> bytes:
 
 def find(data) -> dict:
     out = {"xor": [], "base64_urls": [], "limits": "Single-byte XOR and plain base64 only; rolling keys, RC4, AES and stack strings are not decoded."}
-    if len(data) > 64 * 1024 * 1024:
-        out["limits"] += " Skipped: file larger than 64 MB."
-        return out
-    raw = bytes(data) if not isinstance(data, bytes) else data
+    n = len(data)
+    if n > 2 * SCAN_EDGE:  # a big file: read its two ends (headers, overlay, appended payloads), not every byte
+        out["limits"] += f" Only the first and last {SCAN_EDGE // (1024 * 1024)} MB were searched."
+        raw = bytes(data[:SCAN_EDGE]) + bytes(data[n - SCAN_EDGE:])
+    else:
+        raw = bytes(data) if not isinstance(data, bytes) else data
     seen = set()
     for key in range(1, 256):
         deadline.check()

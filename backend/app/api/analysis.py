@@ -145,8 +145,14 @@ def _node_details(out: dict, node: dict, sha256: str, blob) -> dict:
     if node["kind"] != "pe":
         out["iocs"] = find_iocs(extract_strings(blob, 5, 500))
         return out
+    from app.services import analysis_runner
+    from app.services.static_analysis import deadline
+
+    deadline.start(analysis_runner.TIME_LIMIT)
     res = analyze_artifact(sha256, node["label"], "pe", blob)
     ev = {"node_id": sha256, "name": node["label"], "sha256": sha256, "import_indicators": res["import_indicators"],
+          "import_names": sorted({f for e in res.get("imports", []) for f in e["functions"]}),
+          "signature_integrity": (((res.get("structure") or {}).get("signature") or {}).get("verification") or {}).get("integrity"),
           "packing_indicators": res["packing"]["indicators"], "iocs": res["iocs"]}
     hits = rules.evaluate([ev])
     out.update({"heuristics": hits["heuristics"], "mitre": hits["mitre"], "import_indicators": res["import_indicators"],

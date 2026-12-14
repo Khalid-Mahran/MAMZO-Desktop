@@ -61,12 +61,14 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
                "truncated": full["truncated"] or len(full["ascii"]) > MAX_STRINGS or len(full["utf16"]) > MAX_STRINGS}
     pk = packing.assess(data, structure)
     decoded = decode_strings.find(data) if detected_type == "pe" else None
-    iocs = packing.merge_script_iocs(strings_iocs.find_iocs(full), pk)
+    base = strings_iocs.find_iocs(full)
+    iocs = packing.merge_script_iocs({k: list(v) for k, v in base.items()}, pk)
     if decoded:
         for k, vals in decode_strings.iocs_from(decoded).items():
             for v in vals:
                 if v not in iocs.setdefault(k, []) and len(iocs[k]) < 200:
                     iocs[k].append(v)
+    not_plain = sorted({v for k, vals in iocs.items() for v in vals if v not in base.get(k, [])})[:400]
     return {
         "analysis_id": analysis_id,
         "filename": filename,
@@ -84,6 +86,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "strings": strings,
         "iocs": iocs,
         "decoded_strings": decoded,
+        "iocs_not_in_file": not_plain,
         "coverage": COVERAGE,
         "limitations": LIMITATIONS,
     }

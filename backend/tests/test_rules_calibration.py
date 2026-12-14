@@ -1,4 +1,5 @@
 """Rules must not shout about things nearly every program does."""
+import json
 import os
 import tempfile
 
@@ -99,3 +100,31 @@ def test_decode_single_byte_xor_and_base64_urls():
     urls = decode_strings.iocs_from(f)["urls"]
     assert any("xor-c2.example.net" in u for u in urls) and any("b64-c2.example.org" in u for u in urls)
     assert decode_strings.find(b"\x00" * 1000)["xor"] == []
+
+
+def test_marshal_scan_is_linear_on_hostile_bytes():
+    import time
+
+    from app.services.static_analysis import packing
+
+    t = time.monotonic()
+    packing.marshal_strings(b"z\xff" * 400_000)
+    assert time.monotonic() - t < 5
+
+
+def test_defang_covers_case_ftp_keys_and_control_chars():
+    from app.services import analysis_runner  # noqa: F401
+    from app import mcp_server as m
+
+    out = m._defang({"HTTP://k.example": ["Ftp://x", "javascript:alert(1)", "a\nb‮<img src=x>"]})
+    body = json.dumps(out)
+    assert "HTTP://" not in body and "Ftp://" not in body and "javascript:" not in body.lower() and "<img" not in body and "\\n" not in body
+
+
+def test_weak_noisy_techniques_do_not_reach_attack_alone_and_boring_iocs_are_dropped():
+    from app.services.static_analysis import strings_iocs as si
+
+    out = rules.evaluate([art([("KERNEL32.dll", "IsDebuggerPresent", "anti_analysis")])])
+    assert out["mitre"] == []
+    f = si.find_iocs({"ascii": ["http://ocsp.thawte.com/x", "http://evil.example.net/a", "2.5.29.15", "6.9.1.5", "10.0.0.5"], "utf16": []})
+    assert f["urls"] == ["http://evil.example.net/a"] and f["ipv4"] == ["10.0.0.5"]
