@@ -106,6 +106,15 @@ class Api:
         return {"saved": True, "path": str(path)}
 
 
+def say(text: str) -> None:
+    """print() that never crashes. The windowed Windows build can have no usable stdout (a closed or invalid handle
+    raises OSError [Errno 22]), and a status line is not worth failing to start."""
+    try:
+        print(text, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def start_server():
     import uvicorn
     from fastapi.staticfiles import StaticFiles
@@ -140,7 +149,7 @@ def show_native_window(port: int) -> bool:
         webview.start()
         return True
     except Exception as exc:  # no GTK/WebKit, no WebView2, ...
-        print(f"Native window not available ({exc}); using the browser.", flush=True)
+        say(f"Native window not available ({exc}); using the browser.")
         return False
 
 
@@ -165,14 +174,14 @@ def main() -> None:
     server, port = start_server()
     url = f"http://127.0.0.1:{port}/"
     open_url = f"{url}?t={os.environ['MAMZO_TOKEN']}"  # the token is not printed
-    print(f"MAMZO is running at {url}", flush=True)
+    say(f"MAMZO is running at {url}")
     try:
         if os.environ.get("MAMZO_HEADLESS") == "1":  # tests: serve only, no window, no browser
             while True:
                 time.sleep(1)
         elif not show_native_window(port):
             webbrowser.open(open_url)
-            print("Close this window or press Ctrl+C to stop MAMZO.", flush=True)
+            say("Close this window or press Ctrl+C to stop MAMZO.")
             while True:
                 time.sleep(1)
     except KeyboardInterrupt:

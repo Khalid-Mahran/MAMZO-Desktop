@@ -475,3 +475,31 @@ def test_session_token_rules(monkeypatch):
     monkeypatch.delenv("MAMZO_TOKEN")
     monkeypatch.setenv("MAMZO_REQUIRE_TOKEN", "1")
     assert c.get("/api/health").status_code == 503
+
+
+def test_pe_with_too_few_data_directories_does_not_crash():
+    import struct
+    from app.services.static_analysis.pipeline import analyze
+    import importlib.util, pathlib
+    p = pathlib.Path(__file__).resolve().parents[2] / "packaging" / "smoke_test.py"
+    spec = importlib.util.spec_from_file_location("st", p); st = importlib.util.module_from_spec(spec); spec.loader.exec_module(st)
+    d = bytearray(st.tiny_pe())
+    e = struct.unpack_from("<I", d, 0x3C)[0]
+    struct.pack_into("<I", d, e + 24 + 92, 2)  # NumberOfRvaAndSizes = 2
+    analyze("x", "f.exe", "pe", bytes(d), max_depth=1, max_nodes=10, zip_password=None)
+
+
+def test_launcher_say_survives_a_broken_stdout(monkeypatch):
+    import importlib.util, pathlib, sys
+    p = pathlib.Path(__file__).resolve().parents[2] / "desktop" / "launcher.py"
+    sys.path.insert(0, str(p.parent))
+    spec = importlib.util.spec_from_file_location("mz_launcher", p); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+
+    class Broken:
+        def write(self, *_):
+            raise OSError(22, "Invalid argument")
+        def flush(self):
+            raise OSError(22, "Invalid argument")
+
+    monkeypatch.setattr(sys, "stdout", Broken())
+    mod.say("hello")  # must not raise

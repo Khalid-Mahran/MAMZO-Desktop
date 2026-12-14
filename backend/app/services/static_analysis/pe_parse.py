@@ -165,8 +165,12 @@ def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
     end = int(pe.OPTIONAL_HEADER.SizeOfHeaders)
     for s in pe.sections:
         end = max(end, int(s.PointerToRawData) + int(s.SizeOfRawData))
-    sec = pe.OPTIONAL_HEADER.DATA_DIRECTORY[SECURITY_DIR]
-    sig_off, sig_size = int(sec.VirtualAddress), int(sec.Size)  # for this directory VirtualAddress is a FILE offset
+    dirs = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+    if len(dirs) > SECURITY_DIR:  # a damaged header can declare fewer directories
+        sec = dirs[SECURITY_DIR]
+        sig_off, sig_size = int(sec.VirtualAddress), int(sec.Size)
+    else:
+        sig_off, sig_size = 0, 0  # for this directory VirtualAddress is a FILE offset
     sig_ok = sig_size > 0 and 0 < sig_off < total and sig_off + sig_size <= total
     signature = {
         "present": bool(sig_size > 0),

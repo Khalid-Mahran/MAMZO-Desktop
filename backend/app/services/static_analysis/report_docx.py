@@ -173,6 +173,11 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     return buf.getvalue()
 
 
+_SIG_WORDS = {"valid_for_this_file": "fits the file (not trusted)", "file_modified_after_signing": "MODIFIED after signing",
+              "signature_broken": "broken", "not_checked": "present, not checked"}
+_PK_WORDS = {"upx_marker": "UPX", "packer_section_name": "UPX", "pyinstaller_bundle": "PyInstaller", "high_section_entropy": "high entropy"}
+
+
 def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysis experiment") -> bytes:
     """One Word document for a set of samples (lab write-up). items = [(filename, analysis result)]."""
     doc = Document()
@@ -188,11 +193,11 @@ def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysi
     for name, st in items:
         tri, hits = st["triage"], st["risk"]["terms"]["heuristic_hits"]
         sg = ((st.get("structure") or {}).get("signature")) or {}
-        sig = "none" if not sg.get("present") else (sg.get("verification") or {}).get("integrity", "present")
-        pk = sorted({(i.get("packer") or i.get("type")) for i in st["packing"]["indicators"]})
-        rows.append([name, tri["file_type"]["format"], tri["hashes"]["sha256"], tri["size_bytes"],
+        sig = "none" if not sg.get("present") else _SIG_WORDS.get((sg.get("verification") or {}).get("integrity"), "present, not checked")
+        pk = sorted({(i.get("packer") or _PK_WORDS.get(i.get("type"), i.get("type"))) for i in st["packing"]["indicators"]})
+        rows.append([name, tri["file_type"]["format"], tri["hashes"]["sha256"][:16] + "…", tri["size_bytes"],
                      f"{hits['strong']} / {hits['weak']}", ", ".join(pk) or "none", sig])
-    _table(doc, ["File", "Type", "SHA-256", "Bytes", "Strong / weak hits", "Packing", "Signature"], rows, limit=200)
+    _table(doc, ["File", "Type", "SHA-256 (start)", "Bytes", "Strong / weak", "Packing", "Signature"], rows, limit=200)
     doc.add_heading("2. Per-sample findings", 1)
     for n, (name, st) in enumerate(items, 1):
         doc.add_heading(f"2.{n} {clean(name, 80)}", 2)
