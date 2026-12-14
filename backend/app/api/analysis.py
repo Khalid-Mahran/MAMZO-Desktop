@@ -15,6 +15,7 @@ from app.services.static_analysis import report as report_mod
 from app.services.static_analysis import report_docx
 from app.services.static_analysis import ecosystem, rules
 from app.services.static_analysis.disasm import disassemble_entry
+from app.services.static_analysis.deadline import AnalysisTimeout
 from app.services.static_analysis.pipeline import _redact_tree, analyze_artifact
 from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
 from app.services import zip_password
@@ -139,6 +140,8 @@ def get_node(analysis_id: uuid.UUID, sha256: str, db: Session = Depends(get_db))
             return _redact_tree(_node_details(out, node, sha256, blob))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
+    except AnalysisTimeout:
+        raise HTTPException(status_code=504, detail="Analysis time limit reached")
 
 
 def _node_details(out: dict, node: dict, sha256: str, blob) -> dict:

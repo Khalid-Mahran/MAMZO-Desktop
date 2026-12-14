@@ -354,3 +354,18 @@ def test_node_endpoint_output_is_redacted(tmp_path):
     tok = "A" * 68
     out = _redact_tree({"packing": {"pyinstaller": {"archive": {"entries": [{"name": f"https://discord.com/api/webhooks/123456789012345678/{tok}/data.bin"}]}}}})
     assert tok not in str(out)
+
+
+def test_slack_webhook_with_backslashes_is_redacted():
+    from app.services.static_analysis.sanitize import redact_secrets
+
+    secret = "abcdefghijklmnopqrstuvwx"
+    assert secret not in redact_secrets(r"hooks.slack.com\services\T01234567\B01234567\abcdefghijklmnopqrstuvwx")
+
+
+def test_yara_for_a_non_pe_member_has_no_mz_or_pe_conditions():
+    from app.services.static_analysis import yara_gen
+
+    r = yara_gen._rule({"name": "cfg.txt", "sha256": "2" * 64, "import_indicators": [], "is_pe": False,
+                        "iocs": {"urls": ["http://evil.example.ru/gate.php"], "registry_keys": [], "file_paths": []}})
+    assert r and "0x5A4D" not in r and 'import "pe"' not in r and "pe.imports" not in r

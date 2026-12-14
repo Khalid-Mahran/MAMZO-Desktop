@@ -74,7 +74,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
         if len(truncated) < 50:
             truncated.append({"reason": reason, "detail": detail[:200]})
 
-    def add_artifact_evidence(node_id: str, name: str, res: dict) -> None:
+    def add_artifact_evidence(node_id: str, name: str, res: dict, is_pe: bool = True) -> None:
         evidence.append(
             {
                 "node_id": node_id,
@@ -86,6 +86,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                 "signature_integrity": (((res.get("structure") or {}).get("signature") or {}).get("verification") or {}).get("integrity"),
                 "iocs": res["iocs"],
                 "iocs_not_in_file": res.get("iocs_not_in_file") or [],
+                "is_pe": is_pe,
             }
         )
         imports_by_node[node_id] = [i["dll"].lower() for i in res["imports"]]
@@ -183,6 +184,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                             sha, label,
                             {"triage": {"hashes": {"sha256": sha}}, "import_indicators": [], "packing": {"indicators": []},
                              "iocs": iocs, "imports": []},
+                            is_pe=False,
                         )
 
     # LOADED_BY: an artifact imports a DLL whose name matches another extracted artifact.

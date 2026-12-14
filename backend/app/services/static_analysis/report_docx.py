@@ -216,7 +216,7 @@ def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysi
         _kv(doc, [("MD5", st["triage"]["hashes"]["md5"]), ("SHA-256", st["triage"]["hashes"]["sha256"]),
                   ("Entropy", st["packing"]["overall_entropy"]), ("Packing", st["packing"]["assessment"])])
         if st.get("mitre"):
-            _table(doc, ["ATT&CK", "Name", "Evidence"], [[m["technique_id"], m["name"], m.get("evidence", "")] for m in st["mitre"]], limit=40)
+            _table(doc, ["ATT&CK", "Name", "Evidence"], [[m["technique_id"], m["name"], m.get("evidence_count", "")] for m in st["mitre"]], limit=40)
         else:
             doc.add_paragraph("No ATT&CK techniques mapped from the indicators.")
         iocs = st["iocs"]

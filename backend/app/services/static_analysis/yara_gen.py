@@ -40,17 +40,18 @@ def _rule(art: dict) -> str | None:
     if not strings:
         return None
     name = "MAMZO_" + art["sha256"][:12]
-    lines = ['import "pe"', "", f"rule {name} {{", "  meta:",
+    is_pe = art.get("is_pe", True)  # a script or config inside a ZIP has no MZ header and no imports
+    lines = (['import "pe"', ""] if is_pe else []) + [f"rule {name} {{", "  meta:",
              f'    description = "Indicators from {_esc(re.sub(r"[^\x20-\x7e]", "?", art["name"][:80]))}"',
              f'    sha256 = "{art["sha256"]}"', '    generated_by = "MAMZO static analysis"',
              '    note = "auto-generated from imports and strings; review before use"']
     if strings:
         lines.append("  strings:")
         lines += [f'    $s{n} = "{_esc(s)}" ascii wide' for n, s in enumerate(strings)]
-    cond = ["uint16(0) == 0x5A4D"]
+    cond = ["uint16(0) == 0x5A4D"] if is_pe else []
     if strings:
         cond.append("all of ($s*)" if len(strings) <= 2 else "2 of ($s*)")
-    for i in imports:
+    for i in (imports if is_pe else []):
         cond.append(f'pe.imports("{_esc(i["dll"])}", "{_esc(i["function"])}")')
     lines += ["  condition:", "    " + "\n    and ".join(cond), "}"]
     return "\n".join(lines)

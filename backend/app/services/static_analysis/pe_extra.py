@@ -8,6 +8,8 @@ SCN_EXEC, SCN_WRITE = 0x20000000, 0x80000000
 
 def _dotnet(pe, data) -> dict | None:
     try:
+        if len(pe.OPTIONAL_HEADER.DATA_DIRECTORY) <= 14:  # a header with fewer directories has no CLR entry
+            return None
         ent = pe.OPTIONAL_HEADER.DATA_DIRECTORY[14]
         if not ent.VirtualAddress or not ent.Size:
             return None

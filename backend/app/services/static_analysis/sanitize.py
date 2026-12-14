@@ -31,7 +31,7 @@ def _tag(m) -> str:
     return m.group(1) + _OPEN + "redacted:sha256-" + hashlib.sha256(m.group(2).encode("utf-8", "replace")).hexdigest()[:8] + _CLOSE
 
 
-_QUICK = re.compile(r"webhooks|services/T|bot\d|\d:AA", re.I)
+_QUICK = re.compile(r"webhooks|services[/\\]T|bot\d|\d:AA", re.I)
 
 
 def redact_secrets(text: str) -> str:
