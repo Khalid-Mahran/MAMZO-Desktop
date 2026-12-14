@@ -11,8 +11,7 @@ TECHNIQUES = {
     "T1027": "Obfuscated Files or Information",
     "T1027.002": "Obfuscated Files or Information: Software Packing",
     "T1027.007": "Obfuscated Files or Information: Dynamic API Resolution",
-    "T1036.001": "Masquerading: Invalid Code Signature",
-    "T1071.001": "Application Layer Protocol: Web Protocols",
+        "T1071.001": "Application Layer Protocol: Web Protocols",
     "T1105": "Ingress Tool Transfer",
     "T1112": "Modify Registry",
     "T1547.001": "Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder",
@@ -33,7 +32,7 @@ from app.services.static_analysis import capabilities
 _RUNKEY = re.compile(r"\\Run(?:Once|Services|ServicesOnce|Ex|OnceEx)?(?:\\|$|\s)", re.I)
 
 
-NOISY_WHEN_WEAK = {"T1622", "T1027", "T1112", "T1105", "T1057"}
+NOISY_WHEN_WEAK = {"T1622", "T1027", "T1112", "T1105", "T1057", "T1055", "T1056.001", "T1547.001", "T1555.003", "T1567"}
 
 
 def _funcs(art: dict, category: str) -> set:
@@ -80,11 +79,8 @@ def _chains(artifacts: list) -> list:
         who = {s: sorted(p["name"] for p in per.values() if p["steps"].get(s)) for s in steps}
         if not all(who.values()):
             continue
-        if len({n for v in who.values() for n in v}) < 2 and len(per) < 2:
-            continue
-        providers = {k for k, p in per.items() if any(p["steps"].get(s) for s in steps)}
-        if len(providers) < 2:
-            continue  # a chain needs at least two files; one file with every step is not a cross-file finding
+        if any(all(p["steps"].get(st) for st in steps) for p in per.values()):
+            continue  # one file holds every step: that is not a cross-file finding
         out.append(_hit(rule_id, name, "weak", [], [{"artifact": ", ".join(v[:3]), "detail": s} for s, v in who.items()]))
     return out
 
@@ -94,16 +90,15 @@ def evaluate(artifacts: list) -> dict:
     for art in artifacts:
         who = art["name"]
 
-        inj_strong = len(_funcs(art, "process_injection")) >= 2  # H-INJECT below already reports that: do not count it twice
-        for c in capabilities.evaluate(set(art.get("import_names") or [])):
-            if c["rule_id"] == "C-INJECT" and inj_strong:
-                continue
+        caps = capabilities.evaluate(set(art.get("import_names") or []))
+        inj_cap = any(c["rule_id"] in ("C-INJECT", "C-HOLLOW") for c in caps)  # these need three or four API groups together
+        for c in caps:
             heuristics.append(_hit(c["rule_id"], c["name"], c["strength"], [c["technique"]] if c["technique"] else [],
                                    [{"artifact": who, "detail": ", ".join(c["functions"])}]))
 
         inj = _funcs(art, "process_injection")
-        if inj:
-            heuristics.append(_hit("H-INJECT", "Process injection APIs", "strong" if len(inj) >= 2 else "weak",
+        if inj and not inj_cap:  # one or two such APIs also appear in debuggers, hooking libraries and security products
+            heuristics.append(_hit("H-INJECT", "Process injection APIs (not enough together for a capability)", "weak",
                                    ["T1055"], [{"artifact": who, "detail": ", ".join(sorted(inj))}]))
         ana = _funcs(art, "anti_analysis")
         if ana:
@@ -164,7 +159,7 @@ def evaluate(artifacts: list) -> dict:
         bpaths = iocs.get("browser_data_paths", [])
         gates = iocs.get("gateway_urls", [])
         steal_api = "CryptUnprotectData" in set(art.get("import_names") or [])
-        signed_ok = art.get("signature_integrity") == "valid_for_this_file"
+        signed_ok = False  # "fits the file" is an integrity check only and stealers can be signed too: a signature does not lower these rules
         cred_paths = [b for b in bpaths if re.search(r"Login Data|key4\.db|logins\.json|leveldb", b, re.I)]
         if hooks:
             strong_exfil = bool(cred_paths) and steal_api and not signed_ok
@@ -176,12 +171,16 @@ def evaluate(artifacts: list) -> dict:
             heuristics.append(_hit("H-BROWSERDATA", "Browser or chat-app data path strings" + (" with a decryption API and a way to send out" if strong_b else ""),
                                    "strong" if strong_b else "weak", ["T1555.003"] if strong_b else [],
                                    [{"artifact": who, "detail": b[:120]} for b in bpaths[:5]]))
+        marks = iocs.get("family_markers", [])
+        if marks:
+            heuristics.append(_hit("H-MARKERS", "Text typical of stealers, ransomware or onion services (" + ", ".join(marks[:4]) + ")",
+                                   "strong" if len(marks) >= 2 else "weak", [], [{"artifact": who, "detail": m} for m in marks[:6]]))
         if gates:
             heuristics.append(_hit("H-GATEWAY", "URL ending in a script or blob name (.php .asp .bin)", "weak", [],
                                    [{"artifact": who, "detail": g[:120]} for g in gates[:5]]))
 
         if art.get("signature_integrity") in ("file_modified_after_signing", "signature_broken"):
-            heuristics.append(_hit("H-SIGBAD", "Signature present but does not fit the file", "weak", ["T1036.001"],
+            heuristics.append(_hit("H-SIGBAD", "Signature present but does not fit the file", "weak", [],
                                    [{"artifact": who, "detail": art["signature_integrity"].replace("_", " ")}]))
 
     heuristics += _chains(artifacts)

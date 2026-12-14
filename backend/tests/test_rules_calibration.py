@@ -142,10 +142,10 @@ def test_special_iocs_are_found_and_defined():
     hook = "https://discord.com/api/webhooks/123456789012345678/" + "a" * 40
     r = si.find_iocs({"ascii": [hook, "http://evil.example.net/gate.php?id=1", "http://evil.example.net/readme.html",
                                 r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data"], "utf16": []})
-    assert r["exfil_endpoints"] == ["https://discord.com/api/webhooks/123456789012345678/****" + "a" * 4]
+    assert r["exfil_endpoints"] == ["https://discord.com/api/webhooks/123456789012345678/[redacted:sha256-e33cdf9c]"]
     assert hook not in str(r)  # the secret is never kept whole
     assert r["gateway_urls"] == ["http://evil.example.net/gate.php?id=1"]
-    assert r["browser_data_paths"]
+    assert r["browser_data_paths"] == ["\\User Data\\Default", "\\Login Data"]
 
 
 def test_webhook_in_a_file_is_a_strong_exfil_hit():
@@ -200,7 +200,7 @@ def test_telegram_needs_its_prefix_and_tokens_are_masked():
     token = "123456789:" + "A" * 35
     assert si.find_iocs({"ascii": [token], "utf16": []})["exfil_endpoints"] == []  # looks like many other keys
     r = si.find_iocs({"ascii": ["https://api.telegram.org/bot" + token + "/sendMessage"], "utf16": []})
-    assert r["exfil_endpoints"] == ["https://api.telegram.org/bot123456789:****AAAA"]
+    assert r["exfil_endpoints"] == ["https://api.telegram.org/bot123456789:[redacted:sha256-015c5063]"]
     assert token not in str(r)
 
 
@@ -210,7 +210,7 @@ def test_gateway_and_browser_paths_stay_quiet_on_ordinary_text():
                                     "Enter your Login Data below"], "utf16": []})
     assert quiet["gateway_urls"] == [] and quiet["browser_data_paths"] == []
     loud = si.find_iocs({"ascii": ["http://evil.example.net/gate.php", "http://10.1.2.3/a/b/panel.php,", r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data"], "utf16": []})
-    assert "http://evil.example.net/gate.php" in loud["gateway_urls"] and "http://10.1.2.3/a/b/panel.php," in loud["gateway_urls"]
+    assert "http://evil.example.net/gate.php" in loud["gateway_urls"] and "http://10.1.2.3/a/b/panel.php" in loud["gateway_urls"]
     assert len(loud["browser_data_paths"]) >= 2
 
 
@@ -218,17 +218,22 @@ def test_slack_webhook_is_masked():
     from app.services.static_analysis import strings_iocs as si
     h = "https://hooks.slack.com/services/T01234567/B01234567/" + "x" * 24
     r = si.find_iocs({"ascii": [h], "utf16": []})
-    assert r["exfil_endpoints"] == ["https://hooks.slack.com/services/T01234567/B01234567/****xxxx"] and h not in str(r)
+    assert r["exfil_endpoints"] == ["https://hooks.slack.com/services/T01234567/B01234567/[redacted:sha256-a649dbb0]"] and "x" * 24 not in str(r)
 
 
 def test_chain_with_same_name_files_and_split_assignment():
     a = _art("a.dll", cats=["process_injection"]); a["import_indicators"].append({"category": "process_injection", "function": "G"})
-    a["import_indicators"].append({"category": "network", "function": "N"}); a["node_id"] = "n1"
-    b = _art("a.dll", cats=["network"]); b["node_id"] = "n2"  # same name, different file
+    a["node_id"] = "n1"
+    b = _art("a.dll", cats=["network"]); b["node_id"] = "n2"  # same name, different file: the steps really are split
     out = rules.evaluate([a, b])
     assert any(h["rule_id"] == "X-LOADER-NET" for h in out["heuristics"])
+    # one file holding every step is not a cross-file finding
+    c = _art("c.dll", cats=["process_injection", "network"]); c["import_indicators"].append({"category": "process_injection", "function": "G"})
+    c["node_id"] = "n3"
+    d = _art("d.dll", cats=["network"]); d["node_id"] = "n4"
+    assert not any(h["rule_id"] == "X-LOADER-NET" for h in rules.evaluate([c, d])["heuristics"])
     e = _art("", cats=["network"])
-    assert rules.evaluate([a, e])  # an empty name does not crash
+    assert isinstance(rules.evaluate([a, e])["heuristics"], list)  # an empty name does not crash
 
 
 def test_analyze_puts_ml_in_the_result_and_the_word_report(monkeypatch, tmp_path):
@@ -239,3 +244,40 @@ def test_analyze_puts_ml_in_the_result_and_the_word_report(monkeypatch, tmp_path
     st = pipeline.analyze("a", "x.exe", "pe", tiny_pe())
     assert st["ml"]["malicious_probability"] == 0.42 and st["risk"]["terms"]["ml_probability"] == 0.42 and st["risk"]["score"] is None
     assert st["schema_version"] == 7
+
+
+def test_real_predict_reports_missing_package_and_bad_output(monkeypatch, tmp_path):
+    from app.services.static_analysis import ml_ember
+    model = tmp_path / "m.model"; model.write_bytes(b"x")
+    monkeypatch.setenv("MAMZO_EMBER_MODEL", str(model))
+    import subprocess
+
+    class R:  # a fake finished child process
+        def __init__(self, code, out=b"", err=b""):
+            self.returncode, self.stdout, self.stderr = code, out, err
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R(1, err=b"ModuleNotFoundError: No module named 'thrember'"))
+    assert "thrember" in ml_ember.score(b"MZ")["reason"]
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R(0, out=b'{"p": NaN}'))
+    assert ml_ember.score(b"MZ")["available"] is False
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R(0, out=b'{"p": 0.25}'))
+    assert ml_ember.score(b"MZ")["malicious_probability"] == 0.25
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("x", 1)
+    monkeypatch.setattr(subprocess, "run", boom)
+    assert ml_ember.score(b"MZ")["available"] is False
+
+
+def test_no_secret_survives_anywhere_in_the_result():
+    import base64, json
+    from tests.test_signature_packers import tiny_pe
+    from app.services.static_analysis import pipeline
+    secret = "A1b2C3d4" * 6
+    hook = "https://discord.com/api/webhooks/123456789012345678/" + secret
+    tg = "https://api.telegram.org/bot123456789:" + "Zz9" * 12 + "/sendMessage"
+    b64 = base64.b64encode(("https://discord.com/api/webhooks/123456789012345678/" + secret).encode())
+    xored = bytes(c ^ 0x5A for c in b"https://api.telegram.org/bot123456789:" + b"Zz9" * 12)
+    data = tiny_pe() + b"\0" + hook.encode() + b"\0" + tg.encode() + b"\0" + b64 + b"\0" + xored + b"\0"
+    st = pipeline.analyze("t", "t.exe", "pe", data)
+    dump = json.dumps(st, default=str)
+    assert secret not in dump and "Zz9Zz9Zz9" not in dump
+    assert any("[redacted:" in x for x in st["iocs"]["exfil_endpoints"])

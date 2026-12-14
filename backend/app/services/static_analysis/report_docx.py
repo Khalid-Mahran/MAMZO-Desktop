@@ -16,7 +16,7 @@ MAX_ROWS = 400
 
 
 def clean(v, limit: int = MAX_CELL) -> str:
-    text = _BAD.sub("�", "" if v is None else str(v))
+    text = defang_text(_BAD.sub("�", "" if v is None else str(v)))
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -56,7 +56,7 @@ def _mono(doc, text: str):
 
 def _bullets(doc, items: list):
     for i in items:
-        doc.add_paragraph(defang_text(clean(i)), style="List Bullet")
+        doc.add_paragraph(clean(i), style="List Bullet")
 
 
 def build(filename: str, st: dict, rep: dict) -> bytes:
@@ -139,7 +139,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     doc.add_heading("5. Strings and IOCs", 1)
     for label, key in (("URLs", "urls"), ("IPv4 addresses", "ipv4"), ("Emails", "emails"), ("Registry keys", "registry_keys"), ("File paths", "file_paths"),
                        ("Chat webhooks / bot endpoints", "exfil_endpoints"), ("Gateway-style URLs (.php .asp .bin)", "gateway_urls"),
-                       ("Browser / chat-app data paths", "browser_data_paths")):
+                       ("Browser / chat-app data paths", "browser_data_paths"), ("Text typical of stealers / ransomware / onion services", "family_markers")):
         vals = st["iocs"].get(key, [])
         doc.add_heading(f"{label} ({len(vals)})", 2)
         _bullets(doc, vals[:100]) if vals else doc.add_paragraph("none")

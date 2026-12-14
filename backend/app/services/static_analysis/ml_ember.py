@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 MODEL_NAME = "EMBER2024_PE.model"
@@ -27,12 +28,21 @@ MEMORY_LIMIT = 3 * 1024 ** 3
 
 _CHILD = r"""
 import json, sys
+try:  # limits first, before any native code reads the hostile file (POSIX only)
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (%d, %d))
+    resource.setrlimit(resource.RLIMIT_CPU, (%d, %d))
+except Exception:
+    pass
 import lightgbm as lgb
 import thrember
 data = sys.stdin.buffer.read()
 booster = lgb.Booster(model_file=sys.argv[1])
 print(json.dumps({"p": float(thrember.predict_sample(booster, data))}))
-"""
+""" % (MEMORY_LIMIT, MEMORY_LIMIT, TIMEOUT_SECONDS, TIMEOUT_SECONDS + 5)
+
+_ENV_KEEP = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LD_LIBRARY_PATH",
+             "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "VIRTUAL_ENV", "CONDA_PREFIX"}
 
 
 def model_path() -> Path | None:
@@ -43,35 +53,40 @@ def model_path() -> Path | None:
     return Path(s).with_name("models") / MODEL_NAME if s else None
 
 
-def _limits():  # runs in the child before it starts (POSIX only)
-    try:
-        import resource
-        resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
-    except (ImportError, ValueError, OSError):
-        pass
+class PackageMissing(ImportError):
+    pass
 
 
 def _predict(path: Path, data: bytes) -> float:
-    """Raises ImportError (package missing), TimeoutError or RuntimeError. Replaced in tests."""
+    """Raises PackageMissing, TimeoutError or RuntimeError. Replaced in tests."""
     if getattr(sys, "frozen", False):
-        raise ImportError("thrember/lightgbm (not part of the packaged app)")
+        raise PackageMissing("not part of the packaged app")
+    env = {k: v for k, v in os.environ.items() if k in _ENV_KEEP}
     try:
-        r = subprocess.run([sys.executable, "-I", "-c", _CHILD, str(path)], input=data, capture_output=True, timeout=TIMEOUT_SECONDS,
-                           preexec_fn=_limits if os.name == "posix" else None, env={k: v for k, v in os.environ.items() if k.startswith(("DYLD_", "PATH", "LD_", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE"))})
+        with tempfile.TemporaryDirectory() as cwd:  # a fresh, empty working folder: nothing next to the sample or the app can be imported
+            r = subprocess.run([sys.executable, "-E", "-c", _CHILD, str(path)], input=data, capture_output=True, timeout=TIMEOUT_SECONDS,
+                               cwd=cwd, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired as e:
         raise TimeoutError from e
     if r.returncode != 0:
-        err = r.stderr.decode("utf-8", "replace")
+        err = r.stderr[-4000:].decode("utf-8", "replace")
         if "ModuleNotFoundError" in err:
-            name = err.rsplit("No module named", 1)[-1].strip().strip("'\"") or "thrember/lightgbm"
-            raise ImportError(name, name=name)
+            raise PackageMissing(err.rsplit("No module named", 1)[-1].strip().strip("'\"")[:40] or "thrember or lightgbm")
         raise RuntimeError("scoring process failed")
-    return float(json.loads(r.stdout.decode("utf-8", "replace").strip().splitlines()[-1])["p"])
+    try:
+        p = float(json.loads(r.stdout[-4000:].decode("utf-8", "replace").strip().splitlines()[-1])["p"])
+    except (ValueError, KeyError, IndexError, TypeError) as e:
+        raise RuntimeError("unreadable scoring output") from e
+    if not 0.0 <= p <= 1.0:  # also rejects NaN
+        raise RuntimeError("score out of range")
+    return p
 
 
 def score(data: bytes) -> dict:
     """Never raises: any problem becomes available=False with a short reason."""
     path = model_path()
+    if path is not None:
+        path = path.expanduser().resolve()  # an absolute, symlink-free path goes to the child
     if path is None or not path.is_file():
         return {"available": False, "reason": f"model file not found (put {MODEL_NAME} in the models folder or set MAMZO_EMBER_MODEL)"}
     if len(data) > MAX_BYTES:

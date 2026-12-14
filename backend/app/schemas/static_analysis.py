@@ -147,6 +147,7 @@ class IOCs(BaseModel):
     exfil_endpoints: list[str] = []
     gateway_urls: list[str] = []
     browser_data_paths: list[str] = []
+    family_markers: list[str] = []
 
 
 class GraphNode(BaseModel):

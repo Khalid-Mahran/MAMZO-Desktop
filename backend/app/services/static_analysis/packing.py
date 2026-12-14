@@ -9,6 +9,7 @@ import re
 import struct
 import zlib
 
+from app.services.static_analysis.sanitize import redact_secrets
 from app.services.static_analysis import deadline, strings_iocs
 from app.services.static_analysis.entropy import is_sampled, shannon
 
@@ -123,7 +124,7 @@ def marshal_strings(blob: bytes, min_len: int = STR_MIN, cap: int = 400) -> dict
             except UnicodeDecodeError:
                 text = None
             if text and text.isprintable():
-                found.append(text[:300])
+                found.append(redact_secrets(text[:300]))
                 pos = at + 1 + head + ln
                 continue
         pos = at + 1

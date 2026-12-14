@@ -145,7 +145,7 @@ def test_pipeline_reports_signature_and_flags_a_modified_one():
     bad[0x200] ^= 0xFF
     st = pipeline.analyze("t", "t.exe", "pe", bytes(bad))
     hit = next(h for h in st["heuristics"] if h["rule_id"] == "H-SIGBAD")
-    assert hit["strength"] == "weak" and "T1036.001" in [m["technique_id"] for m in st["mitre"]]
+    assert hit["strength"] == "weak" and "T1036.001" not in [m["technique_id"] for m in st["mitre"]]
 
 
 @pytest.mark.parametrize("name,packer", [(".vmp0", "VMProtect"), (".aspack", "ASPack"), (".MPRESS1", "MPRESS"),
