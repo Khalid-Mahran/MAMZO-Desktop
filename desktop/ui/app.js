@@ -278,6 +278,16 @@ function PyiContents(pk) {
     ...PyiScripts(pk.pyinstaller.content)];
 }
 
+function MlBlock() {
+  const ml = DATA.ml;
+  if (!ml) return [];
+  const body = ml.available
+    ? [kv([["Estimate (0 to 1)", String(ml.malicious_probability)], ["Leans", ml.leans + " (threshold " + ml.threshold + ")"], ["Model", ml.model || ""]]),
+       h("div", { class: "note" }, "Separate from the rules, not merged into a score. Pre-trained public EMBER2024 model, not calibrated on our own data; it can be wrong both ways. " + (ml.note || ""))]
+    : [h("div", { class: "note" }, "Not available: " + (ml.reason || "optional model or packages not installed") + ". The rules above do not depend on it.")];
+  return [h("h3", {}, "Machine-learning estimate (optional)"), ...body];
+}
+
 function Overview() {
   const t = DATA.triage, pk = DATA.packing;
   return [
@@ -291,6 +301,7 @@ function Overview() {
     h("h3", {}, "Risk"),
     h("div", {}, DATA.risk.score === null ? "No score. " + DATA.risk.reason : String(DATA.risk.score)),
     h("div", { class: "note" }, `Heuristic hits: ${DATA.risk.terms.heuristic_hits.strong} strong, ${DATA.risk.terms.heuristic_hits.weak} weak. Findings are indicators, not a verdict.`),
+    ...MlBlock(),
     h("h3", {}, "Coverage"),
     table(["Step", "Status"], Object.entries(DATA.coverage)),
     h("h3", {}, "Limitations"),
@@ -383,6 +394,8 @@ function Strings() {
   const i = DATA.iocs;
   const list = (name, arr) => [h("h3", {}, `${name} (${arr.length})`), arr.length ? h("pre", {}, arr.join("\n")) : h("div", {}, "none")];
   return [...list("URLs", i.urls), ...list("IPv4", i.ipv4), ...list("Emails", i.emails), ...list("Registry keys", i.registry_keys), ...list("File paths", i.file_paths),
+    ...list("Chat webhook / bot endpoints (secret part hashed)", i.exfil_endpoints || []), ...list("URLs ending in a script or blob name", i.gateway_urls || []),
+    ...list("Browser / chat-app data paths", i.browser_data_paths || []), ...list("Strings seen in stealer or ransomware code (also in AV, backup and browser software)", i.family_markers || []),
     h("h3", {}, `ASCII strings (${DATA.strings.ascii.length}${DATA.strings.truncated ? ", truncated" : ""})`), h("pre", {}, DATA.strings.ascii.slice(0, 400).join("\n")),
     h("h3", {}, `UTF-16 strings (${DATA.strings.utf16.length})`), h("pre", {}, DATA.strings.utf16.slice(0, 200).join("\n"))];
 }
@@ -520,7 +533,9 @@ function NodePanel(mine, n, g) {
       d.import_indicators.length ? table(["DLL", "Function", "Why"], d.import_indicators.slice(0, 60).map((i) => [i.dll, i.function, `${i.category}: ${i.note}`])) : h("div", { class: "note" }, "none"));
     out.push(h("h4", {}, "Packing"), kv([["Overall entropy", String(d.packing.overall_entropy)], ["Indicators", d.packing.indicators.map((i) => i.detail).join("; ") || "none"]]));
   }
-  out.push(...list("URLs", iocs.urls), ...list("IPv4", iocs.ipv4), ...list("Emails", iocs.emails), ...list("Registry keys", iocs.registry_keys), ...list("File paths", iocs.file_paths));
+  out.push(...list("URLs", iocs.urls), ...list("IPv4", iocs.ipv4), ...list("Emails", iocs.emails), ...list("Registry keys", iocs.registry_keys), ...list("File paths", iocs.file_paths),
+    ...list("Chat webhook / bot endpoints (secret part hashed)", iocs.exfil_endpoints), ...list("URLs ending in a script or blob name", iocs.gateway_urls),
+    ...list("Browser / chat-app data paths", iocs.browser_data_paths), ...list("Strings seen in stealer or ransomware code", iocs.family_markers));
   if (d.disasm) {
     out.push(h("h4", {}, "Code at the entry point"));
     if (!d.disasm.supported) out.push(h("div", { class: "note" }, d.disasm.reason));
