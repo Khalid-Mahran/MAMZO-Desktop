@@ -298,6 +298,13 @@ function Overview() {
   ];
 }
 
+function Decoded(d) {
+  if (!d || (!d.xor.length && !d.base64_urls.length)) return [];
+  return [h("h3", {}, "Hidden strings (XOR and base64)"),
+    table(["How", "Key / offset", "Decoded"], [...d.xor.map((x) => ["XOR " + x.kind, `${x.key} @ ${x.offset}`, x.decoded]), ...d.base64_urls.map((x) => ["base64 URL", "@ " + x.offset, x.decoded])]),
+    h("div", { class: "note" }, d.limits + " A short marker can match by chance, so check the offset.")];
+}
+
 function PeExtra(x) {
   if (!x) return [];
   const dn = x.dotnet;
@@ -329,7 +336,7 @@ function Structure() {
     table(["Name", "VA", "Virt size", "Raw size", "Entropy", "Flags"],
       s.sections.map((x) => [x.name, x.virtual_address, String(x.virtual_size), String(x.raw_size), String(x.entropy),
         [x.executable ? "X " : "", x.writable ? "W " : "", x.high_entropy ? "high-entropy " : "", x.packer_name_match ? "UPX-name" : ""].join("")])),
-    ...PeExtra(DATA.pe_extra), ...OverlayAndSignature(s), ...Resources()];
+    ...PeExtra(DATA.pe_extra), ...Decoded(DATA.decoded_strings), ...OverlayAndSignature(s), ...Resources()];
 }
 
 function OverlayAndSignature(s) {

@@ -243,7 +243,7 @@ def get_summary(analysis_id: str) -> dict:
         return _cap(_summary(item, st))
 
 
-SECTIONS = ("structure", "pe_extra", "imports", "import_indicators", "exports", "strings", "iocs", "packing", "resources",
+SECTIONS = ("structure", "pe_extra", "decoded_strings", "imports", "import_indicators", "exports", "strings", "iocs", "packing", "resources",
             "archive", "graph", "heuristics", "mitre", "yara", "risk", "coverage", "limitations")
 
 

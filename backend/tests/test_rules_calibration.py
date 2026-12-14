@@ -82,3 +82,20 @@ def test_capability_hits_flow_into_heuristics_and_attack():
     out = rules.evaluate([a])
     assert any(h["rule_id"] == "C-SERVICE" for h in out["heuristics"])
     assert [m["technique_id"] for m in out["mitre"]] == ["T1543.003"]
+
+
+def test_decode_single_byte_xor_and_base64_urls():
+    import base64
+
+    from app.services.static_analysis import decode_strings
+
+    key = 0x35
+    enc = bytes(b ^ key for b in b"http://xor-c2.example.net/a.php\x00")
+    b64 = base64.b64encode(b"http://b64-c2.example.org/x")
+    blob = b"\x00" * 64 + enc + b"\x00" * 64 + b64 + b"\x00" * 16
+    f = decode_strings.find(blob)
+    assert any(h["key"] == "0x35" and "xor-c2.example.net" in h["decoded"] for h in f["xor"])
+    assert any("b64-c2.example.org" in h["decoded"] for h in f["base64_urls"])
+    urls = decode_strings.iocs_from(f)["urls"]
+    assert any("xor-c2.example.net" in u for u in urls) and any("b64-c2.example.org" in u for u in urls)
+    assert decode_strings.find(b"\x00" * 1000)["xor"] == []

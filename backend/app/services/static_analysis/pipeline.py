@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pefile
 
-from app.services.static_analysis import archive, packing, pe_extra, pe_parse, strings_iocs, triage
+from app.services.static_analysis import archive, decode_strings, packing, pe_extra, pe_parse, strings_iocs, triage
 
 MIN_STRING_LEN = 5
 MAX_STRINGS = 5000   # strings shown
@@ -60,6 +60,13 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     strings = {"ascii": full["ascii"][:MAX_STRINGS], "utf16": full["utf16"][:MAX_STRINGS],
                "truncated": full["truncated"] or len(full["ascii"]) > MAX_STRINGS or len(full["utf16"]) > MAX_STRINGS}
     pk = packing.assess(data, structure)
+    decoded = decode_strings.find(data) if detected_type == "pe" else None
+    iocs = packing.merge_script_iocs(strings_iocs.find_iocs(full), pk)
+    if decoded:
+        for k, vals in decode_strings.iocs_from(decoded).items():
+            for v in vals:
+                if v not in iocs.setdefault(k, []) and len(iocs[k]) < 200:
+                    iocs[k].append(v)
     return {
         "analysis_id": analysis_id,
         "filename": filename,
@@ -75,13 +82,14 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "resources": resources,
         "packing": pk,
         "strings": strings,
-        "iocs": packing.merge_script_iocs(strings_iocs.find_iocs(full), pk),
+        "iocs": iocs,
+        "decoded_strings": decoded,
         "coverage": COVERAGE,
         "limitations": LIMITATIONS,
     }
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def analyze(
