@@ -18,7 +18,7 @@ def health() -> HealthResponse:
     db_ok = check_database()
     redis_ok = check_redis()
     return HealthResponse(
-        status="ok" if (db_ok and redis_ok) else "degraded",
+        status="ok" if db_ok else "degraded",  # Redis is optional: nothing in the desktop app needs it
         database=db_ok,
         redis=redis_ok,
     )

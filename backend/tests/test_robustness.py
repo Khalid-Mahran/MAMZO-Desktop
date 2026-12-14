@@ -503,3 +503,16 @@ def test_launcher_say_survives_a_broken_stdout(monkeypatch):
 
     monkeypatch.setattr(sys, "stdout", Broken())
     mod.say("hello")  # must not raise
+
+
+def test_health_is_ok_when_the_database_works_even_without_redis(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services import health as h
+    monkeypatch.setattr("app.api.health.check_redis", lambda: False)
+    monkeypatch.setattr("app.api.health.check_database", lambda: True)
+    c = TestClient(app)
+    r = c.get("/api/health")
+    assert r.status_code in (200, 401)
+    if r.status_code == 200:
+        assert r.json()["status"] == "ok" and r.json()["redis"] is False

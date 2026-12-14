@@ -1,16 +1,15 @@
-"""Checks whether the backing services (PostgreSQL, Redis) are reachable."""
+"""Checks whether the database the app really uses (SQLite in the desktop app) and Redis are reachable."""
 import redis
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 from app.core.config import settings
+from app.core.database import engine
 
 
 def check_database() -> bool:
     try:
-        engine = create_engine(settings.database_url, connect_args={"connect_timeout": 3})
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        engine.dispose()
         return True
     except Exception:
         return False
