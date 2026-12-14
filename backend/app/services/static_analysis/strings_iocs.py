@@ -33,10 +33,10 @@ _PATH = re.compile(r"\b[A-Za-z]:\\[\w\\.\-$]{3,120}")
 # Places a program sends stolen data to without owning a server: chat webhooks and bot APIs.
 _DISCORD = re.compile(r"https?://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d{17,20}/[\w-]{20,100}", re.I)
 _SLACK = re.compile(r"https?://hooks\.slack\.com/services/T\w{6,12}/B\w{6,12}/\w{20,30}", re.I)
-_TELEGRAM = re.compile(r"(?:api\.telegram\.org/bot)?\b\d{8,10}:[A-Za-z0-9_-]{35}\b")
+_TELEGRAM = re.compile(r"api\.telegram\.org/bot(\d{8,10}):[A-Za-z0-9_-]{35}\b", re.I)
 # Where web browsers and chat apps keep saved logins, cookies and tokens.
 _BROWSER_DATA = re.compile(
-    r"Local Storage\\leveldb|\\User Data\\(?:Default|Profile \d+)|\bLogin Data\b|\bWeb Data\b|\\Mozilla\\Firefox\\Profiles"
+    r"Local Storage\\leveldb|\\User Data\\(?:Default|Profile \d+)|\\(?:Login|Web) Data\b|\\Mozilla\\Firefox\\Profiles"
     r"|\blogins\.json\b|\bkey4\.db\b|\\(?:discord|discordptb|discordcanary)\\Local Storage", re.I)
 _GATEWAY_EXT = re.compile(r"\.(?:php\d?|aspx?|cgi|bin)(?:[?#]|$)", re.I)
 
@@ -65,10 +65,21 @@ _BORING_URL = re.compile(r"(?:ocsp|crl|pki|cacerts?|certs?)\.|(?:^|[./])(?:micro
 _OID_PREFIX = ("2.5.", "1.3.6.", "1.2.840.", "2.16.840.", "1.3.14.", "2.23.")
 
 
+def _mask(url: str) -> str:
+    """A webhook URL carries its own secret. Keep the place and the id, hide the secret (last 4 characters stay to tell two apart)."""
+    head, _, secret = url.rpartition("/")
+    return f"{head}/****{secret[-4:]}"
+
+
 def _is_gateway(u: str) -> bool:
-    """A URL whose path ends in a script or blob name that servers use as a drop point (gate.php, panel.aspx, a.bin)."""
-    rest = u.split("://", 1)[-1]
-    return "/" in rest and bool(_GATEWAY_EXT.search(rest.split("/", 1)[1]))
+    """A drop-point style URL: a script or blob name right under a bare IP address, or as the only path segment (host/gate.php).
+    Documentation links such as vendor.com/help/index.aspx have deeper paths and are not reported."""
+    rest = u.rstrip(".,;)]}'\"").split("://", 1)[-1]
+    host, _, path = rest.partition("/")
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    if not path or not _GATEWAY_EXT.search(path + "?"):
+        return False
+    return "/" not in path or bool(re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?", host))
 
 
 def _boring_url(u: str) -> bool:
@@ -103,10 +114,10 @@ def find_iocs(strings: dict) -> dict:
         emails += _EMAIL.findall(s)
         regs += _REG.findall(s)
         paths += _PATH.findall(s)
-        hooks += _DISCORD.findall(s) + _SLACK.findall(s)
-        hooks += [("https://api.telegram.org/bot" + t.split("/bot")[-1]) for t in _TELEGRAM.findall(s)]
+        hooks += [_mask(h) for h in _DISCORD.findall(s) + _SLACK.findall(s)]
+        hooks += [f"https://api.telegram.org/bot{m.group(1)}:****{m.group(0)[-4:]}" for m in _TELEGRAM.finditer(s)]
         browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
-    urls = [u for u in urls if not _boring_url(u)]
+    urls = [u for u in urls if not _boring_url(u) and not (_DISCORD.search(u) or _SLACK.search(u) or _TELEGRAM.search(u))]  # the secret is kept only masked, in exfil_endpoints
     ips = [i for i in ips if not _boring_ip(i)]
     return {
         "urls": _uniq(urls),

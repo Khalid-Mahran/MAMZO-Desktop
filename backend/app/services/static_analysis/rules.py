@@ -48,37 +48,43 @@ def _steps(art: dict) -> dict:
     """Which attack steps this one file shows, from the same indicators the single-file rules use."""
     iocs = art["iocs"]
     run_keys = [k for k in iocs.get("registry_keys", []) if _RUNKEY.search(k)]
+    net = _funcs(art, "network")
     return {
-        "inject": bool(_funcs(art, "process_injection")),
-        "network": bool(_funcs(art, "network") or iocs.get("exfil_endpoints")),
+        "inject": len(_funcs(art, "process_injection")) >= 2,  # one injection API is common in debuggers, AV and accessibility tools
+        "network": bool(net),
+        "download": any(f.startswith("URLDownloadToFile") for f in net),
         "execute": bool(_funcs(art, "process_execution")),
         "persist": bool(run_keys),
         "steal": bool(iocs.get("browser_data_paths")),
+        "send": bool(iocs.get("exfil_endpoints")) or (bool(net) and bool(iocs.get("gateway_urls"))),
     }
 
 
-# Each chain needs every step, and the steps must be spread over different files: a file that has them all is
-# already reported by the single-file rules. Indicators only, no weights.
+# Each chain needs every step, found in at least two different files. Indicators only, no weights.
 CHAINS = [
-    ("X-LOADER-NET", "Injection in one file, network use in another", ("inject", "network")),
-    ("X-DROP-PERSIST", "Download, run and persistence split over several files", ("network", "execute", "persist")),
-    ("X-STEAL-SEND", "Browser data access in one file, sending out in another", ("steal", "network")),
+    ("X-LOADER-NET", "Co-occurring indicators: several injection APIs in one file, network APIs in another", ("inject", "network")),
+    ("X-DROP-PERSIST", "Co-occurring indicators: file download API, process execution and a Run key string in different files", ("download", "execute", "persist")),
+    ("X-STEAL-SEND", "Co-occurring indicators: browser data path strings in one file, a webhook or gateway URL in another", ("steal", "send")),
 ]
 
 
 def _chains(artifacts: list) -> list:
-    per = {}
+    per: dict = {}
     for art in artifacts:
-        per.setdefault(art["name"], {}).update({k: v or per.get(art["name"], {}).get(k, False) for k, v in _steps(art).items()})
-    if len(per) < 2:
-        return []
+        key = art.get("node_id") or art.get("sha256") or art["name"]  # two files can share a name
+        cur = per.setdefault(key, {"name": art["name"] or "(unnamed)", "steps": {}})
+        for k, v in _steps(art).items():
+            cur["steps"][k] = cur["steps"].get(k, False) or v
     out = []
     for rule_id, name, steps in CHAINS:
-        who = {s: sorted(n for n, st in per.items() if st[s]) for s in steps}
+        who = {s: sorted(p["name"] for p in per.values() if p["steps"].get(s)) for s in steps}
         if not all(who.values()):
             continue
-        if set.intersection(*(set(v) for v in who.values())):
-            continue  # one file has every step: the single-file rules cover it
+        if len({n for v in who.values() for n in v}) < 2 and len(per) < 2:
+            continue
+        providers = {k for k, p in per.items() if any(p["steps"].get(s) for s in steps)}
+        if len(providers) < 2:
+            continue  # a chain needs at least two files; one file with every step is not a cross-file finding
         out.append(_hit(rule_id, name, "weak", [], [{"artifact": ", ".join(v[:3]), "detail": s} for s, v in who.items()]))
     return out
 
@@ -157,14 +163,18 @@ def evaluate(artifacts: list) -> dict:
         hooks = iocs.get("exfil_endpoints", [])
         bpaths = iocs.get("browser_data_paths", [])
         gates = iocs.get("gateway_urls", [])
+        steal_api = "CryptUnprotectData" in set(art.get("import_names") or [])
+        signed_ok = art.get("signature_integrity") == "valid_for_this_file"
+        cred_paths = [b for b in bpaths if re.search(r"Login Data|key4\.db|logins\.json|leveldb", b, re.I)]
         if hooks:
-            heuristics.append(_hit("H-EXFIL", "Chat webhook or bot endpoint hard-coded in the file", "strong", ["T1567"],
+            strong_exfil = bool(cred_paths) and steal_api and not signed_ok
+            heuristics.append(_hit("H-EXFIL", "Chat webhook or bot endpoint string present" + (" next to browser credential access" if strong_exfil else ""),
+                                   "strong" if strong_exfil else "weak", ["T1567"] if strong_exfil else [],
                                    [{"artifact": who, "detail": h[:120]} for h in hooks[:5]]))
         if bpaths:
-            with_net = bool(net or hooks)
-            heuristics.append(_hit("H-BROWSERDATA", "Browser or chat-app data paths" + (" plus a way to send data out" if with_net else ""),
-                                   "strong" if with_net and len(bpaths) >= 2 else "weak",
-                                   ["T1555.003"] if with_net and len(bpaths) >= 2 else [],
+            strong_b = bool(cred_paths) and steal_api and bool(net or hooks) and not signed_ok
+            heuristics.append(_hit("H-BROWSERDATA", "Browser or chat-app data path strings" + (" with a decryption API and a way to send out" if strong_b else ""),
+                                   "strong" if strong_b else "weak", ["T1555.003"] if strong_b else [],
                                    [{"artifact": who, "detail": b[:120]} for b in bpaths[:5]]))
         if gates:
             heuristics.append(_hit("H-GATEWAY", "URL ending in a script or blob name (.php .asp .bin)", "weak", [],
@@ -198,6 +208,7 @@ def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
         "reason": "not computed: the weights that would combine the ML term, heuristics and threat-intel are not defined",
         "terms": {
             "ml_probability": ml["malicious_probability"] if ml and ml.get("available") else None,
+            "ml_note": "uncalibrated estimate from a public pre-trained model, not a verdict" if ml and ml.get("available") else None,
             "heuristic_hits": {
                 "strong": sum(1 for h in heuristics if h["strength"] == "strong"),
                 "weak": sum(1 for h in heuristics if h["strength"] == "weak"),

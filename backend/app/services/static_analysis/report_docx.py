@@ -6,6 +6,7 @@ Word/XML cannot hold are removed, and nothing is ever interpreted as markup, a f
 import io
 import re
 
+from app.services.static_analysis.sanitize import defang_text
 from docx import Document
 from docx.shared import Pt, RGBColor
 
@@ -55,7 +56,7 @@ def _mono(doc, text: str):
 
 def _bullets(doc, items: list):
     for i in items:
-        doc.add_paragraph(clean(i), style="List Bullet")
+        doc.add_paragraph(defang_text(clean(i)), style="List Bullet")
 
 
 def build(filename: str, st: dict, rep: dict) -> bytes:
@@ -154,7 +155,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     ml = st.get("ml") or {}
     doc.add_heading("Machine-learning estimate (separate from the rules)", 2)
     if ml.get("available"):
-        doc.add_paragraph(f"Estimated probability of malicious: {ml['malicious_probability']:.1%} (leans {ml['leans']} at threshold {ml['threshold']}). "
+        doc.add_paragraph(f"Uncalibrated score: {ml['malicious_probability']:.1%} ({ml['leans']} at the {ml['threshold']} line). "
                           f"Model: {ml['model']}. {ml['source']}.")
         doc.add_paragraph(ml["note"])
     else:

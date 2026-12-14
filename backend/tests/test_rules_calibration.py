@@ -140,25 +140,34 @@ def _art(name, cats=(), iocs=None):
 def test_special_iocs_are_found_and_defined():
     from app.services.static_analysis import strings_iocs as si
     hook = "https://discord.com/api/webhooks/123456789012345678/" + "a" * 40
-    r = si.find_iocs({"ascii": [hook, "http://evil.example.net/panel/gate.php?id=1", "http://evil.example.net/readme.html",
+    r = si.find_iocs({"ascii": [hook, "http://evil.example.net/gate.php?id=1", "http://evil.example.net/readme.html",
                                 r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data"], "utf16": []})
-    assert r["exfil_endpoints"] == [hook]
-    assert r["gateway_urls"] == ["http://evil.example.net/panel/gate.php?id=1"]
+    assert r["exfil_endpoints"] == ["https://discord.com/api/webhooks/123456789012345678/****" + "a" * 4]
+    assert hook not in str(r)  # the secret is never kept whole
+    assert r["gateway_urls"] == ["http://evil.example.net/gate.php?id=1"]
     assert r["browser_data_paths"]
 
 
 def test_webhook_in_a_file_is_a_strong_exfil_hit():
-    hook = "https://discord.com/api/webhooks/123456789012345678/" + "b" * 40
+    hook = "https://discord.com/api/webhooks/123456789012345678/****bbbb"
     out = rules.evaluate([_art("a.exe", iocs={"exfil_endpoints": [hook]})])
-    assert any(h["rule_id"] == "H-EXFIL" and h["strength"] == "strong" for h in out["heuristics"])
-    assert any(m["technique_id"] == "T1567" for m in out["mitre"])
+    assert any(h["rule_id"] == "H-EXFIL" and h["strength"] == "weak" for h in out["heuristics"])  # a webhook string alone is not theft
+    assert not any(m["technique_id"] == "T1567" for m in out["mitre"])
+    both = _art("s.exe", iocs={"exfil_endpoints": [hook], "browser_data_paths": [r"C:\\x\\Login Data"]})
+    both["import_names"] = ["CryptUnprotectData"]
+    out2 = rules.evaluate([both])
+    assert any(h["rule_id"] == "H-EXFIL" and h["strength"] == "strong" for h in out2["heuristics"])
 
 
 def test_chain_needs_steps_in_different_files():
-    split = rules.evaluate([_art("loader.dll", cats=["process_injection"]), _art("stage2.dll", cats=["network"])])
+    one_api = rules.evaluate([_art("a.dll", cats=["process_injection"]), _art("b.dll", cats=["network"])])
+    assert not any(h["rule_id"].startswith("X-") for h in one_api["heuristics"])  # one injection API is common
+    inj = _art("loader.dll", cats=["process_injection"])
+    inj["import_indicators"].append({"category": "process_injection", "function": "Other"})
+    split = rules.evaluate([inj, _art("stage2.dll", cats=["network"])])
     assert any(h["rule_id"] == "X-LOADER-NET" for h in split["heuristics"])
     one = rules.evaluate([_art("all.exe", cats=["process_injection", "network"])])
-    assert not any(h["rule_id"].startswith("X-") for h in one["heuristics"])
+    assert not any(h["rule_id"].startswith("X-") for h in one["heuristics"])  # one file is not a cross-file finding
     alone = rules.evaluate([_art("a.dll", cats=["process_injection"]), _art("b.dll", cats=["anti_analysis"])])
     assert not any(h["rule_id"].startswith("X-") for h in alone["heuristics"])
 
@@ -173,7 +182,7 @@ def test_ml_is_optional_and_never_breaks_the_analysis(tmp_path, monkeypatch):
     monkeypatch.setenv("MAMZO_EMBER_MODEL", str(model))
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: 0.91234)
     ok = ml_ember.score(b"MZ")
-    assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "malicious"
+    assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "flagged" and ok["calibrated"] is False
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ValueError("bad")))
     assert ml_ember.score(b"MZ")["available"] is False
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ImportError("x", name="thrember")))
@@ -184,3 +193,49 @@ def test_ml_probability_goes_into_risk_terms_but_no_score():
     out = rules.risk_terms([], {"available": True, "malicious_probability": 0.7})
     assert out["terms"]["ml_probability"] == 0.7 and out["score"] is None
     assert rules.risk_terms([])["terms"]["ml_probability"] is None
+
+
+def test_telegram_needs_its_prefix_and_tokens_are_masked():
+    from app.services.static_analysis import strings_iocs as si
+    token = "123456789:" + "A" * 35
+    assert si.find_iocs({"ascii": [token], "utf16": []})["exfil_endpoints"] == []  # looks like many other keys
+    r = si.find_iocs({"ascii": ["https://api.telegram.org/bot" + token + "/sendMessage"], "utf16": []})
+    assert r["exfil_endpoints"] == ["https://api.telegram.org/bot123456789:****AAAA"]
+    assert token not in str(r)
+
+
+def test_gateway_and_browser_paths_stay_quiet_on_ordinary_text():
+    from app.services.static_analysis import strings_iocs as si
+    quiet = si.find_iocs({"ascii": ["https://vendor.com/help/index.aspx", "https://vendor.com/update/latest.bin", "Login Data", "Web Data",
+                                    "Enter your Login Data below"], "utf16": []})
+    assert quiet["gateway_urls"] == [] and quiet["browser_data_paths"] == []
+    loud = si.find_iocs({"ascii": ["http://evil.example.net/gate.php", "http://10.1.2.3/a/b/panel.php,", r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data"], "utf16": []})
+    assert "http://evil.example.net/gate.php" in loud["gateway_urls"] and "http://10.1.2.3/a/b/panel.php," in loud["gateway_urls"]
+    assert len(loud["browser_data_paths"]) >= 2
+
+
+def test_slack_webhook_is_masked():
+    from app.services.static_analysis import strings_iocs as si
+    h = "https://hooks.slack.com/services/T01234567/B01234567/" + "x" * 24
+    r = si.find_iocs({"ascii": [h], "utf16": []})
+    assert r["exfil_endpoints"] == ["https://hooks.slack.com/services/T01234567/B01234567/****xxxx"] and h not in str(r)
+
+
+def test_chain_with_same_name_files_and_split_assignment():
+    a = _art("a.dll", cats=["process_injection"]); a["import_indicators"].append({"category": "process_injection", "function": "G"})
+    a["import_indicators"].append({"category": "network", "function": "N"}); a["node_id"] = "n1"
+    b = _art("a.dll", cats=["network"]); b["node_id"] = "n2"  # same name, different file
+    out = rules.evaluate([a, b])
+    assert any(h["rule_id"] == "X-LOADER-NET" for h in out["heuristics"])
+    e = _art("", cats=["network"])
+    assert rules.evaluate([a, e])  # an empty name does not crash
+
+
+def test_analyze_puts_ml_in_the_result_and_the_word_report(monkeypatch, tmp_path):
+    from tests.test_packing_docx import tiny_pe
+    from app.services.static_analysis import ml_ember, pipeline, report_docx
+    monkeypatch.setattr(ml_ember, "score", lambda data: {"available": True, "malicious_probability": 0.42, "calibrated": False, "threshold": 0.5,
+                                                         "leans": "not flagged", "model": "m", "source": "s", "note": "n"})
+    st = pipeline.analyze("a", "x.exe", "pe", tiny_pe())
+    assert st["ml"]["malicious_probability"] == 0.42 and st["risk"]["terms"]["ml_probability"] == 0.42 and st["risk"]["score"] is None
+    assert st["schema_version"] == 7
