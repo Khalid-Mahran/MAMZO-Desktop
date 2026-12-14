@@ -16,7 +16,7 @@ LIMITATIONS = [
     "Static analysis only: the sample is never executed.",
     "Structure and imports are parsed for PE files only; ZIP files are listed, not extracted.",
     "Import and IOC findings are indicators for the analyst, not a verdict.",
-    "No disassembly, no antivirus lookup, no YARA, no ML scoring yet.",
+    "Generated YARA rules and rule-confidence labels are not validated against clean software; the optional ML estimate is a raw model output.",
 ]
 
 COVERAGE = {

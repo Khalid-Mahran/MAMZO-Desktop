@@ -15,7 +15,7 @@ from app.services.static_analysis import report as report_mod
 from app.services.static_analysis import report_docx
 from app.services.static_analysis import ecosystem, rules
 from app.services.static_analysis.disasm import disassemble_entry
-from app.services.static_analysis.pipeline import analyze_artifact
+from app.services.static_analysis.pipeline import _redact_tree, analyze_artifact
 from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
 from app.services import zip_password
 from app.services.static_analysis.zipio import open_zip
@@ -130,13 +130,13 @@ def get_node(analysis_id: uuid.UUID, sha256: str, db: Session = Depends(get_db))
     out = {"id": node["id"], "label": node["label"], "kind": node["kind"], "size_bytes": node.get("size_bytes"),
            "level": node.get("level"), "rules": node.get("rules")}
     if node["kind"] in ("url", "ip"):
-        return out
+        return _redact_tree(out)
     try:
         with _open_sample(item.stored_path) as data:
             blob = data if sha256 == result["triage"]["hashes"]["sha256"] else ecosystem.find_member(data, sha256, password=zip_password.get_password(analysis_id))
             if blob is None:
                 raise HTTPException(status_code=404, detail="Could not extract this file from the archive")
-            return _node_details(out, node, sha256, blob)
+            return _redact_tree(_node_details(out, node, sha256, blob))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
 

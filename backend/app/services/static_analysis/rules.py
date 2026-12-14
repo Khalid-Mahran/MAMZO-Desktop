@@ -117,7 +117,7 @@ def evaluate(artifacts: list) -> dict:
         reg_api = _funcs(art, "registry_modification")
         run_keys = [k for k in art["iocs"].get("registry_keys", []) if _RUNKEY.search(k)]
         if reg_api and run_keys:
-            odd = any(re.search(r"(?i)\\(temp|appdata|programdata|users\\public)\\", k) for k in art["iocs"].get("file_paths", []))  # installers also set Run keys: strong only with a user-writable path
+            odd = any(re.search(r"(?i)\\(temp|appdata|users\\public)\\", k) for k in art["iocs"].get("file_paths", []))  # installers also set Run keys: strong only with a user-writable path
             heuristics.append(_hit("H-PERSIST", "Autostart indicators: registry write plus Run key string", "strong" if odd else "weak", ["T1112", "T1547.001"],
                                    [{"artifact": who, "detail": f"{', '.join(sorted(reg_api))}; {run_keys[0][:120]}"}]))
         elif reg_api:
@@ -132,7 +132,8 @@ def evaluate(artifacts: list) -> dict:
         one_marker = [p for p in pk if p["type"] == "upx_marker" and "banner and" not in p["detail"]]
         entropy_hits = [p for p in pk if p["type"] == "high_section_entropy"]
         if names:
-            heuristics.append(_hit("H-PACKER", "UPX marker or UPX-style section name (UPX is also used by legitimate software)", "strong", ["T1027.002"],
+            sect = any(p["type"] == "packer_section_name" for p in names)  # banner and magic strings alone also appear in UPX itself and in security tools
+            heuristics.append(_hit("H-PACKER", "UPX marker or UPX-style section name (UPX is also used by legitimate software)", "strong" if sect else "weak", ["T1027.002"],
                                    [{"artifact": who, "detail": p.get("section") or p["detail"]} for p in names]))
         elif one_marker:
             heuristics.append(_hit("H-UPXSTR", "Single UPX marker (banner or magic only)", "weak", ["T1027.002"],
@@ -141,13 +142,11 @@ def evaluate(artifacts: list) -> dict:
             heuristics.append(_hit("H-ENTROPY", "High-entropy section", "weak", ["T1027"],
                                    [{"artifact": who, "detail": p.get("section", "")} for p in entropy_hits]))
 
-        # LoadLibrary + GetProcAddress is in nearly every program, so by itself it is only a weak note with no ATT&CK claim.
-        # It is strong only next to a packing sign or injection APIs.
+        # LoadLibrary + GetProcAddress is in nearly every program. Importing them does not show API hashing or hidden resolution,
+        # so this stays a weak note with no ATT&CK claim, whatever else is present.
         dyn = _funcs(art, "dynamic_api_resolution")
         if dyn:
-            corroborated = bool([p for p in pk if p["type"] == "known_packer_section"]) and not names  # entropy and injection imports do not show hidden API resolution; a UPX hit is already reported by H-PACKER
-            heuristics.append(_hit("H-DYNAPI", "Runtime API resolution", "strong" if corroborated and len(dyn) >= 2 else "weak",
-                                   ["T1027.007"] if corroborated and len(dyn) >= 2 else [],
+            heuristics.append(_hit("H-DYNAPI", "Runtime API resolution", "weak", [],
                                    [{"artifact": who, "detail": ", ".join(sorted(dyn))}]))
 
         known = [p for p in pk if p["type"] == "known_packer_section"]

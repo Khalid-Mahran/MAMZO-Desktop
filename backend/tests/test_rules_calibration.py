@@ -25,10 +25,10 @@ def test_getprocaddress_plus_loadlibrary_alone_is_weak_and_makes_no_attack_claim
     assert h["strength"] == "weak" and h["techniques"] == [] and out["mitre"] == []
 
 
-def test_dynamic_resolution_is_strong_next_to_a_packing_sign():
-    pk = [{"type": "known_packer_section", "detail": "ASPack .aspack", "packer": "ASPack", "section": ".aspack"}]
+def test_dynamic_resolution_stays_weak_even_next_to_a_packer_section_name():
+    pk = [{"type": "known_packer_section", "detail": "ASPack .aspack", "packer": "ASPack", "section": ".aspack"}]  # a section name is forgeable and the two APIs are everywhere
     h = [x for x in rules.evaluate([art(DYN, pk=pk)])["heuristics"] if x["rule_id"] == "H-DYNAPI"][0]
-    assert h["strength"] == "strong" and h["techniques"] == ["T1027.007"]
+    assert h["strength"] == "weak" and h["techniques"] == []
 
 
 def test_run_key_must_be_a_real_run_key_not_runtime():
@@ -327,3 +327,30 @@ def test_redaction_is_linear_and_closes_encoded_forms():
               "\uff48\uff54\uff54\uff50\uff53://" + base + sec, base[:-1] + "\\" + sec, base + "ABCDEFGHIJ%2FKLMNOPQRSTUV", "bot123456789:" + sec + "\u2026"):
         r = sanitize.redact_secrets(t)
         assert sec[:10] not in r and "ABCDEFGHIJ" not in r and "KLMNOPQRSTUV" not in r and "ABC\u200bDEF" not in r, t
+
+
+def test_boring_url_filter_matches_the_host_only():
+    from app.services.static_analysis.strings_iocs import _boring_url
+
+    for u in ("http://login.microsoft.com.evil-cdn.ru/payload.exe", "http://evil.ru/cert.php", "http://c2.evil.ru/crl.exe", "http://[::1/x"):
+        assert not _boring_url(u)
+    for u in ("http://crl.microsoft.com/pki/x.crl", "http://ocsp.digicert.com", "http://www.w3.org/2000/svg"):
+        assert _boring_url(u)
+
+
+def test_yara_needs_a_specific_string_and_skips_system_paths():
+    from app.services.static_analysis import yara_gen
+
+    imports = [{"dll": "WININET.dll", "function": f, "category": "network", "note": ""} for f in ("InternetConnectA", "HttpOpenRequestA", "HttpSendRequestA")]
+    base = {"name": "a.exe", "sha256": "1" * 64, "import_indicators": imports}
+    assert yara_gen._rule({**base, "iocs": {"urls": [], "registry_keys": [], "file_paths": [r"C:\Windows\System32\cmd.exe", r"C:\ProgramData\Vendor\x.ini"]}}) is None
+    r = yara_gen._rule({**base, "iocs": {"urls": ["http://evil.example.ru/gate.php"], "registry_keys": [], "file_paths": []}})
+    assert r and "all of ($s*)" in r
+
+
+def test_node_endpoint_output_is_redacted(tmp_path):
+    from app.services.static_analysis.pipeline import _redact_tree
+
+    tok = "A" * 68
+    out = _redact_tree({"packing": {"pyinstaller": {"archive": {"entries": [{"name": f"https://discord.com/api/webhooks/123456789012345678/{tok}/data.bin"}]}}}})
+    assert tok not in str(out)

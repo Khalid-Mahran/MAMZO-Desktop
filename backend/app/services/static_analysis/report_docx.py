@@ -165,7 +165,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     g = st.get("graph") or {}
     doc.add_heading("7. Ecosystem graph", 1)
     _kv(doc, [("Nodes", len(g.get("nodes", []))), ("Edges", len(g.get("edges", [])))])
-    _table(doc, ["Artifact", "Kind", "Risk level"], [[n["label"], n["kind"], (n.get("rules") or {}).get("level", "")] for n in g.get("nodes", [])], limit=200)
+    _table(doc, ["Artifact", "Kind", "Rules matched"], [[n["label"], n["kind"], ((lambda r: f"{r.get('strong', 0)} strong, {r.get('weak', 0)} weak")(n.get("rules")) if n.get("rules") else "")] for n in g.get("nodes", [])], limit=200)
 
     doc.add_heading("8. YARA", 1)
     rules = (st.get("yara") or {}).get("rules", [])

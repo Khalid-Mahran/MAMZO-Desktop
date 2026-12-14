@@ -95,8 +95,11 @@ def test_upx_both_markers_is_strong_one_marker_is_weak():
     ev = lambda d: [{"node_id": "n", "name": "x", "sha256": "n", "import_indicators": [], "iocs": {}, "packing_indicators": analyze_pe(d)["packing"]["indicators"]}]
     h1 = {h["rule_id"]: h["strength"] for h in rules.evaluate(ev(both))["heuristics"]}
     h2 = {h["rule_id"]: h["strength"] for h in rules.evaluate(ev(one))["heuristics"]}
-    assert h1.get("H-PACKER") == "strong"
+    assert h1.get("H-PACKER") == "weak"  # banner and magic as text only: upx.exe and security tools contain both
     assert "H-PACKER" not in h2 and h2.get("H-UPXSTR") == "weak"
+    sec = [{"type": "packer_section_name", "section": "UPX0", "detail": "section name used by UPX"}]
+    h3 = {h["rule_id"]: h["strength"] for h in rules.evaluate([{"node_id": "n", "name": "x", "sha256": "n", "import_indicators": [], "iocs": {}, "packing_indicators": sec}])["heuristics"]}
+    assert h3.get("H-PACKER") == "strong"
 
 
 def test_upx_marker_is_not_reported_as_high_entropy_section():

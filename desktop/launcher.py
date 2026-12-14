@@ -78,13 +78,13 @@ class Api:
     """Exposed to the UI: lets the user save a report/rule through a native Save dialog."""
 
     def __init__(self):
-        self.window = None
+        self._window = None
 
     def save_text(self, filename: str, text: str):
         import webview
 
         safe = "".join(c for c in filename if c.isalnum() or c in "._- ")[:80] or "mamzo.txt"
-        picked = self.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=safe)
+        picked = self._window.create_file_dialog(webview.SAVE_DIALOG, save_filename=safe)
         if not picked:
             return {"saved": False}
         path = picked if isinstance(picked, str) else picked[0]
@@ -98,7 +98,7 @@ class Api:
         import webview
 
         safe = "".join(c for c in filename if c.isalnum() or c in "._- ")[:80] or "mamzo.bin"
-        picked = self.window.create_file_dialog(webview.SAVE_DIALOG, save_filename=safe)
+        picked = self._window.create_file_dialog(webview.SAVE_DIALOG, save_filename=safe)
         if not picked:
             return {"saved": False}
         path = picked if isinstance(picked, str) else picked[0]
@@ -142,7 +142,7 @@ def show_native_window(port: int) -> bool:
         return False
     try:
         api = Api()
-        api.window = webview.create_window(
+        api._window = webview.create_window(
             "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TOKEN']}", js_api=api, width=1320, height=860,
             min_size=(980, 640), background_color="#071225",
         )

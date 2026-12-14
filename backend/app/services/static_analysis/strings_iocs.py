@@ -1,5 +1,6 @@
 """Step 5 of lecture 4 (Strings and Resources): ASCII/UTF-16 strings and simple IOC patterns."""
 import re
+from urllib.parse import urlsplit
 
 from app.services.static_analysis.sanitize import REDACTED_URL, redact_secrets, scrub
 
@@ -13,11 +14,11 @@ def extract_strings(data: bytes, min_len: int, cap: int) -> dict:
     for m in ascii_re.finditer(data):  # stop at cap + 1: a huge file must not build a huge list
         if len(ascii_all) > cap:
             break
-        ascii_all.append(scrub(m.group().decode("ascii"))[:_MAXLEN])
+        ascii_all.append(scrub(m.group()[:_MAXLEN * 4].decode("ascii"))[:_MAXLEN])
     for m in utf16_re.finditer(data):
         if len(utf16_all) > cap:
             break
-        utf16_all.append(scrub(m.group().decode("utf-16-le"))[:_MAXLEN])
+        utf16_all.append(scrub(m.group()[:_MAXLEN * 8].decode("utf-16-le"))[:_MAXLEN])
     truncated = len(ascii_all) > cap or len(utf16_all) > cap
     return {"ascii": ascii_all[:cap], "utf16": utf16_all[:cap], "truncated": truncated}
 
@@ -68,8 +69,8 @@ def _valid_ip(s: str) -> bool:
     return True
 
 
-_BORING_URL = re.compile(r"(?:ocsp|crl|pki|cacerts?|certs?)\.|(?:^|[./])(?:microsoft|windowsupdate|verisign|digicert|thawte|symcb|symcd|usertrust|sectigo|comodoca|"
-                         r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)", re.I)
+_BORING_HOST = re.compile(r"(?:^|\.)(?:microsoft|windowsupdate|verisign|digicert|thawte|symcb|symcd|usertrust|sectigo|comodoca|"
+                          r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)$", re.I)
 _OID_PREFIX = ("2.5.", "1.3.6.", "1.2.840.", "2.16.840.", "1.3.14.", "2.23.")
 
 
@@ -85,7 +86,13 @@ def _is_gateway(u: str) -> bool:
 
 
 def _boring_url(u: str) -> bool:
-    return bool(_BORING_URL.search(u))
+    """Certificate and schema URLs of well-known vendors. The match is on the host name only, so login.microsoft.com.evil.ru
+    or evil.ru/cert.php are kept."""
+    try:
+        host = (urlsplit(u).hostname or "").rstrip(".")
+    except ValueError:  # a malformed bracket in the string
+        return False
+    return bool(_BORING_HOST.search(host))
 
 
 def _boring_ip(ip: str) -> bool:
