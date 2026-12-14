@@ -128,7 +128,7 @@ def find_iocs(strings: dict) -> dict:
         paths += _PATH.findall(s)
         browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
     urls = [_trim(u) for u in urls]
-    urls = [u for u in urls if not _boring_url(u) and "[redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
+    urls = [u for u in urls if not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
     ips = [i for i in ips if not _boring_ip(i)]
     return {
         "urls": _uniq(urls),

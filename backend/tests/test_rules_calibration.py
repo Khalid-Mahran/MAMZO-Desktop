@@ -144,6 +144,7 @@ def test_special_iocs_are_found_and_defined():
                                 r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data"], "utf16": []})
     assert r["exfil_endpoints"] == ["https://discord.com/api/webhooks/123456789012345678/⟦redacted:sha256-e33cdf9c⟧"]
     assert hook not in str(r)  # the secret is never kept whole
+    assert not any("redacted" in u for u in r["urls"])  # listed only as an exfil endpoint
     assert r["gateway_urls"] == ["http://evil.example.net/gate.php?id=1"]
     assert r["browser_data_paths"] == ["\\User Data\\Default", "\\Login Data"]
 

@@ -48,6 +48,8 @@ def redact_secrets(text: str) -> str:
         work = _strip_invisible(unicodedata.normalize("NFKC", work), joiners=True)
     if "\\/" in work:
         work = work.replace("\\/", "/")
+    if "\\" in work and re.search(r"(?i)webhooks\\|services\\", work):
+        work = work.replace("\\", "/")  # backslash-separated path
     for _ in range(3):
         if "%" not in work:
             break
