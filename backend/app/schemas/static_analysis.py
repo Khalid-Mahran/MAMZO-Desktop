@@ -144,6 +144,9 @@ class IOCs(BaseModel):
     emails: list[str]
     registry_keys: list[str]
     file_paths: list[str]
+    exfil_endpoints: list[str] = []
+    gateway_urls: list[str] = []
+    browser_data_paths: list[str] = []
 
 
 class GraphNode(BaseModel):

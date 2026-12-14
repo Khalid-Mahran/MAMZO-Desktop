@@ -128,3 +128,36 @@ def test_weak_noisy_techniques_do_not_reach_attack_alone_and_boring_iocs_are_dro
     assert out["mitre"] == []
     f = si.find_iocs({"ascii": ["http://ocsp.thawte.com/x", "http://evil.example.net/a", "2.5.29.15", "6.9.1.5", "10.0.0.5"], "utf16": []})
     assert f["urls"] == ["http://evil.example.net/a"] and f["ipv4"] == ["10.0.0.5"]
+
+
+def _art(name, cats=(), iocs=None):
+    base = {"urls": [], "registry_keys": [], "file_paths": []}
+    base.update(iocs or {})
+    return {"node_id": name, "name": name, "sha256": name, "iocs": base, "packing_indicators": [],
+            "import_indicators": [{"category": c, "function": f"F{c}"} for c in cats]}
+
+
+def test_special_iocs_are_found_and_defined():
+    from app.services.static_analysis import strings_iocs as si
+    hook = "https://discord.com/api/webhooks/123456789012345678/" + "a" * 40
+    r = si.find_iocs({"ascii": [hook, "http://evil.example.net/panel/gate.php?id=1", "http://evil.example.net/readme.html",
+                                r"C:\Users\x\AppData\Local\Google\Chrome\User Data\Default\Login Data"], "utf16": []})
+    assert r["exfil_endpoints"] == [hook]
+    assert r["gateway_urls"] == ["http://evil.example.net/panel/gate.php?id=1"]
+    assert r["browser_data_paths"]
+
+
+def test_webhook_in_a_file_is_a_strong_exfil_hit():
+    hook = "https://discord.com/api/webhooks/123456789012345678/" + "b" * 40
+    out = rules.evaluate([_art("a.exe", iocs={"exfil_endpoints": [hook]})])
+    assert any(h["rule_id"] == "H-EXFIL" and h["strength"] == "strong" for h in out["heuristics"])
+    assert any(m["technique_id"] == "T1567" for m in out["mitre"])
+
+
+def test_chain_needs_steps_in_different_files():
+    split = rules.evaluate([_art("loader.dll", cats=["process_injection"]), _art("stage2.dll", cats=["network"])])
+    assert any(h["rule_id"] == "X-LOADER-NET" for h in split["heuristics"])
+    one = rules.evaluate([_art("all.exe", cats=["process_injection", "network"])])
+    assert not any(h["rule_id"].startswith("X-") for h in one["heuristics"])
+    alone = rules.evaluate([_art("a.dll", cats=["process_injection"]), _art("b.dll", cats=["anti_analysis"])])
+    assert not any(h["rule_id"].startswith("X-") for h in alone["heuristics"])

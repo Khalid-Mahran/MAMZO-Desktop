@@ -136,7 +136,9 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     doc.add_paragraph("Indicators only: the API names suggest a capability, they do not prove the behavior ran.")
 
     doc.add_heading("5. Strings and IOCs", 1)
-    for label, key in (("URLs", "urls"), ("IPv4 addresses", "ipv4"), ("Emails", "emails"), ("Registry keys", "registry_keys"), ("File paths", "file_paths")):
+    for label, key in (("URLs", "urls"), ("IPv4 addresses", "ipv4"), ("Emails", "emails"), ("Registry keys", "registry_keys"), ("File paths", "file_paths"),
+                       ("Chat webhooks / bot endpoints", "exfil_endpoints"), ("Gateway-style URLs (.php .asp .bin)", "gateway_urls"),
+                       ("Browser / chat-app data paths", "browser_data_paths")):
         vals = st["iocs"].get(key, [])
         doc.add_heading(f"{label} ({len(vals)})", 2)
         _bullets(doc, vals[:100]) if vals else doc.add_paragraph("none")

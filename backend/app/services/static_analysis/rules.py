@@ -21,6 +21,8 @@ TECHNIQUES = {
     "T1056.001": "Input Capture: Keylogging",
     "T1543.003": "Create or Modify System Process: Windows Service",
     "T1057": "Process Discovery",
+    "T1567": "Exfiltration Over Web Service",
+    "T1555.003": "Credentials from Password Stores: Credentials from Web Browsers",
 }
 
 
@@ -40,6 +42,45 @@ def _funcs(art: dict, category: str) -> set:
 
 def _hit(rule_id, name, strength, techniques, evidence):
     return {"rule_id": rule_id, "name": name, "strength": strength, "techniques": techniques, "evidence": evidence}
+
+
+def _steps(art: dict) -> dict:
+    """Which attack steps this one file shows, from the same indicators the single-file rules use."""
+    iocs = art["iocs"]
+    run_keys = [k for k in iocs.get("registry_keys", []) if _RUNKEY.search(k)]
+    return {
+        "inject": bool(_funcs(art, "process_injection")),
+        "network": bool(_funcs(art, "network") or iocs.get("exfil_endpoints")),
+        "execute": bool(_funcs(art, "process_execution")),
+        "persist": bool(run_keys),
+        "steal": bool(iocs.get("browser_data_paths")),
+    }
+
+
+# Each chain needs every step, and the steps must be spread over different files: a file that has them all is
+# already reported by the single-file rules. Indicators only, no weights.
+CHAINS = [
+    ("X-LOADER-NET", "Injection in one file, network use in another", ("inject", "network")),
+    ("X-DROP-PERSIST", "Download, run and persistence split over several files", ("network", "execute", "persist")),
+    ("X-STEAL-SEND", "Browser data access in one file, sending out in another", ("steal", "network")),
+]
+
+
+def _chains(artifacts: list) -> list:
+    per = {}
+    for art in artifacts:
+        per.setdefault(art["name"], {}).update({k: v or per.get(art["name"], {}).get(k, False) for k, v in _steps(art).items()})
+    if len(per) < 2:
+        return []
+    out = []
+    for rule_id, name, steps in CHAINS:
+        who = {s: sorted(n for n, st in per.items() if st[s]) for s in steps}
+        if not all(who.values()):
+            continue
+        if set.intersection(*(set(v) for v in who.values())):
+            continue  # one file has every step: the single-file rules cover it
+        out.append(_hit(rule_id, name, "weak", [], [{"artifact": ", ".join(v[:3]), "detail": s} for s, v in who.items()]))
+    return out
 
 
 def evaluate(artifacts: list) -> dict:
@@ -112,9 +153,28 @@ def evaluate(artifacts: list) -> dict:
             heuristics.append(_hit("H-PACKER2", "Section name of a known packer or protector (not UPX)", "weak", ["T1027.002"],
                                    [{"artifact": who, "detail": f"{p['packer']}: {p.get('section')}"} for p in known]))
 
+        iocs = art["iocs"]
+        hooks = iocs.get("exfil_endpoints", [])
+        bpaths = iocs.get("browser_data_paths", [])
+        gates = iocs.get("gateway_urls", [])
+        if hooks:
+            heuristics.append(_hit("H-EXFIL", "Chat webhook or bot endpoint hard-coded in the file", "strong", ["T1567"],
+                                   [{"artifact": who, "detail": h[:120]} for h in hooks[:5]]))
+        if bpaths:
+            with_net = bool(net or hooks)
+            heuristics.append(_hit("H-BROWSERDATA", "Browser or chat-app data paths" + (" plus a way to send data out" if with_net else ""),
+                                   "strong" if with_net and len(bpaths) >= 2 else "weak",
+                                   ["T1555.003"] if with_net and len(bpaths) >= 2 else [],
+                                   [{"artifact": who, "detail": b[:120]} for b in bpaths[:5]]))
+        if gates:
+            heuristics.append(_hit("H-GATEWAY", "URL ending in a script or blob name (.php .asp .bin)", "weak", [],
+                                   [{"artifact": who, "detail": g[:120]} for g in gates[:5]]))
+
         if art.get("signature_integrity") in ("file_modified_after_signing", "signature_broken"):
             heuristics.append(_hit("H-SIGBAD", "Signature present but does not fit the file", "weak", ["T1036.001"],
                                    [{"artifact": who, "detail": art["signature_integrity"].replace("_", " ")}]))
+
+    heuristics += _chains(artifacts)
 
     # A weak hit on a very common API must not put an ATT&CK technique on the report by itself.
     mitre: dict[str, dict] = {}

@@ -30,6 +30,16 @@ _REG = re.compile(
 )
 _PATH = re.compile(r"\b[A-Za-z]:\\[\w\\.\-$]{3,120}")
 
+# Places a program sends stolen data to without owning a server: chat webhooks and bot APIs.
+_DISCORD = re.compile(r"https?://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d{17,20}/[\w-]{20,100}", re.I)
+_SLACK = re.compile(r"https?://hooks\.slack\.com/services/T\w{6,12}/B\w{6,12}/\w{20,30}", re.I)
+_TELEGRAM = re.compile(r"(?:api\.telegram\.org/bot)?\b\d{8,10}:[A-Za-z0-9_-]{35}\b")
+# Where web browsers and chat apps keep saved logins, cookies and tokens.
+_BROWSER_DATA = re.compile(
+    r"Local Storage\\leveldb|\\User Data\\(?:Default|Profile \d+)|\bLogin Data\b|\bWeb Data\b|\\Mozilla\\Firefox\\Profiles"
+    r"|\blogins\.json\b|\bkey4\.db\b|\\(?:discord|discordptb|discordcanary)\\Local Storage", re.I)
+_GATEWAY_EXT = re.compile(r"\.(?:php\d?|aspx?|cgi|bin)(?:[?#]|$)", re.I)
+
 
 _MASK_OCTETS = {0, 128, 192, 224, 240, 248, 252, 254, 255}
 
@@ -53,6 +63,12 @@ def _valid_ip(s: str) -> bool:
 _BORING_URL = re.compile(r"(?:ocsp|crl|pki|cacerts?|certs?)\.|(?:^|[./])(?:microsoft|windowsupdate|verisign|digicert|thawte|symcb|symcd|usertrust|sectigo|comodoca|"
                          r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)", re.I)
 _OID_PREFIX = ("2.5.", "1.3.6.", "1.2.840.", "2.16.840.", "1.3.14.", "2.23.")
+
+
+def _is_gateway(u: str) -> bool:
+    """A URL whose path ends in a script or blob name that servers use as a drop point (gate.php, panel.aspx, a.bin)."""
+    rest = u.split("://", 1)[-1]
+    return "/" in rest and bool(_GATEWAY_EXT.search(rest.split("/", 1)[1]))
 
 
 def _boring_url(u: str) -> bool:
@@ -80,12 +96,16 @@ def _uniq(items, cap=200):
 def find_iocs(strings: dict) -> dict:
     text = list(strings["ascii"]) + list(strings["utf16"])
     urls, ips, emails, regs, paths = [], [], [], [], []
+    hooks, browser = [], []
     for s in text:
         urls += _URL.findall(s)
         ips += [m for m in _IPV4.findall(s) if _valid_ip(m)]
         emails += _EMAIL.findall(s)
         regs += _REG.findall(s)
         paths += _PATH.findall(s)
+        hooks += _DISCORD.findall(s) + _SLACK.findall(s)
+        hooks += [("https://api.telegram.org/bot" + t.split("/bot")[-1]) for t in _TELEGRAM.findall(s)]
+        browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
     urls = [u for u in urls if not _boring_url(u)]
     ips = [i for i in ips if not _boring_ip(i)]
     return {
@@ -94,4 +114,7 @@ def find_iocs(strings: dict) -> dict:
         "emails": _uniq(emails),
         "registry_keys": _uniq(regs),
         "file_paths": _uniq(paths),
+        "exfil_endpoints": _uniq(hooks),
+        "gateway_urls": _uniq([u for u in urls if _is_gateway(u)]),
+        "browser_data_paths": _uniq(browser),
     }
