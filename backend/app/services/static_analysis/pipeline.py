@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pefile
 
-from app.services.static_analysis import archive, packing, pe_parse, strings_iocs, triage
+from app.services.static_analysis import archive, packing, pe_extra, pe_parse, strings_iocs, triage
 
 MIN_STRING_LEN = 5
 MAX_STRINGS = 5000   # strings shown
@@ -34,7 +34,7 @@ COVERAGE = {
 def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: bytes) -> dict:
     """Base analysis of ONE file (no nesting, no graph)."""
     file_type = triage.sniff_type(data)
-    structure, imports, exports, indicators, arch, resources = None, [], [], [], None, None
+    structure, imports, exports, indicators, arch, resources, extra = None, [], [], [], None, None, None
 
     if detected_type == "pe":
         try:
@@ -45,6 +45,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
                 exports = pe_parse.list_exports(pe)
                 indicators = pe_parse.import_indicators(imports)
                 resources = pe_parse.list_resources(pe)
+                extra = pe_extra.describe(pe, data)
                 file_type["description"] = f"PE{structure['bits'] or '?'} executable (Windows)"
             finally:
                 pe.close()
@@ -66,6 +67,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "detected_type": detected_type,
         "triage": {"size_bytes": len(data), "hashes": triage.compute_hashes(data), "file_type": file_type},
         "structure": structure,
+        "pe_extra": extra,
         "imports": imports,
         "import_indicators": indicators,
         "exports": exports,
@@ -79,7 +81,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def analyze(

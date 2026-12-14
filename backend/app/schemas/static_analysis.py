@@ -205,6 +205,7 @@ class StaticResultOut(BaseModel):
     detected_type: str
     triage: Triage
     structure: Optional[Structure] = None
+    pe_extra: Optional[dict] = None
     imports: list[ImportEntry]
     import_indicators: list[ImportIndicator]
     exports: list[str]

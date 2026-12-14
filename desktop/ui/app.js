@@ -298,6 +298,19 @@ function Overview() {
   ];
 }
 
+function PeExtra(x) {
+  if (!x) return [];
+  const dn = x.dotnet;
+  return [h("h3", {}, "More PE facts"),
+    kv([["Imphash", x.imphash || "none"], ["Rich header hash", x.rich_header || "none"], ["TLS callbacks", x.tls_callbacks == null ? "none" : String(x.tls_callbacks)],
+        [".NET", dn ? `yes, runtime ${dn.runtime_version || "?"}, metadata ${dn.metadata_version || "?"}` : "no"]]),
+    ...(dn && dn.streams && dn.streams.length ? [table([".NET stream", "Size"], dn.streams.map((t) => [t.name, fmtBytes(t.size)])),
+      ...(dn.unusual_streams && dn.unusual_streams.length ? [h("div", { class: "note" }, "Unusual streams: " + dn.unusual_streams.join(", "))] : []),
+      h("div", { class: "note" }, dn.note)] : []),
+    ...(x.anomalies.length ? [h("h3", {}, "Header anomalies"), table(["Type", "Detail"], x.anomalies.map((a) => [a.type, a.detail])),
+      h("div", { class: "note" }, "Anomalies are hints. Installers and protected software trigger some of them too.")] : [])];
+}
+
 function Structure() {
   const s = DATA.structure, a = DATA.archive;
   if (a) {
@@ -316,7 +329,7 @@ function Structure() {
     table(["Name", "VA", "Virt size", "Raw size", "Entropy", "Flags"],
       s.sections.map((x) => [x.name, x.virtual_address, String(x.virtual_size), String(x.raw_size), String(x.entropy),
         [x.executable ? "X " : "", x.writable ? "W " : "", x.high_entropy ? "high-entropy " : "", x.packer_name_match ? "UPX-name" : ""].join("")])),
-    ...OverlayAndSignature(s), ...Resources()];
+    ...PeExtra(DATA.pe_extra), ...OverlayAndSignature(s), ...Resources()];
 }
 
 function OverlayAndSignature(s) {

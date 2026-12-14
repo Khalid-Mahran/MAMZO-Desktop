@@ -45,3 +45,16 @@ def test_yara_skips_generic_strings_and_imports():
     assert yara_gen._rule(a) is None
     b = art(urls=["http://evil-c2.example.net/gate.php"])
     assert "evil-c2.example.net" in yara_gen._rule(b)
+
+
+def test_pe_extra_on_plain_pe_and_dotnet_absent():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("smoke_test", os.path.join(os.path.dirname(__file__), "..", "..", "packaging", "smoke_test.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    from app.services.static_analysis.pipeline import analyze_artifact
+
+    r = analyze_artifact("x", "t.exe", "pe", mod.tiny_pe())
+    x = r["pe_extra"]
+    assert x["dotnet"] is None and isinstance(x["anomalies"], list) and "imphash" in x
