@@ -458,3 +458,20 @@ def test_analysis_that_never_finishes_is_stopped(monkeypatch):
     item = types.SimpleNamespace(id=uuid.uuid4(), filename="x.exe", detected_type="pe")
     with pytest.raises(deadline.AnalysisTimeout):
         analysis_runner._analyze_limited(item, b"MZ")
+
+
+def test_session_token_rules(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setenv("MAMZO_TOKEN", "t-rules")
+    c = TestClient(app, base_url="http://127.0.0.1")
+    assert c.get("/api/health").status_code == 401
+    assert c.get("/api/health?t=t-rules").status_code == 401                      # URL token does not open the API
+    assert c.get("/api/health", headers={"X-MAMZO-Token": "t-rules"}).status_code == 200
+    assert c.get("/api/health", headers={"X-MAMZO-Token": "t-rules", "Sec-Fetch-Site": "same-site"}).status_code == 403
+    assert c.get("/api/health", headers={"X-MAMZO-Token": "t-rules", "Sec-Fetch-Site": "same-origin"}).status_code == 200
+    monkeypatch.delenv("MAMZO_TOKEN")
+    monkeypatch.setenv("MAMZO_REQUIRE_TOKEN", "1")
+    assert c.get("/api/health").status_code == 503

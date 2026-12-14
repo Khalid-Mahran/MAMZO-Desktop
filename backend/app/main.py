@@ -12,12 +12,13 @@ app = FastAPI(
     version="0.2.1",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["*"],
-)
+if not os.environ.get("MAMZO_SETTINGS"):  # development server only; the desktop app serves its own page, so no cross-origin access
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["*"],
+    )
 
 if os.environ.get("MAMZO_SETTINGS"):  # desktop app: only answer requests addressed to this computer (blocks DNS rebinding)
     from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -36,11 +37,19 @@ if os.environ.get("MAMZO_SETTINGS"):  # desktop app: the API also needs the secr
 
         async def dispatch(self, request, call_next):
             token = os.environ.get("MAMZO_TOKEN")
+            is_api = request.url.path.startswith("/api")
             if not token:
+                if is_api and os.environ.get("MAMZO_REQUIRE_TOKEN"):  # fail closed when the launcher forgot to set one
+                    return JSONResponse({"detail": "No session token is configured"}, status_code=503)
                 return await call_next(request)
-            given = request.query_params.get("t") or request.headers.get("x-mamzo-token") or request.cookies.get("mamzo") or ""
+            # The URL token only opens the page (then it becomes the cookie); the API takes the header or the cookie.
+            given = (request.headers.get("x-mamzo-token") or request.cookies.get("mamzo")
+                     or ("" if is_api else request.query_params.get("t")) or "")
             ok = secrets.compare_digest(given.encode(), token.encode())
-            if request.url.path.startswith("/api") and not ok:
+            if is_api and request.headers.get("sec-fetch-site") in ("same-site", "cross-site"):
+                # another page on this computer (a different port counts as same-site) is not our window
+                return JSONResponse({"detail": "Cross-origin request refused"}, status_code=403)
+            if is_api and not ok:
                 return JSONResponse({"detail": "Missing or wrong session token"}, status_code=401)
             response = await call_next(request)
             if ok and request.query_params.get("t"):

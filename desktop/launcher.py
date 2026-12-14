@@ -46,6 +46,7 @@ def prepare_environment() -> None:
     os.environ["MAX_UPLOAD_MB"] = "5120"  # 5 GB; files are streamed to disk and memory-mapped
     os.environ["MAMZO_SETTINGS"] = str(DATA / "settings.json")
     os.environ.setdefault("MAMZO_TOKEN", secrets.token_urlsafe(24))  # only this run's window knows it (tests may set their own)
+    os.environ.setdefault("MAMZO_REQUIRE_TOKEN", "1")  # without a token the API refuses to answer
     sys.path.insert(0, str(HOME / "backend"))
 
 
