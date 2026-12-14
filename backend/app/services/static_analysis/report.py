@@ -134,9 +134,16 @@ def to_markdown(rep: dict) -> str:
     return "\n".join(L)
 
 
+def md_safe(text: str) -> str:
+    """Sample text is hostile: no backtick can end a code span, no link or image syntax survives, URLs are defanged."""
+    t = str(text).replace("`", "\u2019").replace("](", "] (").replace("![", "! [")
+    t = t.replace("http://", "hxxp://").replace("https://", "hxxps://").replace("<", "\u2039")
+    return t
+
+
 def _fmt(v) -> str:
     if isinstance(v, (dict, list)):
         import json
 
-        return "`" + json.dumps(v, ensure_ascii=False) + "`"
-    return str(v)
+        return "`" + md_safe(json.dumps(v, ensure_ascii=False)) + "`"
+    return md_safe(v)

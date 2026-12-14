@@ -11,7 +11,7 @@ import zipfile
 import zlib
 from collections import Counter, deque
 
-from app.services.static_analysis import rules, triage
+from app.services.static_analysis import deadline, rules, triage
 from app.services.static_analysis.zipio import open_zip
 from app.services.static_analysis.pipeline import analyze_artifact
 from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
@@ -128,6 +128,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             continue
         with z:
             for info in infos:
+                deadline.check()
                 if info.is_dir():
                     continue
                 label = f"{nodes[parent_id]['label']}!{info.filename}"[:255]

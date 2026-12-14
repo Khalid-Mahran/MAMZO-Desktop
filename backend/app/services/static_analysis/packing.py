@@ -9,7 +9,7 @@ import re
 import struct
 import zlib
 
-from app.services.static_analysis import strings_iocs
+from app.services.static_analysis import deadline, strings_iocs
 from app.services.static_analysis.entropy import is_sampled, shannon
 
 UPX_MAGIC = b"UPX!"
@@ -24,6 +24,7 @@ CONTENT_BUDGET = 64 * 1024 * 1024   # total bytes decompressed per sample
 ENTRY_CAP = 16 * 1024 * 1024        # per script / archive
 PYZ_MEMBER_CAP = 4 * 1024 * 1024
 MAX_PYZ_MEMBERS = 3000
+MAX_PYZ_ATTEMPTS = 4000
 STR_MIN = 6
 _ZLIB_HEAD = re.compile(rb"\x78[\x01\x5e\x9c\xda]")
 LIST_LIMIT = 300
@@ -110,7 +111,7 @@ def marshal_strings(blob: bytes, min_len: int = STR_MIN, cap: int = 400) -> dict
             break
         at, head, ln = min(cands)
         body = blob[at + 1 + head:at + 1 + head + ln]
-        if ln >= min_len and len(body) == ln and all(32 <= c < 127 or c >= 128 for c in body) and body.isascii() is not None:
+        if ln >= min_len and len(body) == ln and all(32 <= c < 127 or c >= 128 for c in body):
             try:
                 text = body.decode("utf-8")
             except UnicodeDecodeError:
@@ -176,12 +177,15 @@ def _read_content(data, pkg_start: int, raw: list) -> dict:
                             "iocs": strings_iocs.find_iocs(strs)})
         else:
             pyz["archives"] += 1
-            pos2 = 0
-            while pyz["members"] < MAX_PYZ_MEMBERS and budget > 0:
+            pos2, attempts, view = 0, 0, memoryview(blob)
+            while pyz["members"] < MAX_PYZ_MEMBERS and budget > 0 and attempts < MAX_PYZ_ATTEMPTS:
                 m = _ZLIB_HEAD.search(blob, pos2)
                 if m is None:
                     break
-                out, used = _inflate(blob[m.start():m.start() + PYZ_MEMBER_CAP], min(PYZ_MEMBER_CAP, budget))
+                attempts += 1
+                deadline.check()
+                out, used = _inflate(view[m.start():m.start() + PYZ_MEMBER_CAP], min(PYZ_MEMBER_CAP, budget))
+                budget -= 4096  # every attempt costs a little, so a file full of false headers cannot spin forever
                 if out is None or used == 0:
                     pos2 = m.start() + 1
                     continue
@@ -190,6 +194,8 @@ def _read_content(data, pkg_start: int, raw: list) -> dict:
                 budget -= len(out)
                 total += len(out)
                 _merge_iocs(pyz["iocs"], strings_iocs.find_iocs(marshal_strings(out, STR_MIN, 200)))
+            if attempts >= MAX_PYZ_ATTEMPTS:
+                notes.append(f"{name}: stopped after {MAX_PYZ_ATTEMPTS} header attempts (possible decoy data)")
     return {"decompressed_bytes": total, "scripts": scripts[:50], "pyz": pyz, "notes": notes[:20],
             "note": ("Read in memory only: nothing was written to disk, imported or run. The library archive (pyz) holds the program's own "
                      "modules together with Python's standard library, so expect noise such as documentation URLs there.")}

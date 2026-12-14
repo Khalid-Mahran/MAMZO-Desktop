@@ -334,7 +334,7 @@ function sigSigner(sg) {
   const v = sg.verification;
   if (!v) return [];
   const rows = [];
-  if (v.signer) rows.push(["Signed by", v.signer.subject], ["Issuer", v.signer.issuer], ["Certificate valid", `${v.signer.not_before.slice(0, 10)} to ${v.signer.not_after.slice(0, 10)}`], ["Serial", v.signer.serial]);
+  if (v.signer) rows.push(["Signer name (claimed, not trusted)", v.signer.subject], ["Issuer (claimed)", v.signer.issuer], ["Certificate valid", `${v.signer.not_before.slice(0, 10)} to ${v.signer.not_after.slice(0, 10)}`], ["Serial", v.signer.serial]);
   rows.push(["Digest check", v.digest_match == null ? "not done" : v.digest_match ? `matches (${v.digest_algorithm})` : `MISMATCH (${v.digest_algorithm})`],
             ["Signature maths", v.signature_math == null ? "not done" : v.signature_math ? "correct" : "WRONG"], ["Certificate chain", "not checked"]);
   return rows;

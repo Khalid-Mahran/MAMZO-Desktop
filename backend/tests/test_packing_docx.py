@@ -162,3 +162,26 @@ def test_pyinstaller_bad_or_oversized_entries_never_crash():
     st = analyze_pe(tiny_pe() + fake_pyinstaller_archive())  # entries claim 10 compressed bytes of zeros: not zlib
     ct = st["packing"]["pyinstaller"].get("content")
     assert ct is None or all("could not be decompressed" in n or "skipped" in n for n in ct["notes"])
+
+
+def test_pyz_decoy_headers_cannot_stall_the_scan():
+    import time
+    import zlib
+
+    decoy = b"\x78\x9c\x00" * 700_000           # ~2 MB of false zlib headers
+    payload = decoy
+    name = b"PYZ-00.pyz\x00".ljust(16, b"\x00")
+    toc = struct.pack("!I", 4 + 14 + len(name)) + struct.pack("!IIIBc", 0, len(payload), len(payload), 0, b"z") + name
+    pkg_len = len(payload) + len(toc) + 88
+    cookie = struct.pack("!8sIIII", packing.PYI_MAGIC, pkg_len, len(payload), len(toc), 311) + b"python311.dll".ljust(64, b"\x00")
+    t = time.monotonic()
+    st = analyze_pe(tiny_pe() + payload + toc + cookie)
+    assert time.monotonic() - t < 20
+    assert any("header attempts" in n for n in st["packing"]["pyinstaller"]["content"]["notes"])
+
+
+def test_markdown_report_cannot_be_broken_out_of_by_sample_text():
+    from app.services.static_analysis import report as r
+
+    out = r._fmt(["http://a`![x](https://evil.example/b.png?d=1)`"])
+    assert "`![" not in out and "](" not in out and "https://" not in out and out.count("`") == 2

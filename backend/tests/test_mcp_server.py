@@ -192,3 +192,13 @@ def test_default_folder_is_inside_app_data(tmp_path, monkeypatch):
     monkeypatch.delenv("MAMZO_MCP_DIRS", raising=False)
     monkeypatch.setattr(mcp_server.settings, "quarantine_dir", str(tmp_path / "data" / "quarantine"))
     assert mcp_server.allowed_dirs() == [(tmp_path / "data" / "samples").resolve()]
+
+
+def test_mcp_output_is_defanged_and_paging_is_uniform():
+    from app import mcp_server as m
+
+    out = m._cap({"u": ["http://a`![x](https://e.example/b.png)"]})
+    body = json.dumps(out)
+    assert "https://" not in body and "http://" not in body and "`" not in body and "end_of_data" in out
+    short = m._page({"a": list(range(50))}, 100, 100)
+    assert short["a"] == []  # offset past the end: nothing, not the whole list again

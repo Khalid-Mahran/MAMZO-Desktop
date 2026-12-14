@@ -5,6 +5,7 @@ No database schema change: the result is a JSON file `<stored_path>.static.json`
 """
 import contextlib
 import json
+import logging
 import mmap
 import os
 import threading
@@ -15,9 +16,12 @@ from sqlalchemy.orm import Session
 from app.models.investigation import Investigation
 from app.core.config import settings
 from app.services import history, zip_password
+from app.services.static_analysis import deadline
 from app.services.static_analysis.pipeline import SCHEMA_VERSION, analyze
 
 RESULT_SUFFIX = ".static.json"
+log = logging.getLogger("mamzo.analysis")
+TIME_LIMIT = float(os.environ.get("MAMZO_ANALYSIS_SECONDS", "120"))
 
 
 LARGE_BYTES = 64 * 1024 * 1024  # above this the file is memory-mapped, not read into RAM
@@ -90,25 +94,53 @@ def get_or_run(db: Session, item: Investigation) -> dict:
             _running.discard(key)
 
 
+def _analyze_limited(item: Investigation, data) -> dict:
+    """Run the analysis in a worker thread with a time limit. Hot loops check the deadline and stop themselves;
+    the join timeout frees the request even if some library call does not."""
+    box: dict = {}
+
+    def work():
+        deadline.start(TIME_LIMIT)
+        try:
+            box["result"] = analyze(
+                str(item.id), item.filename, item.detected_type, data,
+                max_depth=settings.max_extraction_depth, max_nodes=settings.max_graph_nodes,
+                zip_password=zip_password.get_password(item.id),
+            )
+        except BaseException as err:  # re-raised in the caller
+            box["error"] = err
+
+    t = threading.Thread(target=work, daemon=True, name="mamzo-analysis")
+    t.start()
+    t.join(TIME_LIMIT + 15)
+    if t.is_alive():
+        raise deadline.AnalysisTimeout("worker did not stop")
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
+
+
 def _run(db: Session, item: Investigation) -> dict:
     item.status = "running"
     db.commit()
     try:
         with _open_sample(item.stored_path) as data:
-            result = analyze(
-                str(item.id), item.filename, item.detected_type, data,
-                max_depth=settings.max_extraction_depth, max_nodes=settings.max_graph_nodes,
-                zip_password=zip_password.get_password(item.id),
-            )
+            result = _analyze_limited(item, data)
         _write_cached(item, result)
     except FileNotFoundError:
         item.status = "failed"
         db.commit()
         raise AnalysisError(404, "Sample file not found in quarantine")
-    except Exception:
+    except deadline.AnalysisTimeout:
+        log.warning("analysis %s stopped: time limit (%ss)", item.id, TIME_LIMIT)
         item.status = "failed"
         db.commit()
-        raise AnalysisError(500, "Analysis failed")
+        raise AnalysisError(504, f"Analysis stopped: it took longer than {int(TIME_LIMIT)} seconds. The file may be built to stall parsers.")
+    except Exception:
+        log.exception("analysis %s failed", item.id)
+        item.status = "failed"
+        db.commit()
+        raise AnalysisError(500, "Analysis failed (details are in the MAMZO log)")
     item.status = "completed"
     db.commit()
     try:

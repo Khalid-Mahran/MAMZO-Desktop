@@ -102,7 +102,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
                   ("Overlay entropy", ov.get("entropy")), ("Overlay looks like", ov.get("looks_like")),
                   ("Signature present", sg.get("present")),
                   ("Signature fits this file", (sg.get("verification") or {}).get("integrity")),
-                  ("Signed by", ((sg.get("verification") or {}).get("signer") or {}).get("subject")),
+                  ("Signer name (claimed, not trusted)", ((sg.get("verification") or {}).get("signer") or {}).get("subject")),
                   ("Issuer", ((sg.get("verification") or {}).get("signer") or {}).get("issuer")),
                   ("Certificate chain trusted", "not checked"),
                   ("Signature note", sg.get("note"))])

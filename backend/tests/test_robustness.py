@@ -443,3 +443,18 @@ def test_non_host_addresses_are_not_indicators():
 
     s = {"ascii": ["0.0.0.0", "255.255.255.0", "255.255.255.255", "1.0.0.0", "255.0.0.0", "8.8.8.8", "192.168.1.10", "10.0.0.1"], "utf16": []}
     assert find_iocs(s)["ipv4"] == ["8.8.8.8", "192.168.1.10", "10.0.0.1"]
+
+
+def test_analysis_that_never_finishes_is_stopped(monkeypatch):
+    from app.services.static_analysis import deadline
+
+    monkeypatch.setattr(analysis_runner, "TIME_LIMIT", 0.5)
+
+    def spin(*a, **k):
+        while True:
+            deadline.check()
+
+    monkeypatch.setattr(analysis_runner, "analyze", spin)
+    item = types.SimpleNamespace(id=uuid.uuid4(), filename="x.exe", detected_type="pe")
+    with pytest.raises(deadline.AnalysisTimeout):
+        analysis_runner._analyze_limited(item, b"MZ")
