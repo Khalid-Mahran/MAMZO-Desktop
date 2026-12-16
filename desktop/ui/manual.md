@@ -45,7 +45,7 @@ Type the password in the box under the drop zone first (malware ZIPs often use i
 ## 3. Reading the tabs
 
 ### Overview
-Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and the false-positive rate on ordinary software has not been measured. The Risk score (0 to 100) is the ML model's score times 100. It is a model score, not a probability: 92 does not mean 92% chance of malware. Rules are not mixed into it, because there is no labeled data to fit weights for them (their hit rates are in section 9).
+Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and its false-positive rate is only roughly measured (see sections 6 and 9: 47% of 222 clean Python-package files had a weak hit). The Risk score (0 to 100) is the ML model's score times 100. It is a model score, not a probability: 92 does not mean 92% chance of malware. Rules are not mixed into it, because there is no labeled data to fit weights for them (their hit rates are in section 9).
 
 The Overview also shows the raw model estimate (0 to 1) in its own block, separately and never merged into the rules (see section 6).
 
@@ -68,7 +68,7 @@ An x86 or x64 listing from the entry point, with a note when a call goes to an i
 Similar compares a new file only with analyses saved on this computer. A match is a lead, not proof of the same attack. History lists past analyses; Open brings one back. Remember analyses switches saving on or off, and Forget memory clears it.
 
 ### ATT&CK
-MITRE ATT&CK techniques suggested by the rules and the evidence. These are hints, not evidence: 47% of clean files trigger a weak rule. Techniques from weak rules that are known to be noisy (injection, debugger checks, registry writes, downloads, process discovery, keylogging, services, packing, browser credentials) are left out.
+MITRE ATT&CK techniques suggested by the rules and the evidence. These are hints, not evidence: 47% of 222 clean Python-package files triggered a weak rule. Techniques from weak rules that are known to be noisy (injection, debugger checks, registry writes, downloads, process discovery, keylogging, services, packing, browser credentials, exfiltration over web services, run-key persistence) are left out.
 
 ### YARA
 A draft YARA rule built from specific strings and imports of each PE file. It needs at least one specific string. Test it against clean files before using it. Save... exports it.
@@ -169,7 +169,7 @@ Only files inside allowed folders. The default is the samples folder inside your
 - "Compare this analysis with the earlier ones (find_similar)."
 
 ### Safety with an AI
-- Tools are read-only for your files, and no sample is executed. There are no online lookups and no API keys in this mode.
+- Tools never change your files, and no sample is executed (analyze_file does save a copy of the sample in MAMZO's quarantine and a history entry). There are no online lookups and no API keys in this mode.
 - Strings and names that come from a sample are untrusted. Every result carries a warning, but a hostile sample can try to talk to the AI. Do not combine MAMZO with an AI session that also has tools that can change files or run commands on samples you do not trust.
 - Results are capped in size and long lists are paged.
 - The content of your results goes to the AI service you use. Do not analyze files you are not allowed to share.
@@ -177,7 +177,7 @@ Only files inside allowed folders. The default is the samples folder inside your
 
 ## 6. The ML estimate behind the verdict
 
-When the pre-trained public EMBER2024 PE model is available (it is inside the packaged apps), the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. Measured by the author: on 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 46 more clean files from real tools 1 reached 0.90 (WinSW, a false positive); on 258 malware files from the course set 211 reached 0.90. The 211 of 258 is 82%; 25 of the 258 scored below 0.50 and the rest were not analyzed. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. These sets are small and do not include packed, .NET or commercial programs, so a high score on such a file still needs checking, and a low score does not mean safe. ZIP files and files over 50 MB get no verdict, and a PE inside a ZIP is not scored separately. It is never merged into the rule results. The packaged apps include the model, so the verdict and the Risk score appear there too; the optional steps below are only for running from source.
+When the pre-trained public EMBER2024 PE model is available (it is inside the packaged apps), the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. Measured by the author: on 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 46 more clean files from real tools 1 reached 0.90 (WinSW, a false positive); on 258 malware files from the course set 211 reached 0.90. The 211 of 258 is 82%; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. These sets are small and do not include packed, .NET or commercial programs, so a high score on such a file still needs checking, and a low score does not mean safe. ZIP files and files over 50 MB get no verdict, and a PE inside a ZIP is not scored separately. It is never merged into the rule results. The packaged apps include the model, so the verdict and the Risk score appear there too; the optional steps below are only for running from source.
 
 1. Install the packages in the same Python that runs MAMZO. thrember is not on PyPI, so take it from its repository:
 

@@ -74,7 +74,8 @@ def test_tools_are_read_only_and_have_no_keys_or_network():
     tools = asyncio.run(run())
     assert {t.name for t in tools} == {"mamzo_info", "analyze_file", "list_analyses", "get_summary", "get_section",
                                        "get_report", "disassemble_entry_point", "find_similar"}
-    assert all(t.annotations and t.annotations.read_only_hint and not t.annotations.destructive_hint for t in tools)
+    assert all(t.annotations and not t.annotations.destructive_hint for t in tools)
+    assert {t.name for t in tools if not t.annotations.read_only_hint} == {"analyze_file"}  # it saves a quarantine copy and a history entry
     assert all(t.annotations.open_world_hint is False for t in tools)
     src = open(mcp_server.__file__, encoding="utf-8").read()
     assert "intel" not in src and "subprocess" not in src and "os.system" not in src

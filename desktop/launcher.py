@@ -52,6 +52,11 @@ DATA = data_dir()
 
 def prepare_environment() -> None:
     DATA.mkdir(parents=True, exist_ok=True)
+    if not sys.platform.startswith("win"):
+        try:
+            os.chmod(DATA, 0o700)  # the history database and the log hold file names and hashes: other users of this computer must not read them
+        except OSError:
+            pass
     setup_logging(DATA)
     quarantine = DATA / "quarantine"
     quarantine.mkdir(mode=0o700, exist_ok=True)

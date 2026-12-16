@@ -282,7 +282,7 @@ function MlBlock() {
   const ml = DATA.ml;
   if (!ml) return [];
   const body = ml.available
-    ? [kv([["Estimate (0 to 1)", String(ml.malicious_probability)], ["Raw model output vs line", ml.leans + " (line " + ml.threshold + ")"], ["Model", ml.model || ""]]),
+    ? [kv([["Estimate (0 to 1)", String(ml.malicious_probability)], ["Where it falls", ml.leans], ["Model", ml.model || ""]]),
        h("div", { class: "note" }, "Separate from the rules, not merged into a score. Pre-trained public EMBER2024 model, not calibrated on our own data; it can be wrong both ways. " + (ml.note || ""))]
     : [h("div", { class: "note" }, "Not available: " + (ml.reason || "optional model or packages not installed") + ". The rules above do not depend on it.")];
   return [h("h3", {}, "Machine-learning estimate (optional)"), ...body];
@@ -561,7 +561,7 @@ function NodePanel(mine, n, g) {
     } }, r && r.state !== "loading" ? `Check ${title} again` : `Check ${title}`);
     let line = "";
     if (r && r.state === "loading") line = "asking…";
-    else if (r && r.state === "found") line = slot === "vt" ? `${r.stats.malicious} malicious, ${r.stats.suspicious} suspicious, ${r.stats.harmless + r.stats.undetected} clean or undetected` : `verdict ${r.verdict || "not given"}, threat score ${r.threat_score == null ? "not given" : r.threat_score}`;
+    else if (r && r.state === "found") line = slot === "vt" ? `${r.stats.malicious} malicious, ${r.stats.suspicious} suspicious, ${r.stats.harmless + r.stats.undetected} harmless or undetected` : `verdict ${r.verdict || "not given"}, threat score ${r.threat_score == null ? "not given" : r.threat_score}`;
     else if (r) line = r.message || r.state;
     out.push(h("div", { class: "row" }, btn, h("span", { class: "note" }, line)));
   });

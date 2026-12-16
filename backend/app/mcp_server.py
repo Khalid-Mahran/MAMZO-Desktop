@@ -3,7 +3,7 @@
 Run it from the desktop app:  MAMZO --mcp      (stdio; the AI client starts this process itself)
 
 Safety rules built into every tool:
-- Read-only analysis. No sample is ever executed, and nothing here can start a program.
+- Read-only for your files. No sample is ever executed, and nothing here can start a program. analyze_file does save a copy of the sample in MAMZO's quarantine folder and an entry in its history.
 - The AI can only analyze files inside the folders the user allowed (see `mamzo_info`), or analyses the
   user already made in the MAMZO window. It cannot read other files on the computer.
 - No online lookups and no API keys: VirusTotal / Hybrid Analysis keys are never reachable from here.
@@ -182,6 +182,7 @@ def _summary(item, st: dict) -> dict:
 # ---------- tools ----------
 
 READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
+WRITES_COPY = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}  # analyze_file saves a copy in quarantine and a history entry
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -199,7 +200,7 @@ def mamzo_info() -> dict:
     }
 
 
-@mcp.tool(annotations=READ_ONLY)
+@mcp.tool(annotations=WRITES_COPY)
 def analyze_file(path: str, zip_password: str | None = None) -> dict:
     """Run MAMZO's static analysis on a file inside an allowed folder and return a summary with an analysis_id.
 

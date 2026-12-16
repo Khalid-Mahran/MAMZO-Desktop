@@ -183,7 +183,7 @@ def test_ml_is_optional_and_never_breaks_the_analysis(tmp_path, monkeypatch):
     monkeypatch.setenv("MAMZO_EMBER_MODEL", str(model))
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: 0.91234)
     ok = ml_ember.score(b"MZ")
-    assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "above the 0.5 line" and ok["calibrated"] is False
+    assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "in the Likely malicious range (0.90 or more)" and ok["calibrated"] is False
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ValueError("bad")))
     assert ml_ember.score(b"MZ")["available"] is False
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ImportError("x", name="thrember")))

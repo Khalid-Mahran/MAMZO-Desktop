@@ -4,6 +4,8 @@ Large inputs are sampled (evenly spaced windows) so a multi-GB file does not sta
 """
 import math
 
+from app.services.static_analysis import deadline
+
 FULL_LIMIT = 64 * 1024 * 1024  # up to this size every byte is counted
 WINDOW = 4 * 1024 * 1024
 WINDOWS = 16
@@ -26,6 +28,7 @@ def is_sampled(size: int) -> bool:
 
 def shannon_range(data, start: int = 0, size: int | None = None) -> float:
     """Entropy of data[start:start+size] without copying more than a window at a time."""
+    deadline.check()
     end = len(data) if size is None else min(len(data), start + size)
     start = max(0, start)
     length = end - start

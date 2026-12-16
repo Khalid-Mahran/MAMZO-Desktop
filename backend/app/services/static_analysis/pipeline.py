@@ -14,7 +14,7 @@ IOC_STRINGS = 100000  # strings searched for IOCs (wider than the list shown)
 
 LIMITATIONS = [
     "Static analysis only: the sample is never executed.",
-    "Structure and imports are parsed for PE files only; ZIP files are listed, not extracted.",
+    "Structure and imports are parsed for PE files only; ZIP files are opened in memory (nested archives too); other archive types are not.",
     "Import and IOC findings are indicators for the analyst, not a verdict.",
     "Generated YARA rules are drafts and are not validated against clean software.",
 ]
@@ -27,7 +27,7 @@ COVERAGE = {
     "5_strings_and_resources": "implemented (strings, IOCs, resource list with entropy)",
     "6_code_level_insights": "partial (entry-point listing with Capstone, no control-flow graph)",
     "7_packing_and_entropy": "implemented (entropy, UPX and PyInstaller markers, overlay, signature presence)",
-    "8_documentation_and_reporting": "implemented (reports endpoint, lecture 3 form)",
+    "8_documentation_and_reporting": "implemented (Word, Markdown, JSON and Experiment report)",
 }
 
 

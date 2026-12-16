@@ -113,9 +113,13 @@ def describe_structure(pe: pefile.PE) -> dict:
     magic = pe.OPTIONAL_HEADER.Magic
     bits = 32 if magic == 0x10B else 64 if magic == 0x20B else None
     sections = []
+    seen_ranges: dict = {}  # overlapping sections often share one raw range: count its bytes once
     for s in pe.sections:
         name = s.Name.rstrip(b"\x00").decode("latin-1")
-        ent = shannon_range(pe.__data__, int(s.PointerToRawData), int(s.SizeOfRawData))
+        rng = (int(s.PointerToRawData), int(s.SizeOfRawData))
+        if rng not in seen_ranges:
+            seen_ranges[rng] = shannon_range(pe.__data__, rng[0], rng[1])
+        ent = seen_ranges[rng]
         sections.append(
             {
                 "name": name,

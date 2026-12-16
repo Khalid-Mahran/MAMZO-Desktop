@@ -2,6 +2,7 @@
 import re
 from urllib.parse import urlsplit
 
+from app.services.static_analysis import deadline
 from app.services.static_analysis.sanitize import REDACTED_URL, redact_secrets, scrub
 
 _MAXLEN = 300
@@ -125,8 +126,11 @@ def find_iocs(strings: dict) -> dict:
     text = [redact_secrets(x) for x in list(strings["ascii"]) + list(strings["utf16"])]  # idempotent: also covers strings from other readers
     urls, ips, emails, regs, paths = [], [], [], [], []
     hooks, browser, marks = [], [], set()
-    for s in text:
-        hooks += [h if h.lower().startswith("http") else "https://" + h for h in REDACTED_URL.findall(s) if re.search(r"discord|slack|bot\d", h, re.I)]  # a bare hashed token is not an endpoint
+    for i, s in enumerate(text):
+        if i % 2000 == 0:
+            deadline.check()
+        if "redacted:" in s:  # the pattern is slow on long runs of word characters, so only run it where a hashed secret can be
+            hooks += [h if h.lower().startswith("http") else "https://" + h for h in REDACTED_URL.findall(s) if re.search(r"discord|slack|bot\d", h, re.I)]  # a bare hashed token is not an endpoint
         marks.update(n for n, rx in _MARKERS.items() if rx.search(s))
         urls += _URL.findall(s)
         ips += [m for m in _IPV4.findall(s) if _valid_ip(m)]

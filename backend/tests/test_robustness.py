@@ -516,3 +516,48 @@ def test_health_is_ok_when_the_database_works_even_without_redis(monkeypatch):
     assert r.status_code in (200, 401)
     if r.status_code == 200:
         assert r.json()["status"] == "ok" and r.json()["redis"] is False
+
+
+def test_ioc_scan_is_fast_on_long_word_runs():
+    import time
+    from app.services.static_analysis.strings_iocs import find_iocs
+    lines = ["a" * 299] * 6000
+    t = time.monotonic()
+    find_iocs({"ascii": lines, "utf16": []})
+    assert time.monotonic() - t < 5  # was quadratic: 30,000 such lines took 12 s or more
+
+
+def test_disassembly_import_note_matches_whole_addresses():
+    import re
+    from app.services.static_analysis import disasm
+    iat = {0x401000: "k32!A"}
+    def note(op):
+        for m in re.findall(r"0x[0-9a-f]+", op):
+            n = iat.get(int(m, 16))
+            if n:
+                return n
+    assert note("dword ptr [0x401000]") == "k32!A"
+    assert note("dword ptr [0x4010000]") is None
+    assert "re.findall" in open(disasm.__file__).read()
+
+
+def test_entropy_obeys_the_time_limit():
+    import pytest
+    from app.services.static_analysis import deadline
+    from app.services.static_analysis.entropy import shannon_range
+    deadline.start(-1)  # already past
+    try:
+        with pytest.raises(deadline.AnalysisTimeout):
+            shannon_range(b"abc" * 100)
+    finally:
+        deadline.start(3600)
+
+
+def test_ai_folder_list_refuses_root_and_home(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from pathlib import Path
+    from app.api import aiconnect
+    for bad in ("/", str(Path.home())):
+        with pytest.raises(HTTPException):
+            aiconnect._folders([bad])

@@ -53,7 +53,11 @@ def _folders(extra: list[str] | None) -> list[str]:
         p = Path(f).expanduser()
         if not p.is_absolute() or not p.is_dir():
             raise HTTPException(400, f"Not an existing folder with a full path: {f}")
-        out.append(str(p.resolve()))
+        r = p.resolve()
+        home = Path.home().resolve()
+        if r == r.parent or r == home or r in home.parents:  # a drive root, the home folder or one of its parents gives the AI far too much
+            raise HTTPException(400, f"Too broad: {f}. Pick the folder that holds your samples.")
+        out.append(str(r))
     return list(dict.fromkeys(out))
 
 

@@ -18,7 +18,7 @@ from pathlib import Path
 MODEL_NAME = "EMBER2024_PE.model"
 MODEL_SHA256 = "4252027863492ac138785c8c18576f43dad77d00faddc14e8c0072e8db419f99"  # the file published by the EMBER2024 authors
 SOURCE = "EMBER2024 benchmark LightGBM classifier for PE files (pre-trained and public, not trained by MAMZO)"
-NOTE = ("An uncalibrated statistical estimate from header and content features, not a verdict and not proof. The 0.5 line is a convention. "
+NOTE = ("An uncalibrated statistical estimate from header and content features, not a verdict and not proof. The 0.90 and 0.50 cutoffs are chosen lines, not calibrated probabilities. "
         "Its error rates were measured by its authors on the EMBER2024 benchmark, not on your files, and it can be wrong in both directions "
         "(packed, .NET and overlay-heavy files are typical trouble). The model ages as malware changes. It is third-party code and data: only use a "
         "model file you downloaded yourself from the EMBER2024 authors.")
@@ -141,4 +141,4 @@ def score(data: bytes) -> dict:
     except Exception as e:  # noqa: BLE001 - a broken model or odd file must not stop the analysis
         return {"available": False, "reason": f"could not score this file ({type(e).__name__})"}
     return {"available": True, "malicious_probability": round(p, 4), "calibrated": False, "threshold": THRESHOLD,
-            "leans": "above the 0.5 line" if p >= THRESHOLD else "below the 0.5 line", "model": path.name, "source": SOURCE, "note": NOTE}
+            "leans": "in the Likely malicious range (0.90 or more)" if p >= 0.90 else "in the Suspicious range (0.50 to 0.90)" if p >= THRESHOLD else "below 0.50 (no strong sign)", "model": path.name, "source": SOURCE, "note": NOTE}

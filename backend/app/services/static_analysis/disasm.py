@@ -5,6 +5,8 @@ import-table slot are annotated with the imported function name.
 """
 from typing import Optional
 
+import re
+
 import capstone
 import pefile
 
@@ -55,9 +57,9 @@ def disassemble_entry(data: bytes, max_instructions: int = MAX_INSTRUCTIONS) -> 
             break
         note: Optional[str] = None
         if ins.mnemonic in ("call", "jmp"):
-            for slot, label in iat.items():
-                if f"0x{slot:x}" in ins.op_str:
-                    note = label
+            for m in re.findall(r"0x[0-9a-f]+", ins.op_str):  # compare whole numbers, not text (0x401000 is not inside 0x4010000)
+                note = iat.get(int(m, 16))
+                if note:
                     break
             if ins.mnemonic == "call" and note:
                 calls.append(note)

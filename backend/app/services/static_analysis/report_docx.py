@@ -156,7 +156,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     ml = st.get("ml") or {}
     doc.add_heading("Machine-learning estimate (separate from the rules)", 2)
     if ml.get("available"):
-        doc.add_paragraph(f"Raw model output (not a calibrated probability): {ml['malicious_probability']:.1%} ({ml['leans']} at the {ml['threshold']} line). "
+        doc.add_paragraph(f"Raw model output, 0 to 1 (not a calibrated probability): {ml['malicious_probability']} ({ml['leans']}). "
                           f"Model: {ml['model']}. {ml['source']}.")
         doc.add_paragraph(ml["note"])
     else:
