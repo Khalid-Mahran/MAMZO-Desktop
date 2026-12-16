@@ -104,8 +104,12 @@ pip install pyinstaller
 python packaging/build.py           # build the app for your OS into dist/
 ```
 
+This plain build has no Verdict or Risk score. For those, also install the model packages and download the published model
+(the CI steps in `.github/workflows/build.yml` do exactly this and check the file's SHA-256), then point `MAMZO_EMBER_MODEL`
+at it or put it in `packaging/models/`. On macOS the model also needs `brew install libomp`.
+
 Pushing a version tag such as `vX.Y.Z` makes GitHub Actions build the macOS, Windows and Linux apps,
-smoke-test each one and attach them to a release.
+smoke-test each one and attach them to a draft release (publish it after checking all platforms are there).
 
 ## Security notes
 

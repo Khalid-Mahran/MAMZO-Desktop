@@ -78,3 +78,5 @@ jobs:
         with:
           files: assets/*
           generate_release_notes: true
+          draft: true                    # a person publishes it after checking all platforms are attached
+          fail_on_unmatched_files: true
