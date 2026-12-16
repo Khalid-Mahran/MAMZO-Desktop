@@ -244,7 +244,7 @@ def test_analyze_puts_ml_in_the_result_and_the_word_report(monkeypatch, tmp_path
                                                          "leans": "below the 0.5 line", "model": "m", "source": "s", "note": "n"})
     st = pipeline.analyze("a", "x.exe", "pe", tiny_pe())
     assert st["ml"]["malicious_probability"] == 0.42 and st["risk"]["terms"]["ml_probability"] == 0.42 and st["risk"]["score"] is None
-    assert st["schema_version"] == 7
+    assert st["schema_version"] == 8
 
 
 def test_real_predict_reports_missing_package_and_bad_output(monkeypatch, tmp_path):
@@ -418,3 +418,28 @@ def test_packaged_app_scores_by_starting_itself_in_child_mode(monkeypatch, tmp_p
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert ml_ember._predict(model, b"MZ") == 0.91
     assert seen["cmd"][1:] == ["--ember-child", str(model)] and seen["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+
+
+def test_score_floor_is_exact_for_float_edge_values():
+    from app.services.static_analysis import rules
+
+    for p, want in ((0.29, 29), (0.57, 57), (0.58, 58), (0.9, 90), (0.8996, 89), (1.0, 100)):
+        assert rules.risk_terms([], {"available": True, "malicious_probability": p})["model_score_100"] == want
+
+
+def test_child_main_refuses_a_model_that_is_not_the_bundled_one(monkeypatch, tmp_path):
+    import sys
+
+    import pytest
+
+    from app.services.static_analysis import ml_ember
+
+    bundled = tmp_path / "models" / ml_ember.MODEL_NAME
+    bundled.parent.mkdir()
+    bundled.write_text("x")
+    other = tmp_path / "other.model"
+    other.write_text("x")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    with pytest.raises(SystemExit):
+        ml_ember.child_main(str(other))

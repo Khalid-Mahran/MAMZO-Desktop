@@ -5,6 +5,8 @@ behavior. No combined score is produced: the paper's weights (c1..c6) are not de
 documents we have, so we do not invent them. The verdict and the Risk score use the EMBER2024 estimate alone.
 """
 
+import math
+
 TECHNIQUES = {
     "T1055": "Process Injection",
     "T1622": "Debugger Evasion",
@@ -218,7 +220,7 @@ def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
                    "A low score does not mean the file is safe: packed, .NET and new malware can score low. This is a model score, not a probability and not proof."}
     return {
         "verdict": verdict,
-        "model_score_100": min(100, int(prob * 100)) if prob is not None else None,  # rounded down, so the score never reads above the line the label used
+        "model_score_100": min(100, math.floor(round(prob * 100, 6))) if prob is not None else None,  # rounded down, so the score never reads above the line the label used
         "score": None,
         "reason": "Rule results have no score; no combined score: the weights that would merge the ML term, heuristics and threat-intel are not defined. The verdict above uses the ML estimate alone",
         "terms": {

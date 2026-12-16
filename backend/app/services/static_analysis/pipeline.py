@@ -92,7 +92,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 def analyze(
