@@ -98,7 +98,7 @@ def test_file_outside_allowed_folder_is_refused(env):
     (outside / "secret.txt").write_bytes(b"top secret")
     (outside / "x.exe").write_bytes(tiny_pe())
     assert "outside the folders" in fails("analyze_file", {"path": str(outside / "x.exe")})
-    assert "outside the folders" in fails("analyze_file", {"path": "/etc/passwd"})
+    assert "outside the folders" in fails("analyze_file", {"path": str(Path(outside.anchor) / "etc" / "passwd")})
     # ../ traversal out of the allowed folder
     assert "outside the folders" in fails("analyze_file", {"path": str(allowed / ".." / "outside" / "x.exe")})
 

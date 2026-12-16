@@ -270,7 +270,7 @@ def test_real_predict_reports_missing_package_and_bad_output(monkeypatch, tmp_pa
             def kill(self): pass
         fake.t = timeout
         monkeypatch.setattr(subprocess, "Popen", P)
-        monkeypatch.setattr(ml_ember.os, "killpg", lambda *a: None)
+        monkeypatch.setattr(ml_ember.os, "killpg", lambda *a: None, raising=False)  # does not exist on Windows
     fake(1, err=b"ModuleNotFoundError: No module named 'thrember'")
     assert "thrember" in ml_ember.score(b"MZ")["reason"]
     fake(0, out=b'{"p": NaN}')
