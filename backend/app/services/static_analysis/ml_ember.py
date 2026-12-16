@@ -8,11 +8,14 @@ Scoring runs in a separate process with a time limit (and a memory limit where t
 hostile file with native code. The result is reported next to the rule hits and is never merged into one score:
 the paper's weights are not defined.
 """
+import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 MODEL_NAME = "EMBER2024_PE.model"
@@ -41,12 +44,16 @@ try:  # limits first, before any native code reads the hostile file (POSIX; each
             pass
 except Exception:
     pass
+import hashlib
 import lightgbm as lgb
 import thrember
 data = sys.stdin.buffer.read()
-booster = lgb.Booster(model_file=sys.argv[1])
+raw = open(sys.argv[1], "rb").read()
+if hashlib.sha256(raw).hexdigest() != %r:
+    raise SystemExit("model file is not the published EMBER2024 file")
+booster = lgb.Booster(model_str=raw.decode("utf-8"))
 print(json.dumps({"p": float(thrember.predict_sample(booster, data))}))
-""" % (MEMORY_LIMIT, TIMEOUT_SECONDS * 8)
+""" % (MEMORY_LIMIT, TIMEOUT_SECONDS * 8, MODEL_SHA256)
 
 _ENV_KEEP = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "TMPDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LD_LIBRARY_PATH",
              "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "VIRTUAL_ENV", "CONDA_PREFIX"}
@@ -85,10 +92,34 @@ def child_main(model_file: str) -> None:
     import thrember
     with open(0, "rb", closefd=False) as fin:
         data = fin.read()
-    booster = lgb.Booster(model_file=model_file)
+    raw = open(model_file, "rb").read()
+    if hashlib.sha256(raw).hexdigest() != MODEL_SHA256:  # hash and load the same bytes, so the file cannot be swapped in between
+        raise SystemExit("model file is not the published EMBER2024 file")
+    booster = lgb.Booster(model_str=raw.decode("utf-8"))
     with open(1, "w", closefd=False) as fout:
         fout.write(json.dumps({"p": float(thrember.predict_sample(booster, data))}) + "\n")
         fout.flush()
+
+
+_SLOTS = threading.Semaphore(2)  # at most two scoring processes at once
+_HASHES: dict = {}
+
+
+def _hash_matches(path: Path) -> bool:
+    """True only for the exact file the EMBER2024 authors published. Cached by size and modification time."""
+    try:
+        st = path.stat()
+        key = (str(path), st.st_size, st.st_mtime_ns)
+        if key not in _HASHES:
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            _HASHES.clear()
+            _HASHES[key] = h.hexdigest() == MODEL_SHA256
+        return _HASHES[key]
+    except OSError:
+        return False
 
 
 class PackageMissing(ImportError):
@@ -98,24 +129,43 @@ class PackageMissing(ImportError):
 def _predict(path: Path, data: bytes) -> float:
     """Raises PackageMissing, TimeoutError or RuntimeError. Replaced in tests."""
     env = {k: v for k, v in os.environ.items() if k in _ENV_KEEP}
-    if getattr(sys, "frozen", False):  # the packaged app starts itself again in scoring mode (see child_main and desktop/launcher.py)
+    if getattr(sys, "frozen", False):
+        for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "VIRTUAL_ENV", "CONDA_PREFIX"):  # the bundle brings its own libraries
+            env.pop(k, None)  # the packaged app starts itself again in scoring mode (see child_main and desktop/launcher.py)
         cmd = [sys.executable, "--ember-child", str(path)]
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     else:
         cmd = [sys.executable, "-E", "-c", _CHILD, str(path)]
+    posix = os.name == "posix"
     try:
-        with tempfile.TemporaryDirectory() as cwd:  # a fresh, empty working folder: nothing next to the sample or the app can be imported
-            r = subprocess.run(cmd, input=data, capture_output=True, timeout=TIMEOUT_SECONDS,
-                               cwd=cwd, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except subprocess.TimeoutExpired as e:
-        raise TimeoutError from e
+        with _SLOTS, tempfile.TemporaryDirectory() as cwd:  # a fresh, empty working folder: nothing next to the sample or the app can be imported
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=posix)
+            try:
+                out, err = proc.communicate(input=data, timeout=TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired as e:
+                try:
+                    if posix:
+                        os.killpg(proc.pid, 9)  # the child and anything it started
+                    else:
+                        proc.kill()
+                except OSError:
+                    pass
+                proc.communicate()
+                raise TimeoutError from e
+    except TimeoutError:
+        raise
+    r = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
     if r.returncode != 0:
         err = r.stderr[-4000:].decode("utf-8", "replace")
         if "ModuleNotFoundError" in err:
             raise PackageMissing(err.rsplit("No module named", 1)[-1].strip().strip("'\"")[:40] or "thrember or lightgbm")
         raise RuntimeError("scoring process failed")
     try:
-        p = float(json.loads(r.stdout[-4000:].decode("utf-8", "replace").strip().splitlines()[-1])["p"])
+        raw_p = json.loads(r.stdout[-4000:].decode("utf-8", "replace").strip().splitlines()[-1])["p"]
+        if type(raw_p) not in (int, float):  # true or "0.95" must not pass as a number
+            raise TypeError("not a number")
+        p = float(raw_p)
     except (ValueError, KeyError, IndexError, TypeError) as e:
         raise RuntimeError("unreadable scoring output") from e
     if not 0.0 <= p <= 1.0:  # also rejects NaN
@@ -132,6 +182,8 @@ def score(data: bytes) -> dict:
         return {"available": False, "reason": f"model file not found (put {MODEL_NAME} in the models folder or set MAMZO_EMBER_MODEL)"}
     if len(data) > MAX_BYTES:
         return {"available": False, "reason": "file larger than 50 MB is not scored"}
+    if not _hash_matches(path):
+        return {"available": False, "reason": f"{path.name} is not the file the EMBER2024 authors published (its SHA-256 differs), so it is not used"}
     try:
         p = _predict(path, data)
     except ImportError as e:
@@ -140,5 +192,5 @@ def score(data: bytes) -> dict:
         return {"available": False, "reason": f"scoring stopped after {TIMEOUT_SECONDS} seconds"}
     except Exception as e:  # noqa: BLE001 - a broken model or odd file must not stop the analysis
         return {"available": False, "reason": f"could not score this file ({type(e).__name__})"}
-    return {"available": True, "malicious_probability": round(p, 4), "calibrated": False, "threshold": THRESHOLD,
-            "leans": "in the Likely malicious range (0.90 or more)" if p >= 0.90 else "in the Suspicious range (0.50 to 0.90)" if p >= THRESHOLD else "below 0.50 (no strong sign)", "model": path.name, "source": SOURCE, "note": NOTE}
+    return {"available": True, "malicious_probability": math.floor(p * 10000) / 10000, "calibrated": False, "threshold": THRESHOLD,
+            "leans": "in the Likely malicious range (0.90 or more)" if p >= 0.90 else "in the Suspicious range (0.50 to 0.90)" if p >= THRESHOLD else "below 0.50 (no strong sign; this does not mean safe)", "model": path.name, "source": SOURCE, "note": NOTE}

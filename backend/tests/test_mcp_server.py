@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import zipfile
+from pathlib import Path
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:1/0")
@@ -203,3 +204,31 @@ def test_mcp_output_is_defanged_and_paging_is_uniform():
     assert "https://" not in body and "http://" not in body and "`" not in body and "end_of_data" in out
     short = m._page({"a": list(range(50))}, 100, 100)
     assert short["a"] == []  # offset past the end: nothing, not the whole list again
+
+
+def test_allowed_folder_entries_must_be_real_absolute_folders(monkeypatch, tmp_path):
+    good = tmp_path / "ok"
+    good.mkdir()
+    monkeypatch.setenv("MAMZO_MCP_DIRS", os.pathsep.join([str(good), "relative_dir", ".", "/", str(Path.home()), str(tmp_path / "missing")]))
+    monkeypatch.chdir(tmp_path)
+    dirs = mcp_server.allowed_dirs()
+    assert dirs == [good.resolve()]
+    assert not (tmp_path / "relative_dir").exists() and not (tmp_path / "missing").exists()  # nothing is created for user entries
+
+
+def test_links_and_relative_paths_are_refused(monkeypatch, tmp_path):
+    ToolError = mcp_server.ToolError
+    allowed = tmp_path / "a"; outside = tmp_path / "b"
+    allowed.mkdir(); outside.mkdir()
+    secret = outside / "x.exe"; secret.write_bytes(b"MZ")
+    monkeypatch.setenv("MAMZO_MCP_DIRS", str(allowed))
+    os.link(secret, allowed / "hard.exe")
+    with pytest.raises(ToolError):
+        with mcp_server._open_checked(allowed / "hard.exe"):
+            pass
+    os.symlink(secret, allowed / "soft.exe")
+    with pytest.raises(ToolError):
+        with mcp_server._open_checked(allowed / "soft.exe"):  # not resolved first, as in a swap right after the check
+            pass
+    with pytest.raises(ToolError):
+        mcp_server.resolve_sample("rel/x.exe")

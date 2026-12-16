@@ -182,6 +182,9 @@ def test_ml_is_optional_and_never_breaks_the_analysis(tmp_path, monkeypatch):
     model.write_bytes(b"x")
     monkeypatch.setenv("MAMZO_EMBER_MODEL", str(model))
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: 0.91234)
+    refused = ml_ember.score(b"MZ")  # a file that is not the published model is never used
+    assert refused["available"] is False and "not the file the EMBER2024 authors published" in refused["reason"]
+    monkeypatch.setattr(ml_ember, "_hash_matches", lambda path: True)
     ok = ml_ember.score(b"MZ")
     assert ok["available"] and ok["malicious_probability"] == 0.9123 and ok["leans"] == "in the Likely malicious range (0.90 or more)" and ok["calibrated"] is False
     monkeypatch.setattr(ml_ember, "_predict", lambda path, data: (_ for _ in ()).throw(ValueError("bad")))
@@ -251,20 +254,37 @@ def test_real_predict_reports_missing_package_and_bad_output(monkeypatch, tmp_pa
     from app.services.static_analysis import ml_ember
     model = tmp_path / "m.model"; model.write_bytes(b"x")
     monkeypatch.setenv("MAMZO_EMBER_MODEL", str(model))
+    monkeypatch.setattr(ml_ember, "_hash_matches", lambda path: True)
     import subprocess
 
-    class R:  # a fake finished child process
-        def __init__(self, code, out=b"", err=b""):
-            self.returncode, self.stdout, self.stderr = code, out, err
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R(1, err=b"ModuleNotFoundError: No module named 'thrember'"))
+    def fake(code, out=b"", err=b"", timeout=False):
+        class P:  # a fake child process
+            pid = 1
+            returncode = code
+            def __init__(self, *a, **k): pass
+            def communicate(self, input=None, timeout=None):
+                if timeout is not None and fake.t:
+                    fake.t = False
+                    raise subprocess.TimeoutExpired("x", 1)
+                return out, err
+            def kill(self): pass
+        fake.t = timeout
+        monkeypatch.setattr(subprocess, "Popen", P)
+        monkeypatch.setattr(ml_ember.os, "killpg", lambda *a: None)
+    fake(1, err=b"ModuleNotFoundError: No module named 'thrember'")
     assert "thrember" in ml_ember.score(b"MZ")["reason"]
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R(0, out=b'{"p": NaN}'))
+    fake(0, out=b'{"p": NaN}')
     assert ml_ember.score(b"MZ")["available"] is False
-    monkeypatch.setattr(subprocess, "run", lambda *a, **k: R(0, out=b'{"p": 0.25}'))
+    fake(0, out=b'{"p": true}')
+    assert ml_ember.score(b"MZ")["available"] is False
+    fake(0, out=b'{"p": "0.95"}')
+    assert ml_ember.score(b"MZ")["available"] is False
+    fake(0, out=b'{"p": 0.25}')
     assert ml_ember.score(b"MZ")["malicious_probability"] == 0.25
-    def boom(*a, **k):
-        raise subprocess.TimeoutExpired("x", 1)
-    monkeypatch.setattr(subprocess, "run", boom)
+    fake(0, out=b'{"p": 0.89996}')  # below 0.90: it must not be rounded up into Likely malicious
+    r = ml_ember.score(b"MZ")
+    assert r["malicious_probability"] == 0.8999 and "Suspicious" in r["leans"]
+    fake(0, timeout=True)
     assert ml_ember.score(b"MZ")["available"] is False
 
 
@@ -410,14 +430,19 @@ def test_packaged_app_scores_by_starting_itself_in_child_mode(monkeypatch, tmp_p
     model.write_text("x")
     seen = {}
 
-    def fake_run(cmd, **kw):
-        seen["cmd"], seen["env"] = cmd, kw["env"]
-        return subprocess.CompletedProcess(cmd, 0, stdout=b'{"p": 0.91}\n', stderr=b"")
+    class FakePopen:
+        pid = 1
+        returncode = 0
+        def __init__(self, cmd, **kw):
+            seen["cmd"], seen["env"] = cmd, kw["env"]
+        def communicate(self, input=None, timeout=None):
+            return b'{"p": 0.91}\n', b""
 
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", "/tmp/evil")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", FakePopen)
     assert ml_ember._predict(model, b"MZ") == 0.91
-    assert seen["cmd"][1:] == ["--ember-child", str(model)] and seen["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert seen["cmd"][1:] == ["--ember-child", str(model)] and seen["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1" and "DYLD_LIBRARY_PATH" not in seen["env"]
 
 
 def test_score_floor_is_exact_for_float_edge_values():
