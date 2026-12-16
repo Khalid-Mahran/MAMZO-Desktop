@@ -21,7 +21,7 @@ function svg(tag, attrs, text) {
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const fmtBytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB");
 
-let DISASM = {}, DIS_MEMBER = null, DATA = null, REPORT_MD = null, ACTIVE = "Overview";
+let DISASM = Object.create(null), DIS_MEMBER = null, DATA = null, REPORT_MD = null, ACTIVE = "Overview";
 
 function status(msg, err) {
   const s = $("status");
@@ -111,7 +111,7 @@ async function openAnalysis(id, name, opts) {
   const data = await r.json();
   const m = await fetch(`/api/reports/${id}?format=markdown`);
   snapshot();
-  SESSIONS.push({ name: (name || data.filename).slice(0, 28), id, DATA: data, REPORT_MD: m.ok ? await m.text() : "", ACTIVE: "Overview", DISASM: {}, DIS_MEMBER: null, SIM: null, COMPARE: null, VT: null, HA: null });
+  SESSIONS.push({ name: (name || data.filename).slice(0, 28), id, DATA: data, REPORT_MD: m.ok ? await m.text() : "", ACTIVE: "Overview", DISASM: Object.create(null), DIS_MEMBER: null, SIM: null, COMPARE: null, VT: null, HA: null });
   status("");
   if (!noShow) show(SESSIONS.length - 1);
   return SESSIONS.length - 1;
@@ -147,15 +147,15 @@ async function analyzeMany(fileList) {
     try {
       const meta = await upload(f, pw);
       const idx = await openAnalysis(meta.analysis_id, f.name, { quiet: true, noShow: true });
-      rows.push({ name: f.name, idx, err: null });
+      rows.push({ name: f.name, sid: idx == null ? null : SESSIONS[idx].id, err: null });
     } catch (e) {
-      rows.push({ name: f.name, idx: null, err: e.message });
+      rows.push({ name: f.name, sid: null, err: e.message });
     }
   }
   status(files.length < fileList.length ? `Only the first ${BATCH_MAX} files were analyzed.` : "");
   drawBatch(rows);
-  const first = rows.find((r) => r.idx != null);
-  if (first) show(first.idx);
+  const first = rows.find((r) => rowIdx(r) >= 0);
+  if (first) show(rowIdx(first));
 }
 
 const SIG_TEXT = {
@@ -166,9 +166,12 @@ const SIG_TEXT = {
 };
 const sigShort = (sg) => !sg ? "n/a" : !sg.present ? "none" : ({ valid_for_this_file: "fits file", file_modified_after_signing: "MODIFIED after signing", signature_broken: "broken" }[sg.verification && sg.verification.integrity] || "present, unchecked");
 
+// Rows remember the analysis id, not a tab number: tabs can be closed and renumbered after the batch.
+const rowIdx = (r) => (r.sid == null ? -1 : SESSIONS.findIndex((t) => t.id === r.sid));
+
 function batchRow(r) {
-  if (r.idx == null) return [r.name, "refused", "", "", "", "", "", "", r.err || "failed"];
-  const d = SESSIONS[r.idx].DATA, hits = d.risk.terms.heuristic_hits;
+  if (rowIdx(r) < 0) return [r.name, "refused", "", "", "", "", "", "", r.err || "failed"];
+  const d = SESSIONS[rowIdx(r)].DATA, hits = d.risk.terms.heuristic_hits;
   const pk = [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
   const sg = d.structure && d.structure.signature;
   return [r.name, d.triage.file_type.format, d.triage.hashes.sha256.slice(0, 16), fmtBytes(d.triage.size_bytes), String(d.graph.nodes.length),
@@ -180,11 +183,11 @@ function drawBatch(rows) {
   const data = rows.map(batchRow);
   const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", ""];
   const csv = [head.slice(0, 8).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
-  const view = data.map((r, i) => r.map((c, j) => (j === 8 ? (rows[i].idx != null ? h("button", { class: "ghost", onclick: () => show(rows[i].idx) }, "Open") : c) : c)));
+  const view = data.map((r, i) => r.map((c, j) => (j === 8 ? (rowIdx(rows[i]) >= 0 ? h("button", { class: "ghost", onclick: () => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else status("That analysis tab was closed.", true); } }, "Open") : c) : c)));
   box.hidden = false;
   box.replaceChildren(h("h3", {}, `Batch results (${rows.length} files)`),
     h("div", { class: "row" }, saver("mamzo_batch.csv", csv),
-      ...(rows.some((r) => r.idx != null) ? [h("button", { class: "ghost", onclick: () => saveDocx("/api/reports/experiment?ids=" + rows.filter((r) => r.idx != null).map((r) => SESSIONS[r.idx].id).join(",").slice(0, 8000),
+      ...(rows.some((r) => rowIdx(r) >= 0) ? [h("button", { class: "ghost", onclick: () => saveDocx("/api/reports/experiment?ids=" + rows.filter((r) => rowIdx(r) >= 0).map((r) => SESSIONS[rowIdx(r)].id).slice(0, 200).join(","),
         "mamzo_experiment.docx", "Building the experiment report…") }, "Experiment report (.docx)")] : []),
       h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Hide")),
     table(head, view),
@@ -200,8 +203,10 @@ function render() {
   p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Report }[ACTIVE]());
 }
 
+// A lookup counts only when every engine count is a real number (a missing field must not read as "nothing flagged").
+const vtOk = (s) => !!s && ["malicious", "suspicious", "harmless", "undetected"].every((k) => Number.isFinite(s[k]));
 function kv(pairs) {
-  return h("div", { class: "kv" }, pairs.flatMap(([k, v]) => [h("div", {}, k), h("div", { class: "mono" }, v ?? "not determined")]));
+  return h("div", { class: "kv" }, pairs.flatMap(([k, v]) => [h("div", {}, k), h("div", { class: "mono" }, Array.isArray(v) ? (v.join(", ") || "none") : (v ?? "not determined"))]));
 }
 function table(head, rows) {
   return h("table", {}, h("tr", {}, head.map((c) => h("th", {}, c))), rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))));
@@ -250,7 +255,15 @@ function Similar() {
   SIM.matches.forEach((m) => out.push(h("h3", {}, `${m.filename || "unknown"} (${(m.analyzed_at || "").slice(0, 10)})`),
     h("ul", {}, m.reasons.map((r) => h("li", {}, r.detail))),
     h("div", { class: "row" },
-      h("button", { class: "ghost", onclick: async () => { COMPARE = { with: m.filename, ...(await (await fetch(`/api/compare/${id}/${m.analysis_id}`)).json()) }; SESSIONS[CUR].COMPARE = COMPARE; render(); } }, "Compare details"),
+      h("button", { class: "ghost", onclick: async () => {
+        const mine = SESSIONS[CUR];  // the tab that asked: the answer belongs to it even if the user has switched tabs since
+        try {
+          const r = await fetch(`/api/compare/${id}/${m.analysis_id}`);
+          if (!r.ok) return status(`Compare failed: ${await detail(r)}`, true);
+          mine.COMPARE = { with: m.filename, ...(await r.json()) };
+          if (SESSIONS[CUR] === mine) { COMPARE = mine.COMPARE; render(); }
+        } catch { status("Compare failed: request did not complete.", true); }
+      } }, "Compare details"),
       h("button", { class: "ghost", onclick: () => openAnalysis(m.analysis_id, m.filename) }, "Open it"))));
   if (COMPARE) {
     out.push(h("h3", {}, `Comparison with ${COMPARE.with || "earlier analysis"}`),
@@ -416,7 +429,7 @@ const RING_COLOR = { bad: "#ff5470", warn: "#ff9a3c", ok: "#4cd7a0" };
 // Outside evidence for one file: the worst of whatever VirusTotal / Hybrid Analysis answered. Counts are shown, no score is invented.
 function ringOf(on) {
   const marks = [];
-  if (on && on.vt && on.vt.state === "found") marks.push(on.vt.stats.malicious > 0 ? "bad" : on.vt.stats.suspicious > 0 ? "warn" : "ok");
+  if (on && on.vt && on.vt.state === "found" && vtOk(on.vt.stats)) marks.push(on.vt.stats.malicious > 0 ? "bad" : on.vt.stats.suspicious > 0 ? "warn" : "ok");
   if (on && on.ha && on.ha.state === "found") marks.push(on.ha.verdict === "malicious" ? "bad" : on.ha.verdict === "suspicious" ? "warn" : "ok");
   return ["bad", "warn", "ok"].find((m) => marks.includes(m)) || null;
 }
@@ -436,7 +449,7 @@ function rerenderKeepScroll() {
 function Graph() {
   const g = DATA.graph;
   const mine = SESSIONS[CUR];
-  mine.SEL = mine.SEL || null; mine.NODE = mine.NODE || {}; mine.NODEON = mine.NODEON || {};
+  mine.SEL = mine.SEL || null; mine.NODE = mine.NODE || Object.create(null); mine.NODEON = mine.NODEON || Object.create(null);
   const pick = (id) => { mine.SEL = mine.SEL === id ? null : id; if (SESSIONS[CUR] === mine) rerenderKeepScroll(); };
   // Tree layout: a node sits level with its children, so every edge stays short and nothing crosses.
   const ids = new Set(g.nodes.map((n) => n.id));
@@ -561,7 +574,7 @@ function NodePanel(mine, n, g) {
     } }, r && r.state !== "loading" ? `Check ${title} again` : `Check ${title}`);
     let line = "";
     if (r && r.state === "loading") line = "asking…";
-    else if (r && r.state === "found") line = slot === "vt" ? `${r.stats.malicious} malicious, ${r.stats.suspicious} suspicious, ${r.stats.harmless + r.stats.undetected} harmless or undetected` : `verdict ${r.verdict || "not given"}, threat score ${r.threat_score == null ? "not given" : r.threat_score}`;
+    else if (r && r.state === "found") line = slot === "vt" ? (!vtOk(r.stats) ? "VirusTotal gave an incomplete answer" : `${r.stats.malicious} malicious, ${r.stats.suspicious} suspicious, ${r.stats.harmless + r.stats.undetected} harmless or undetected`) : `verdict ${r.verdict || "not given"}, threat score ${r.threat_score == null ? "not given" : r.threat_score}`;
     else if (r) line = r.message || r.state;
     out.push(h("div", { class: "row" }, btn, h("span", { class: "note" }, line)));
   });
@@ -622,6 +635,7 @@ function VirusTotal() {
   if (!VT) return [...head, h("div", { class: "row" }, h("button", { onclick: run }, "Check on VirusTotal"))];
   if (VT.state === "loading") return [...head, h("div", { class: "note" }, "Asking VirusTotal…")];
   const again = h("div", { class: "row" }, h("button", { class: "ghost", onclick: run }, "Check again"));
+  if (VT.state === "found" && !vtOk(VT.stats)) return [...head, h("div", { class: "warn" }, "VirusTotal knows this file but gave an incomplete answer, so no result is shown."), again];
   if (VT.state === "found") {
     const s = VT.stats, total = s.malicious + s.suspicious + s.harmless + s.undetected;
     return [...head, h("h3", {}, "Result"),
@@ -707,7 +721,12 @@ window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
 async function showHistory() {
-  const rows = await (await fetch("/api/history")).json();
+  let rows;
+  try {
+    const r = await fetch("/api/history");
+    if (!r.ok) return status(`Could not load history: ${await detail(r)}`, true);
+    rows = await r.json();
+  } catch { return status("Could not load history: request did not complete.", true); }
   const box = $("history");
   box.hidden = !box.hidden;
   if (box.hidden) return;
@@ -718,14 +737,22 @@ $("hist").addEventListener("click", showHistory);
 const mem = $("mem");
 fetch("/api/settings").then((r) => r.json()).then((j) => { mem.checked = j.history_enabled; });
 mem.addEventListener("change", async () => {
-  await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history_enabled: mem.checked }) });
+  try {
+    const r = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history_enabled: mem.checked }) });
+    if (!r.ok) throw new Error(await detail(r));
+  } catch (e) { mem.checked = !mem.checked; return status(`The setting was not saved: ${e.message || "request failed"}`, true); }
   status(mem.checked ? "Remembering analyses on this computer." : "History is off: new analyses are not remembered and not compared.");
   setTimeout(() => status(""), 3000);
   SIM = null;
   if (ACTIVE === "Similar") render();
 });
 $("forget").addEventListener("click", async () => {
-  const r = await (await fetch("/api/history/memory", { method: "DELETE" })).json();
+  let r;
+  try {
+    const resp = await fetch("/api/history/memory", { method: "DELETE" });
+    if (!resp.ok) return status(`Could not forget: ${await detail(resp)}`, true);
+    r = await resp.json();
+  } catch { return status("Could not forget: request did not complete.", true); }
   status(`Forgot ${r.cleared} remembered fingerprint(s). Analyses and reports are kept.`);
   setTimeout(() => status(""), 4000);
   SIM = null;
