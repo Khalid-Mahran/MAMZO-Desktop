@@ -933,7 +933,7 @@ async function toggleAI() {
   box.replaceChildren(
     h("h2", { class: "mh" }, "Connect an AI (MCP)"),
     h("p", {}, "MAMZO has no chat of its own. An AI client that supports MCP (Claude Desktop, Claude Code, others) starts MAMZO in the background and calls its tools to analyze files and read the results. The AI has its own account; MAMZO needs no AI key. Samples are never executed, and the AI can only read the folder below."),
-    info.problem ? h("div", { class: "note" }, info.problem) : null,
+    ...(info.problem ? [h("div", { class: "note" }, info.problem)] : []),
     h("p", {}, "Folder the AI may read (put samples here): ", h("code", {}, info.samples_folder)),
     status, add, msg,
     h("h3", {}, "Or set it up by hand"),
