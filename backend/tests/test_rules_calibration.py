@@ -468,3 +468,13 @@ def test_ai_connect_adds_mamzo_to_claude_desktop_config_with_a_backup(monkeypatc
     assert c.post("/api/ai/claude-desktop", json={"folders": []}).status_code == 400
     assert cfg.read_text() == "{not json"
     assert c.post("/api/ai/claude-desktop", json={"folders": ["relative/path"]}).status_code == 400
+
+
+def test_model_info_endpoint_reports_missing_model(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services.static_analysis import ml_ember
+    monkeypatch.setattr(ml_ember, "model_path", lambda: None)
+    j = TestClient(app).get("/api/model/info").json()
+    assert j["exists"] is False and j["ready"] is False and j["name"] == "EMBER2024_PE.model"
+    assert len(j["expected_sha256"]) == 64

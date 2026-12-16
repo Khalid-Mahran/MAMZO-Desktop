@@ -4,7 +4,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import aiconnect, analysis, files, health, history, intel
+from app.api import aiconnect, analysis, files, health, history, intel, modelinfo
 
 _desktop = bool(os.environ.get("MAMZO_SETTINGS"))
 app = FastAPI(
@@ -66,3 +66,4 @@ app.include_router(analysis.router, prefix="/api", tags=["analysis"])
 app.include_router(history.router, prefix="/api", tags=["history"])
 app.include_router(intel.router, prefix="/api", tags=["online"])
 app.include_router(aiconnect.router, prefix="/api", tags=["ai"])
+app.include_router(modelinfo.router, prefix="/api", tags=["model"])

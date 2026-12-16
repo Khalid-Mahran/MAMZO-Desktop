@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 MODEL_NAME = "EMBER2024_PE.model"
+MODEL_SHA256 = "4252027863492ac138785c8c18576f43dad77d00faddc14e8c0072e8db419f99"  # the file published by the EMBER2024 authors
 SOURCE = "EMBER2024 benchmark LightGBM classifier for PE files (pre-trained and public, not trained by MAMZO)"
 NOTE = ("An uncalibrated statistical estimate from header and content features, not a verdict and not proof. The 0.5 line is a convention. "
         "Its error rates were measured by its authors on the EMBER2024 benchmark, not on your files, and it can be wrong in both directions "

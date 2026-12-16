@@ -945,5 +945,40 @@ async function toggleAI() {
   );
 }
 $("aibtn").addEventListener("click", toggleAI);
+
+// ---- Model: facts about the bundled ML model ----
+async function toggleModel() {
+  const box = $("model");
+  box.hidden = !box.hidden;
+  if (box.hidden) return;
+  box.replaceChildren(h("div", { class: "note" }, "Checking the model file..."));
+  let m;
+  try {
+    const r = await fetch("/api/model/info");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    m = await r.json();
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "note" }, "Could not load: " + e.message));
+    return;
+  }
+  const row = (k, v) => h("tr", {}, h("td", {}, k), h("td", {}, h("code", {}, String(v))));
+  const state = m.ready ? "Ready: the model is the published file and can run."
+    : !m.exists ? "Not available: the model file was not found, so files get no verdict."
+    : m.sha256_matches === false ? "Not used: the file is not the one the EMBER2024 authors published (hash differs)."
+    : "Not available: the packages lightgbm or thrember are missing.";
+  box.replaceChildren(
+    h("h2", { class: "mh" }, "ML model behind the verdict"),
+    h("p", {}, state),
+    h("p", {}, m.source + ". MAMZO did not train or change it."),
+    h("table", {},
+      row("File", m.name), row("Location", m.path || "not set"),
+      row("Size (bytes)", m.size_bytes ?? "-"), row("SHA-256", m.sha256 || "-"),
+      row("Published SHA-256", m.expected_sha256), row("Hash matches", m.sha256_matches),
+      row("Packaged app", m.packaged), row("lightgbm / thrember", m.libraries.lightgbm + " / " + m.libraries.thrember),
+      row("Likely malicious from", m.malicious_at), row("Suspicious from", m.suspicious_at)),
+    h("div", { class: "note" }, m.note),
+  );
+}
+$("modelbtn").addEventListener("click", toggleModel);
 refreshNet();
 setInterval(refreshNet, 30000);
