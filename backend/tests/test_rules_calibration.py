@@ -369,3 +369,13 @@ def test_yara_for_a_non_pe_member_has_no_mz_or_pe_conditions():
     r = yara_gen._rule({"name": "cfg.txt", "sha256": "2" * 64, "import_indicators": [], "is_pe": False,
                         "iocs": {"urls": ["http://evil.example.ru/gate.php"], "registry_keys": [], "file_paths": []}})
     assert r and "0x5A4D" not in r and 'import "pe"' not in r and "pe.imports" not in r
+
+
+def test_user_manual_ships_with_the_ui_and_covers_the_ai_setup():
+    from pathlib import Path
+
+    ui = Path(__file__).resolve().parents[2] / "desktop" / "ui"
+    text = (ui / "manual.md").read_text(encoding="utf-8")
+    for needle in ("## 1. Install", "## 4. Get the API keys", "MAMZO_MCP_DIRS", "claude mcp add", "virustotal.com/gui/my-apikey", "hybrid-analysis.com"):
+        assert needle in text
+    assert 'id="manualbtn"' in (ui / "index.html").read_text(encoding="utf-8")

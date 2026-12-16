@@ -818,5 +818,76 @@ function drawServices() {
   box.replaceChildren(...parts);
 }
 $("svc").addEventListener("click", () => openServices());
+
+// ---- User manual: manual.md rendered with a small safe renderer (text nodes only, no innerHTML) ----
+function mdInline(text) {
+  const out = [];
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|https?:\/\/[^\s)]+)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const t = m[0];
+    if (t.startsWith("**")) out.push(h("b", {}, t.slice(2, -2)));
+    else if (t.startsWith("`")) out.push(h("code", {}, t.slice(1, -1)));
+    else out.push(h("a", { href: t, target: "_blank", rel: "noopener noreferrer" }, t));
+    last = m.index + t.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function mdRender(src) {
+  const lines = src.replace(/\r/g, "").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const ln = lines[i];
+    if (!ln.trim()) { i++; continue; }
+    if (ln.startsWith("```")) {
+      const code = [];
+      i++;
+      while (i < lines.length && !lines[i].startsWith("```")) code.push(lines[i++]);
+      i++;
+      out.push(h("pre", {}, code.join("\n")));
+    } else if (/^#{1,3} /.test(ln)) {
+      const lvl = ln.match(/^#+/)[0].length;
+      out.push(h("h" + (lvl + 1), { class: "mh" }, mdInline(ln.replace(/^#+ /, ""))));
+      i++;
+    } else if (ln.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) rows.push(lines[i++]);
+      const cells = (r) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = cells(rows[0]);
+      const body = rows.slice(2).map(cells);
+      out.push(h("table", { class: "mtable" }, h("tr", {}, head.map((c) => h("th", {}, mdInline(c)))), body.map((r) => h("tr", {}, r.map((c) => h("td", {}, mdInline(c)))))));
+    } else if (/^(- |\d+\. )/.test(ln)) {
+      const ordered = /^\d+\. /.test(ln);
+      const items = [];
+      while (i < lines.length && /^(- |\d+\. )/.test(lines[i])) items.push(lines[i++].replace(/^(- |\d+\. )/, ""));
+      out.push(h(ordered ? "ol" : "ul", {}, items.map((t) => h("li", {}, mdInline(t)))));
+    } else {
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !/^(```|#{1,3} |\||- |\d+\. )/.test(lines[i])) para.push(lines[i++]);
+      out.push(h("p", {}, mdInline(para.join(" "))));
+    }
+  }
+  return out;
+}
+
+let MANUAL_LOADED = false;
+async function toggleManual() {
+  const box = $("manual");
+  box.hidden = !box.hidden;
+  if (box.hidden || MANUAL_LOADED) return;
+  try {
+    const r = await fetch("manual.md");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    box.replaceChildren(...mdRender(await r.text()));
+    MANUAL_LOADED = true;
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "note" }, "The manual could not be loaded: " + e.message));
+  }
+}
+$("manualbtn").addEventListener("click", toggleManual);
 refreshNet();
 setInterval(refreshNet, 30000);

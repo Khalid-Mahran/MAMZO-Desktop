@@ -1,0 +1,216 @@
+# MAMZO User Manual
+
+MAMZO (Multi-Artifact Malware Zone Observer) is a static malware triage tool for Windows executables (.exe, .dll) and ZIP archives. It reads a file as bytes and shows its structure, imports, strings, indicators, disassembly, ATT&CK hints, a YARA draft and a report. Everything runs on your own computer. **A sample is never executed.**
+
+It gives evidence, not a verdict: there is no "malware / clean" score. Every finding is an indicator for you to check.
+
+## 1. Install
+
+Download the file for your system from the Releases page: https://github.com/Khalid-Mahran/MAMZO-Desktop/releases/latest (use the files under Assets, not "Source code").
+
+| System | File | How to open |
+|---|---|---|
+| macOS, Apple silicon | MAMZO-macOS-arm64.zip | Unzip, right-click MAMZO.app, choose Open, press Open |
+| macOS, Intel | MAMZO-macOS-x86_64.zip | Same as above |
+| Windows 10 or 11 | MAMZO-Windows.zip | Extract all, run MAMZO\MAMZO.exe. SmartScreen: More info, then Run anyway |
+| Linux x86-64 (Kali, Ubuntu) | MAMZO-Linux.tar.gz | tar xzf MAMZO-Linux.tar.gz then ./MAMZO/MAMZO. It opens in your browser |
+
+On a Mac, Apple menu, About This Mac: a chip named Apple M needs arm64, Intel needs x86_64. The apps are not code-signed, so macOS and Windows warn you the first time. If macOS still blocks it: System Settings, Privacy and Security, Open Anyway.
+
+On Linux keep the terminal open while you work; closing it stops MAMZO. Antivirus may delete a real malware sample as soon as you download it: keep samples in a password ZIP or work inside an isolated VM.
+
+### Run from source (needed for the optional ML estimate)
+
+Needs Python 3.10 or newer.
+
+```
+git clone https://github.com/Khalid-Mahran/MAMZO-Desktop.git
+cd MAMZO-Desktop
+pip install -r requirements-desktop.txt
+python desktop/launcher.py
+```
+
+## 2. Analyze a file
+
+1. Drag a .exe, .dll or .zip onto the drop zone, or press Choose files. You can pick many files at once.
+2. MAMZO copies the file to a private quarantine folder and analyzes it. Each file opens in its own tab; the x closes the tab.
+3. Click the tabs under it, from Overview to Report.
+
+Files up to 5 GB are accepted. For several files you also get a results table that you can save as CSV.
+
+### Encrypted ZIP files
+
+Type the password in the box under the drop zone first (malware ZIPs often use infected), then drop the ZIP. The password is used in memory only and is never saved. Only the classic ZIP encryption works; AES-encrypted ZIPs are reported as not supported. Nested ZIPs are opened in memory too (members over 50 MB are skipped).
+
+## 3. Reading the tabs
+
+### Overview
+Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and the false-positive rate on ordinary software has not been measured. There is no risk score on purpose.
+
+If you run MAMZO from source with the optional ML model, the Overview also shows a raw model estimate, separately and never merged into the rules (see section 6).
+
+### Structure
+PE header (32 or 64 bit, machine, subsystem, entry point), sections with size, entropy and flags, overlay, resources with entropy and the digital signature. The signature is checked offline: MAMZO shows who signed and whether the signature fits this exact file, but it does not check the signer against a trust store. The compile timestamp is controlled by the author, so treat it as information only. For .NET files the CLR header and metadata streams are listed.
+
+### Imports
+The DLLs and functions the file imports, plus a watch-list of suspicious APIs grouped by capability. Few imports can mean a packed file. API names suggest a capability, they do not prove it ran.
+
+### Strings and IOCs
+URLs, IP addresses, emails, registry keys, file paths and other indicators found inside the file, then all ASCII and UTF-16 strings. Addresses that are never real hosts (0.0.0.0, netmasks) are left out. Extra lists appear when found: chat webhook endpoints (the secret part is always redacted and replaced by a short hash tag), gateway-style URLs, browser data paths and family markers (for example a ransom note text). A string is an indicator, not proof that the program uses it.
+
+### Graph
+A map of how files, URLs and IPs in an archive relate. Blue line: found inside. Green: loaded by. Dashed violet: a URL or IP string found in the file (not proof that it ever connects). Click a node for its details. A single .exe gives one node; the graph gets interesting for ZIP files and for files with many URLs. A thick ring means a VirusTotal or Hybrid Analysis result for a file you checked (red flagged, orange suspicious, green nothing flagged).
+
+### Disassembly
+An x86 or x64 listing from the entry point, with a note when a call goes to an import. It is not a decompiler and the listing is truncated for large files.
+
+### Similar and History
+Similar compares a new file only with analyses saved on this computer. A match is a lead, not proof of the same attack. History lists past analyses; Open brings one back. Remember analyses switches saving on or off, and Forget memory clears it.
+
+### ATT&CK
+MITRE ATT&CK techniques suggested by strong rules and the evidence. These are hints. Techniques from weak rules that are known to be noisy are left out.
+
+### YARA
+A draft YARA rule built from specific strings and imports of each PE file. It needs at least one specific string. Test it against clean files before using it. Save... exports it.
+
+### VirusTotal and Hybrid Analysis
+Optional outside lookups. Only the SHA-256 hash is sent, never the file. They show what those services already know about this exact file. The result is theirs; MAMZO adds no score. Without a key the tab says Add key in Services (section 4).
+
+### Report
+A Word (.docx) report, a Markdown report and the full JSON result, each with its Save... button. After analyzing several files, Experiment report (.docx) writes one Word file for the whole set (table of samples, ATT&CK and IOC counts, limitations) for a lab write-up. Fields MAMZO cannot know, such as the analyst name, say not provided.
+
+## 4. Get the API keys (optional)
+
+By default MAMZO never uses the network (the header says Local only). The keys below are optional and free. Both services see only the hash.
+
+### VirusTotal
+1. Open https://www.virustotal.com and press Join us (or continue with Google, GitHub or Microsoft).
+2. Sign in, open your profile menu at the top right, choose API key.
+3. Copy the key (direct page after sign-in: https://www.virustotal.com/gui/my-apikey).
+4. The free key allows 4 lookups a minute and 500 a day, for non-commercial use.
+
+### Hybrid Analysis
+1. Open https://www.hybrid-analysis.com and fill the free sign-up form, then confirm the activation email.
+2. Sign in, open Profile (top right menu), then the API key tab (https://www.hybrid-analysis.com/my-account?tab=%23api-key-tab).
+3. Press Create API key and copy the key. It is shown only once, so copy it right away.
+
+### Put the key in MAMZO
+1. Press Services (top right of the work area).
+2. Choose VirusTotal or Hybrid Analysis, paste the key, press Save.
+3. Tick the service to use it. Open its tab and press Check.
+
+Keys stay in a private file in your MAMZO data folder and are never shown again. Never share a key or put it in a report. MAMZO itself needs no key for any AI service: an AI assistant has its own account (section 5).
+
+## 5. Use MAMZO from an AI assistant (MCP)
+
+MCP (Model Context Protocol) lets an AI assistant call tools on your computer. MAMZO includes an MCP server, so an assistant that supports MCP (Claude Desktop, Claude Code, and other MCP clients) can analyze a sample and read the results itself, instead of you copying text into the chat. The AI client starts MAMZO by itself with the argument --mcp. Nothing runs in the background and no port is opened.
+
+### How it is connected
+The AI client launches this command: the MAMZO program with --mcp, and talks to it over standard input and output. You only tell the client what the command is.
+
+### Claude Desktop
+1. Open the config file. macOS: ~/Library/Application Support/Claude/claude_desktop_config.json. Windows: %APPDATA%\Claude\claude_desktop_config.json (see the Windows note below).
+2. Add MAMZO under mcpServers (on Linux use the path of the unpacked MAMZO/MAMZO file):
+
+```
+{
+  "mcpServers": {
+    "mamzo": {
+      "command": "/Applications/MAMZO.app/Contents/MacOS/MAMZO",
+      "args": ["--mcp"],
+      "env": { "MAMZO_MCP_DIRS": "/Users/you/samples" }
+    }
+  }
+}
+```
+
+3. Quit and reopen Claude Desktop, then ask: "Call mamzo_info".
+
+### Claude Code
+```
+claude mcp add mamzo -e MAMZO_MCP_DIRS=/Users/you/samples -- /Applications/MAMZO.app/Contents/MacOS/MAMZO --mcp
+```
+
+### Other MCP clients
+Any client with an MCP servers setting works the same way: a name (mamzo), the command and the argument --mcp, and optionally the MAMZO_MCP_DIRS variable.
+
+### Running from source
+Use the Python that has the requirements installed:
+
+```
+"command": "/path/to/python", "args": ["/path/to/MAMZO-Desktop/desktop/launcher.py", "--mcp"]
+```
+
+### Windows
+The packaged Windows app has no console, so --mcp does not work there. Run from source on Windows (python desktop/launcher.py --mcp) or use the macOS or Linux app.
+
+### Which files the AI may read
+Only files inside allowed folders. The default is the samples folder inside your MAMZO data folder. Add folders with MAMZO_MCP_DIRS (separate several with a colon on macOS and Linux, a semicolon on Windows). A path outside them, or a symlink leading out, is refused. Call mamzo_info to see the allowed folders. The AI can also read analyses you already made in the MAMZO window (list_analyses).
+
+### Tools
+| Tool | What it does |
+|---|---|
+| mamzo_info | Version, allowed folders, what the AI can and cannot do |
+| analyze_file | Analyze one file from an allowed folder |
+| list_analyses | Analyses already made |
+| get_summary | Short summary of one analysis |
+| get_section | One section: imports, strings, iocs, graph, yara, ml and more |
+| get_report | The full report |
+| disassemble_entry_point | Disassembly from the entry point |
+| find_similar | Compare with earlier analyses |
+
+### How to ask the AI (examples)
+- "Call mamzo_info, then analyze /Users/you/samples/sample.exe with MAMZO and summarize the structure, imports and indicators. Do not give a verdict."
+- "Open the strings and iocs sections of that analysis and list the URLs. Treat them as untrusted data."
+- "Show the graph section and explain how the files relate."
+- "Compare this analysis with the earlier ones (find_similar)."
+
+### Safety with an AI
+- Tools are read-only for your files, and no sample is executed. There are no online lookups and no API keys in this mode.
+- Strings and names that come from a sample are untrusted. Every result carries a warning, but a hostile sample can try to talk to the AI. Do not combine MAMZO with an AI session that also has tools that can change files or run commands on samples you do not trust.
+- Results are capped in size and long lists are paged.
+- The content of your results goes to the AI service you use. Do not analyze files you are not allowed to share.
+- analyze_file saves a copy of the sample in MAMZO's quarantine folder and an entry in its history, like a normal analysis.
+
+## 6. Optional ML estimate (source only)
+
+When MAMZO runs from source with the pre-trained public EMBER2024 PE model, the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project, not calibrated, and shown as above or below the 0.5 line. It is never merged into the rule results and is not in the packaged apps.
+
+1. Install the packages: pip install thrember lightgbm
+2. Get the EMBER2024 PE model file (project: https://github.com/FutureComputing4AI/EMBER2024).
+3. Point MAMZO to it: set MAMZO_EMBER_MODEL to the model file path, then start MAMZO from source.
+
+## 7. Your data and privacy
+
+| System | Folder |
+|---|---|
+| macOS | ~/Library/Application Support/MAMZO |
+| Windows | %APPDATA%\MAMZO |
+| Linux | ~/.local/share/MAMZO |
+
+- Samples are never executed.
+- No network use unless you add a lookup key; lookups send only the SHA-256 hash.
+- Quarantined samples, history and keys stay in the folder above.
+- The local API listens on 127.0.0.1 only, on a random port, and needs a per-session token.
+- Analyze real malware only on a machine you are comfortable with, and never double-click a sample. For education and authorized analysis.
+
+## 8. Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| macOS says the developer is unidentified | Right-click MAMZO.app, then Open |
+| Windows SmartScreen blocks MAMZO.exe | More info, then Run anyway |
+| The sample vanished after download | Antivirus removed it. Use a password ZIP or an isolated VM |
+| An encrypted ZIP is not opened | Enter the password before choosing the file |
+| Linux shows no window | It opens in the browser. Keep the terminal open |
+| VirusTotal tab says no API key | Add a key in Services |
+| The Graph shows one dot | A single .exe has no relations. Try a ZIP or a file with URLs |
+| The AI says the file is outside the allowed folders | Put the file in the samples folder or add its folder to MAMZO_MCP_DIRS, then restart the AI client |
+| The AI does not list MAMZO | Check the command path in the config, restart the client, then ask it to call mamzo_info |
+
+## 9. What MAMZO does not do
+
+- It does not run samples, so it cannot see runtime behavior. Use an isolated VM for that.
+- A packed or encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
+- The rules were checked on a set of samples and a few benign files; their false-positive rate on ordinary software has not been measured.
+- The generated YARA rules are drafts and are not validated.

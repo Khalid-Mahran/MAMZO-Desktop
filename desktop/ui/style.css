@@ -72,3 +72,11 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .nodepanel .mono{word-break:break-all}
 
 .zpw{margin-top:14px;color:var(--mut);font-size:12px}.zpw input{background:var(--panel2);border:1px solid var(--line);color:var(--fg,#dbe7ff);border-radius:8px;padding:5px 9px;margin-left:6px;width:150px}
+
+.manual { max-width: 980px; padding: 16px 20px; margin: 12px 0; background: var(--panel, rgba(255,255,255,.04)); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; line-height: 1.6; }
+.manual .mh { margin: 18px 0 6px; }
+.manual pre { overflow-x: auto; padding: 10px 12px; background: rgba(0,0,0,.35); border-radius: 8px; }
+.manual code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.manual a { word-break: break-all; }
+.manual .mtable { border-collapse: collapse; margin: 8px 0; width: 100%; }
+.manual .mtable th, .manual .mtable td { border: 1px solid rgba(255,255,255,.14); padding: 6px 8px; text-align: left; vertical-align: top; }
