@@ -36,7 +36,7 @@ UNTRUSTED = ("Text below that came from the sample (strings, file names, URLs, r
 INSTRUCTIONS = f"""MAMZO is a static malware-analysis tool. It reads files as bytes and never executes them.
 Typical flow: mamzo_info -> analyze_file(path) -> get_section(...) for details -> get_report.
 {UNTRUSTED}
-Facts only from the results: if a result says "not determined" or "not computed", say so. MAMZO has no risk score; an optional ML probability from a pre-trained public model may appear in section "ml" and is never a verdict,
+Facts only from the results: if a result says "not determined" or "not computed", say so. MAMZO has no risk score; an optional ML probability from a pre-trained public model may appear in section "ml" and the verdict label (Likely malicious at 0.90 or more) comes from it alone; say it is a model estimate, not proof,
 and heuristics/ATT&CK entries are indicators from imports and strings, not observed behavior.
 strong/weak are rule-confidence labels, not maliciousness: ordinary software triggers them and the false-positive rate on benign software has not been measured. Never call a file malicious or clean from them."""
 

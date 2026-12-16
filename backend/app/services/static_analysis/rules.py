@@ -200,11 +200,23 @@ def evaluate(artifacts: list) -> dict:
     return {"heuristics": heuristics, "mitre": sorted(mitre.values(), key=lambda m: m["technique_id"])}
 
 
+VERDICT_MALICIOUS = 0.90
+
+
 def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
     """The paper's consensus terms, reported separately. Only the heuristic term has data."""
+    prob = ml["malicious_probability"] if ml and ml.get("available") else None
+    if prob is None:
+        verdict = {"label": "No verdict", "basis": "The ML model is not available in this build or run, so there is nothing to base a verdict on. Rules alone are not a verdict."}
+    else:
+        label = "Likely malicious" if prob >= VERDICT_MALICIOUS else "Suspicious" if prob >= 0.5 else "No strong sign of malware"
+        verdict = {"label": label, "basis": f"EMBER2024 pre-trained model estimate {prob:.3f}. Likely malicious at 0.90 or more, suspicious from 0.50. "
+                   "Measured by MAMZO on 222 clean Windows files from Python packages: 0 reached 0.90 and 2 reached 0.50; on 258 malware files in the course sample set, 211 reached 0.90. "
+                   "Small, one-sided sets: packed, .NET and commercial files are not covered. Not a probability and not proof."}
     return {
+        "verdict": verdict,
         "score": None,
-        "reason": "not computed: the weights that would combine the ML term, heuristics and threat-intel are not defined",
+        "reason": "no combined score: the weights that would merge the ML term, heuristics and threat-intel are not defined. The verdict above uses the ML estimate alone",
         "terms": {
             "ml_probability": ml["malicious_probability"] if ml and ml.get("available") else None,
             "ml_note": "uncalibrated estimate from a public pre-trained model, not a verdict" if ml and ml.get("available") else None,

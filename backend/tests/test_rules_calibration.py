@@ -379,3 +379,15 @@ def test_user_manual_ships_with_the_ui_and_covers_the_ai_setup():
     for needle in ("## 1. Install", "## 4. Get the API keys", "MAMZO_MCP_DIRS", "claude mcp add", "virustotal.com/gui/my-apikey", "hybrid-analysis.com"):
         assert needle in text
     assert 'id="manualbtn"' in (ui / "index.html").read_text(encoding="utf-8")
+
+
+def test_verdict_uses_only_the_ml_estimate_with_thresholds():
+    from app.services.static_analysis import rules
+
+    def v(p):
+        ml = {"available": True, "malicious_probability": p} if p is not None else None
+        return rules.risk_terms([], ml)["verdict"]["label"]
+
+    assert v(0.95) == "Likely malicious" and v(0.9) == "Likely malicious"
+    assert v(0.7) == "Suspicious" and v(0.3) == "No strong sign of malware"
+    assert v(None) == "No verdict"

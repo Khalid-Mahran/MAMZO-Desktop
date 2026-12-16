@@ -2,7 +2,7 @@
 
 MAMZO (Multi-Artifact Malware Zone Observer) is a static malware triage tool for Windows executables (.exe, .dll) and ZIP archives. It reads a file as bytes and shows its structure, imports, strings, indicators, disassembly, ATT&CK hints, a YARA draft and a report. Everything runs on your own computer. **A sample is never executed.**
 
-It gives evidence, not a verdict: there is no "malware / clean" score. Every finding is an indicator for you to check.
+It gives evidence and, when the ML model is available, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign of malware**. Without the model there is no verdict, only rule results. The verdict is not a probability and not proof; the rules and indicators are for you to check.
 
 ## 1. Install
 
@@ -45,7 +45,7 @@ Type the password in the box under the drop zone first (malware ZIPs often use i
 ## 3. Reading the tabs
 
 ### Overview
-Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and the false-positive rate on ordinary software has not been measured. There is no risk score on purpose.
+Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and the false-positive rate on ordinary software has not been measured. There is no combined risk score: the verdict comes from the ML estimate alone.
 
 If you run MAMZO from source with the optional ML model, the Overview also shows a raw model estimate, separately and never merged into the rules (see section 6).
 
@@ -174,7 +174,7 @@ Only files inside allowed folders. The default is the samples folder inside your
 
 ## 6. Optional ML estimate (source only)
 
-When MAMZO runs from source with the pre-trained public EMBER2024 PE model, the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project, not calibrated, and shown as above or below the 0.5 line. It is never merged into the rule results and is not in the packaged apps.
+When MAMZO runs from source with the pre-trained public EMBER2024 PE model, the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. On 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 258 malware files from the course set 211 reached 0.90. These sets are small and do not include packed, .NET or commercial programs. It is never merged into the rule results and is not in the packaged apps yet, so packaged apps show No verdict.
 
 1. Install the packages: pip install thrember lightgbm
 2. Get the EMBER2024 PE model file (project: https://github.com/FutureComputing4AI/EMBER2024).
