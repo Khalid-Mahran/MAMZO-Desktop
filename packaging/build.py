@@ -39,7 +39,7 @@ def main() -> None:
     ml_args = []
     if model.is_file():  # the pre-trained EMBER2024 model (Apache-2.0, not trained by MAMZO) ships inside the app
         ml_args = ["--add-data", f"{model}{SEP}models"]
-        for pkg in ("lightgbm", "thrember", "sklearn", "polars", "signify", "scipy", "tqdm", "huggingface_hub"):
+        for pkg in ("lightgbm", "thrember", "sklearn", "polars", "signify", "mscerts", "scipy", "tqdm", "huggingface_hub"):
             ml_args += ["--collect-all", pkg]
         ml_args += ["--exclude-module", "matplotlib"]
     else:
