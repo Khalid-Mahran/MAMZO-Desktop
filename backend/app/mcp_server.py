@@ -38,7 +38,7 @@ Typical flow: mamzo_info -> analyze_file(path) -> get_section(...) for details -
 {UNTRUSTED}
 Facts only from the results: if a result says "not determined" or "not computed", say so. MAMZO gives a verdict (Likely malicious at 0.90 or more, Suspicious from 0.50) and a Risk score (model score x100) only for single PE files, taken from the EMBER2024 model in sections "risk" and "ml"; always say it is a model estimate, not a probability and not proof, and that a low score never means the file is safe,
 and heuristics/ATT&CK entries are indicators from imports and strings, not observed behavior.
-strong/weak are rule-confidence labels, not maliciousness: ordinary software triggers them and the false-positive rate on benign software has not been measured. Never call a file malicious or clean from them."""
+strong/weak are rule-confidence labels, not maliciousness: ordinary software triggers them (47% of 222 clean files had a weak hit, 1 a strong hit) and they are not part of the verdict. Never call a file malicious or clean from them."""
 
 mcp = MCPServer("MAMZO", instructions=INSTRUCTIONS, version=VERSION)
 

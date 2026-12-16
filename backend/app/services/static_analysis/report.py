@@ -76,8 +76,8 @@ def build_report(info: dict, st: dict) -> dict:
                 "risk_score": (f"{st['risk']['model_score_100']} / 100 (EMBER2024 model score, not a probability)" if st.get("risk", {}).get("model_score_100") is not None else "not available (no model score for this file)"),
             },
             "8_conclusion": {
-                "malware_classification": (st.get("risk", {}).get("verdict") or {}).get("label", ND),
-                "threat_level": (st.get("risk", {}).get("verdict") or {}).get("basis", ND),
+                "model_verdict": "Model estimate only: " + str((st.get("risk", {}).get("verdict") or {}).get("label", ND)),
+                "verdict_basis": (st.get("risk", {}).get("verdict") or {}).get("basis", ND),
                 "recommendations": [
                     "Continue with dynamic analysis inside the isolated VM (snapshot first).",
                     "Check the hashes against antivirus databases.",

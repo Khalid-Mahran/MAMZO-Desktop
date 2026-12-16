@@ -16,7 +16,7 @@ LIMITATIONS = [
     "Static analysis only: the sample is never executed.",
     "Structure and imports are parsed for PE files only; ZIP files are listed, not extracted.",
     "Import and IOC findings are indicators for the analyst, not a verdict.",
-    "Generated YARA rules and rule-confidence labels are not validated against clean software; the optional ML estimate is a raw model output.",
+    "Generated YARA rules are drafts and are not validated against clean software.",
 ]
 
 COVERAGE = {
@@ -156,7 +156,7 @@ LIMITATIONS_V2 = [
     "Only ZIP containers are opened. PyInstaller and UPX are detected (PyInstaller contents are listed), but nothing is unpacked.",
     "A digital signature is checked offline (it fits the file or not, and who signed it). The signer is not checked against a trust store, so a signature that fits does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
-    "Strong and weak are rule-confidence labels, not maliciousness. The rules were checked on a few hand-made cases and on a set of known malware; their false-positive rate on ordinary software has not been measured, and ordinary software can trigger them.",
+    "Strong and weak are rule-confidence labels, not maliciousness. Measured by the author: on 222 clean Windows files from Python packages 47% had a weak hit and 1 file a strong hit; on 123 course malware PE files 106 had any rule and 9 a strong rule. Ordinary software triggers them, so they are not part of the verdict.",
     "The verdict and Risk score come from the pre-trained public EMBER2024 model (bundled in the packaged apps; from source it needs the model file and the thrember and lightgbm packages). It scores single PE files up to 50 MB only (ZIP files and larger files get no verdict), and its output is a raw, uncalibrated model estimate, not a probability and not proof. It was checked on small sample sets that do not cover packed, .NET or commercial files.",
     "The model estimate is not combined with the rule hits. No SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
 ]
