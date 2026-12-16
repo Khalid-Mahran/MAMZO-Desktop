@@ -176,9 +176,16 @@ Only files inside allowed folders. The default is the samples folder inside your
 
 When MAMZO runs from source with the pre-trained public EMBER2024 PE model, the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. On 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 258 malware files from the course set 211 reached 0.90. These sets are small and do not include packed, .NET or commercial programs. It is never merged into the rule results and is not in the packaged apps yet, so packaged apps show No verdict.
 
-1. Install the packages: pip install thrember lightgbm
-2. Get the EMBER2024 PE model file (project: https://github.com/FutureComputing4AI/EMBER2024).
-3. Point MAMZO to it: set MAMZO_EMBER_MODEL to the model file path, then start MAMZO from source.
+1. Install the packages in the same Python that runs MAMZO. thrember is not on PyPI, so take it from its repository:
+
+```
+git clone https://github.com/FutureComputing4AI/EMBER2024.git
+pip install ./EMBER2024 lightgbm signify==0.7.1
+```
+
+signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm complains about libomp.dylib, copy the libomp.dylib that scikit-learn installed (site-packages/sklearn/.dylibs) into site-packages/lightgbm/lib.
+2. Get the EMBER2024 PE model file (EMBER2024_PE.model, about 4 MB) from the same project.
+3. Set MAMZO_EMBER_MODEL to the full path of the model file, then start MAMZO from source (python desktop/launcher.py). The Overview now shows the Verdict and the Risk score.
 
 ## 7. Your data and privacy
 
