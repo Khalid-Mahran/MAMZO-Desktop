@@ -398,3 +398,23 @@ def test_model_score_100_is_the_ml_estimate_only():
 
     assert rules.risk_terms([], {"available": True, "malicious_probability": 0.918})["model_score_100"] == 92
     assert rules.risk_terms([], None)["model_score_100"] is None
+
+
+def test_packaged_app_scores_by_starting_itself_in_child_mode(monkeypatch, tmp_path):
+    import subprocess
+    import sys
+
+    from app.services.static_analysis import ml_ember
+
+    model = tmp_path / "m.model"
+    model.write_text("x")
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["cmd"], seen["env"] = cmd, kw["env"]
+        return subprocess.CompletedProcess(cmd, 0, stdout=b'{"p": 0.91}\n', stderr=b"")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert ml_ember._predict(model, b"MZ") == 0.91
+    assert seen["cmd"][1:] == ["--ember-child", str(model)] and seen["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"

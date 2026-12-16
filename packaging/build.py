@@ -5,6 +5,7 @@
 Output goes to dist/: MAMZO-macOS-<arch>.zip, MAMZO-Windows.zip or MAMZO-Linux.tar.gz.
 PyInstaller cannot cross-compile, so run this on each OS (the GitHub Actions workflow does).
 """
+import os
 import platform
 import shutil
 import subprocess
@@ -34,6 +35,15 @@ def main() -> None:
     else:
         icon, windowed = ICONS / "MAMZO.png", False
 
+    model = Path(os.environ.get("MAMZO_EMBER_MODEL", ROOT / "packaging" / "models" / "EMBER2024_PE.model"))
+    ml_args = []
+    if model.is_file():  # the pre-trained EMBER2024 model (Apache-2.0, not trained by MAMZO) ships inside the app
+        ml_args = ["--add-data", f"{model}{SEP}models"]
+        for pkg in ("lightgbm", "thrember", "sklearn", "polars", "signify", "scipy", "tqdm", "huggingface_hub"):
+            ml_args += ["--collect-all", pkg]
+        ml_args += ["--exclude-module", "matplotlib"]
+    else:
+        print("No EMBER2024 model found: building without the verdict (set MAMZO_EMBER_MODEL).", flush=True)
     cmd = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
         "--name", "MAMZO", "--icon", str(icon),
@@ -43,6 +53,7 @@ def main() -> None:
         "--collect-submodules", "uvicorn",
         "--collect-all", "mcp_types",
         "--hidden-import", "app.main",
+        *ml_args,
         "--distpath", str(DIST), "--workpath", str(ROOT / "build"), "--specpath", str(ROOT / "build"),
     ]
     if windowed:

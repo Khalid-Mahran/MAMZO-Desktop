@@ -118,6 +118,10 @@ def main(exe: str) -> None:
                 time.sleep(1)
         res = json.loads(raw)
         assert res["structure"]["machine"], "PE was not parsed"
+        if os.environ.get("MAMZO_REQUIRE_ML"):  # the build was made with the EMBER2024 model: it must score inside the packaged app
+            assert res["ml"].get("available"), res["ml"]
+            assert res["risk"]["verdict"]["label"] and res["risk"]["model_score_100"] is not None, res["risk"]
+            print("ML verdict OK:", res["risk"]["verdict"]["label"], res["risk"]["model_score_100"])
         for ep in ("mitre", "yara", "graph", "disasm"):
             assert call(f"{base}/api/analysis/{aid}/{ep}")[0] == 200, ep
         assert call(f"{base}/api/reports/{aid}")[0] == 200, "report"

@@ -55,8 +55,30 @@ def model_path() -> Path | None:
     p = os.environ.get("MAMZO_EMBER_MODEL")
     if p:
         return Path(p)
+    if getattr(sys, "frozen", False):  # packaged app: the model ships inside the bundle
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "models" / MODEL_NAME
     s = os.environ.get("MAMZO_SETTINGS")
     return Path(s).with_name("models") / MODEL_NAME if s else None
+
+
+def child_main(model_file: str) -> None:
+    """Scoring mode of the packaged app: read the file bytes from stdin, print {"p": score}. Runs in its own process with limits."""
+    try:
+        import resource
+        if sys.platform != "darwin":
+            for name, soft in (("RLIMIT_AS", MEMORY_LIMIT), ("RLIMIT_CPU", TIMEOUT_SECONDS * 8)):
+                try:
+                    resource.setrlimit(getattr(resource, name), (soft, soft))
+                except Exception:  # noqa: BLE001
+                    pass
+    except Exception:  # noqa: BLE001 - no resource module on Windows
+        pass
+    import lightgbm as lgb
+    import thrember
+    data = sys.stdin.buffer.read()
+    booster = lgb.Booster(model_file=model_file)
+    sys.stdout.write(json.dumps({"p": float(thrember.predict_sample(booster, data))}) + "\n")
+    sys.stdout.flush()
 
 
 class PackageMissing(ImportError):
@@ -65,12 +87,15 @@ class PackageMissing(ImportError):
 
 def _predict(path: Path, data: bytes) -> float:
     """Raises PackageMissing, TimeoutError or RuntimeError. Replaced in tests."""
-    if getattr(sys, "frozen", False):
-        raise PackageMissing("not part of the packaged app")
     env = {k: v for k, v in os.environ.items() if k in _ENV_KEEP}
+    if getattr(sys, "frozen", False):  # the packaged app starts itself again in scoring mode (see child_main and desktop/launcher.py)
+        cmd = [sys.executable, "--ember-child", str(path)]
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    else:
+        cmd = [sys.executable, "-E", "-c", _CHILD, str(path)]
     try:
         with tempfile.TemporaryDirectory() as cwd:  # a fresh, empty working folder: nothing next to the sample or the app can be imported
-            r = subprocess.run([sys.executable, "-E", "-c", _CHILD, str(path)], input=data, capture_output=True, timeout=TIMEOUT_SECONDS,
+            r = subprocess.run(cmd, input=data, capture_output=True, timeout=TIMEOUT_SECONDS,
                                cwd=cwd, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired as e:
         raise TimeoutError from e

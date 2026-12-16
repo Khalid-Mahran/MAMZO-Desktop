@@ -167,6 +167,11 @@ def run_mcp() -> None:
 
 
 def main() -> None:
+    if len(sys.argv) == 3 and sys.argv[1] == "--ember-child":  # the app scoring one file in a separate process
+        sys.path.insert(0, str(HOME / "backend"))
+        from app.services.static_analysis.ml_ember import child_main
+        child_main(sys.argv[2])
+        return
     if "--mcp" in sys.argv[1:]:
         run_mcp()
         return

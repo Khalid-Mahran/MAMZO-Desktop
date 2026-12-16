@@ -29,6 +29,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-desktop.txt pyinstaller
+      - name: Install libomp (macOS, needed by lightgbm)
+        if: runner.os == 'macOS'
+        run: brew install libomp
+      - name: Get the EMBER2024 model and its packages
+        shell: bash
+        run: |
+          pip install lightgbm "signify==0.7.1" huggingface_hub git+https://github.com/FutureComputing4AI/EMBER2024.git
+          python -c "from huggingface_hub import hf_hub_download; hf_hub_download('joyce8/EMBER2024-benchmark-models', 'EMBER2024_PE.model', local_dir='packaging/models')"
+          ls -l packaging/models
+          echo "MAMZO_REQUIRE_ML=1" >> "$GITHUB_ENV"
       - name: Run the tests
         working-directory: backend
         run: |

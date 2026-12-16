@@ -26,3 +26,5 @@ test/
 samples/
 *.exe
 *.dll
+
+packaging/models/

@@ -19,7 +19,7 @@ On a Mac, Apple menu, About This Mac: a chip named Apple M needs arm64, Intel ne
 
 On Linux keep the terminal open while you work; closing it stops MAMZO. Antivirus may delete a real malware sample as soon as you download it: keep samples in a password ZIP or work inside an isolated VM.
 
-### Run from source (needed for the optional ML estimate)
+### Run from source (optional)
 
 Needs Python 3.10 or newer.
 
@@ -172,9 +172,9 @@ Only files inside allowed folders. The default is the samples folder inside your
 - The content of your results goes to the AI service you use. Do not analyze files you are not allowed to share.
 - analyze_file saves a copy of the sample in MAMZO's quarantine folder and an entry in its history, like a normal analysis.
 
-## 6. Optional ML estimate (source only)
+## 6. The ML estimate behind the verdict
 
-When MAMZO runs from source with the pre-trained public EMBER2024 PE model, the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. On 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 258 malware files from the course set 211 reached 0.90. These sets are small and do not include packed, .NET or commercial programs. It is never merged into the rule results and is not in the packaged apps yet, so packaged apps show No verdict.
+When the pre-trained public EMBER2024 PE model is available (it is inside the packaged apps), the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. On 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 258 malware files from the course set 211 reached 0.90. These sets are small and do not include packed, .NET or commercial programs. It is never merged into the rule results. The packaged apps include the model, so the verdict and the Risk score appear there too; the optional steps below are only for running from source.
 
 1. Install the packages in the same Python that runs MAMZO. thrember is not on PyPI, so take it from its repository:
 
