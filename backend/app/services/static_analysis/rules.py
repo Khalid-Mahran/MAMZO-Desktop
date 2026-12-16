@@ -215,6 +215,7 @@ def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
                    "Small, one-sided sets: packed, .NET and commercial files are not covered. Not a probability and not proof."}
     return {
         "verdict": verdict,
+        "model_score_100": round(prob * 100) if prob is not None else None,
         "score": None,
         "reason": "no combined score: the weights that would merge the ML term, heuristics and threat-intel are not defined. The verdict above uses the ML estimate alone",
         "terms": {

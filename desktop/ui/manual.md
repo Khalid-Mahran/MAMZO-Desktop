@@ -45,7 +45,7 @@ Type the password in the box under the drop zone first (malware ZIPs often use i
 ## 3. Reading the tabs
 
 ### Overview
-Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and the false-positive rate on ordinary software has not been measured. There is no combined risk score: the verdict comes from the ML estimate alone.
+Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and the false-positive rate on ordinary software has not been measured. The Risk score (0 to 100) is the ML model's score times 100. It is a model score, not a probability: 92 does not mean 92% chance of malware. Rules are not mixed into it, because no weights for them have been measured.
 
 If you run MAMZO from source with the optional ML model, the Overview also shows a raw model estimate, separately and never merged into the rules (see section 6).
 

@@ -391,3 +391,10 @@ def test_verdict_uses_only_the_ml_estimate_with_thresholds():
     assert v(0.95) == "Likely malicious" and v(0.9) == "Likely malicious"
     assert v(0.7) == "Suspicious" and v(0.3) == "No strong sign of malware"
     assert v(None) == "No verdict"
+
+
+def test_model_score_100_is_the_ml_estimate_only():
+    from app.services.static_analysis import rules
+
+    assert rules.risk_terms([], {"available": True, "malicious_probability": 0.918})["model_score_100"] == 92
+    assert rules.risk_terms([], None)["model_score_100"] is None

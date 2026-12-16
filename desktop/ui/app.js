@@ -300,6 +300,7 @@ function Overview() {
     ...PyiContents(pk),
     h("h3", {}, "Verdict"),
     h("div", { class: "verdict" }, DATA.risk.verdict ? DATA.risk.verdict.label : "No verdict"),
+    h("div", {}, DATA.risk.model_score_100 === null || DATA.risk.model_score_100 === undefined ? "Risk score: not available (no ML model in this run)" : `Risk score: ${DATA.risk.model_score_100} / 100 (model score; it is not a probability)`),
     h("div", { class: "note" }, DATA.risk.verdict ? DATA.risk.verdict.basis : ""),
     h("h3", {}, "Rule results"),
     h("div", {}, DATA.risk.score === null ? "No score. " + DATA.risk.reason : String(DATA.risk.score)),
