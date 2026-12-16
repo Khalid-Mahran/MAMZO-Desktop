@@ -176,7 +176,10 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
         _mono(doc, ru["rule"])
 
     doc.add_heading("9. Risk score and limitations", 1)
-    doc.add_paragraph(clean(st["risk"].get("reason") if st["risk"].get("score") is None else st["risk"].get("score")))
+    v = st["risk"].get("verdict") or {}
+    sc = st["risk"].get("model_score_100")
+    doc.add_paragraph(clean(f"Verdict: {v.get('label', 'No verdict')}. Risk score: {sc if sc is not None else 'not available'} / 100 (model score, not a probability). {v.get('basis', '')}"))
+    doc.add_paragraph(clean(st["risk"].get("reason")))
     _bullets(doc, st["limitations"])
     doc.add_paragraph("Recommended next steps: " + " ".join(rep["sections"]["8_conclusion"]["recommendations"]))
 

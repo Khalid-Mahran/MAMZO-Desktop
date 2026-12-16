@@ -87,7 +87,7 @@ def test_analyze_inside_allowed_folder(env):
     d = out["data"]
     assert "untrusted" in out["warning"]
     assert d["file_type"].startswith("PE32") and len(d["hashes"]["sha256"]) == 64
-    assert "not computed" in d["risk_score"]
+    assert "not available" in d["risk_score"] or "model score" in d["risk_score"]
     assert d["filename"] == "a.exe"
 
 

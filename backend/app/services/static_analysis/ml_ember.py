@@ -52,33 +52,42 @@ _ENV_KEEP = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "TMPDIR", "U
 
 
 def model_path() -> Path | None:
+    if getattr(sys, "frozen", False):  # packaged app: the model ships inside the bundle
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "models" / MODEL_NAME
     p = os.environ.get("MAMZO_EMBER_MODEL")
     if p:
         return Path(p)
-    if getattr(sys, "frozen", False):  # packaged app: the model ships inside the bundle
-        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "models" / MODEL_NAME
     s = os.environ.get("MAMZO_SETTINGS")
     return Path(s).with_name("models") / MODEL_NAME if s else None
 
 
 def child_main(model_file: str) -> None:
-    """Scoring mode of the packaged app: read the file bytes from stdin, print {"p": score}. Runs in its own process with limits."""
+    """Scoring mode of the packaged app: read the file bytes from stdin, print {"p": score}. Runs in its own process with limits.
+
+    Only the bundled model is accepted, and the standard streams are opened by file descriptor because the windowed
+    Windows build has no sys.stdin or sys.stdout.
+    """
+    if Path(model_file).resolve() != model_path().resolve():
+        raise SystemExit("refusing a model that is not the bundled one")
     try:
         import resource
-        if sys.platform != "darwin":
-            for name, soft in (("RLIMIT_AS", MEMORY_LIMIT), ("RLIMIT_CPU", TIMEOUT_SECONDS * 8)):
-                try:
-                    resource.setrlimit(getattr(resource, name), (soft, soft))
-                except Exception:  # noqa: BLE001
-                    pass
+        for name, soft in (("RLIMIT_AS", MEMORY_LIMIT), ("RLIMIT_CPU", TIMEOUT_SECONDS * 8)):
+            if name == "RLIMIT_AS" and sys.platform == "darwin":  # macOS refuses an address-space limit
+                continue
+            try:
+                resource.setrlimit(getattr(resource, name), (soft, soft))
+            except Exception:  # noqa: BLE001
+                pass
     except Exception:  # noqa: BLE001 - no resource module on Windows
         pass
     import lightgbm as lgb
     import thrember
-    data = sys.stdin.buffer.read()
+    with open(0, "rb", closefd=False) as fin:
+        data = fin.read()
     booster = lgb.Booster(model_file=model_file)
-    sys.stdout.write(json.dumps({"p": float(thrember.predict_sample(booster, data))}) + "\n")
-    sys.stdout.flush()
+    with open(1, "w", closefd=False) as fout:
+        fout.write(json.dumps({"p": float(thrember.predict_sample(booster, data))}) + "\n")
+        fout.flush()
 
 
 class PackageMissing(ImportError):

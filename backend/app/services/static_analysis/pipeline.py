@@ -143,12 +143,12 @@ EXTRA_COVERAGE = {
     "ecosystem_graph": "implemented (in-memory ZIP extraction, SHA-256 visited set, depth and node caps)",
     "mitre_mapping": "implemented as indicator mapping from imports/strings (not observed behavior)",
     "yara_generation": "implemented (rule from imports/strings of each PE artifact)",
-    "ml_classifier": "optional: pre-trained EMBER2024 LightGBM (PE) when the model file and thrember/lightgbm are installed; shown separately, not merged into a score",
+    "ml_classifier": "pre-trained EMBER2024 LightGBM (PE files up to 50 MB); bundled in the packaged apps; drives the verdict; not merged with the rules",
     "shap_explainability": "not implemented (depends on the ML classifier)",
     "disassembly": "entry-point listing only (Capstone), no control-flow graph",
     "authenticode": "offline check: does the signature fit this file, who signed it. Certificate chain, revocation and timestamp are not checked",
     "pyinstaller_upx": "detected from markers; PyInstaller scripts are decompressed in memory only (size-limited): nothing is written to disk, imported or run",
-    "risk_score": "not computed (ML term and heuristic weights are not defined yet)",
+    "risk_score": "model score x100 (EMBER2024 only); not a probability; rules and threat-intel are not mixed in",
 }
 
 LIMITATIONS_V2 = [
@@ -157,6 +157,6 @@ LIMITATIONS_V2 = [
     "A digital signature is checked offline (it fits the file or not, and who signed it). The signer is not checked against a trust store, so a signature that fits does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
     "Strong and weak are rule-confidence labels, not maliciousness. The rules were checked on a few hand-made cases and on a set of known malware; their false-positive rate on ordinary software has not been measured, and ordinary software can trigger them.",
-    "The optional ML estimate works only when running from source with the model file and the thrember and lightgbm packages. It is not in the packaged apps, only scores single PE files up to 50 MB, and is a raw model output, not a calibrated probability.",
-    "The ML probability (when shown) comes from a pre-trained public model and is not combined with the rule hits. No SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
+    "The verdict and Risk score come from the pre-trained public EMBER2024 model (bundled in the packaged apps; from source it needs the model file and the thrember and lightgbm packages). It scores single PE files up to 50 MB only (ZIP files and larger files get no verdict), and its output is a raw, uncalibrated model estimate, not a probability and not proof. It was checked on small sample sets that do not cover packed, .NET or commercial files.",
+    "The model estimate is not combined with the rule hits. No SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
 ]

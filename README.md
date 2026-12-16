@@ -79,7 +79,7 @@ analyze a sample for you and read the results, instead of you copying text into 
 
 ## What it does not do
 
-It gives evidence, not a verdict: there is no "malware / clean" score. An optional, uncalibrated pre-trained EMBER2024 estimate exists only when running from source with the model file and the `thrember` and `lightgbm` packages; it is not in the packaged apps, it is shown separately and never merged into a verdict. The rules have not been measured for false positives on ordinary software.
+It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; ZIP files and larger files get no verdict. Measured by the author: 222 clean Windows files from Python packages, none reached 0.90 and 2 reached 0.50; 258 malware files from the course set, 211 reached 0.90; 46 more clean files from real tools, 1 reached 0.90 (WinSW, a false positive). The sets are small, do not cover packed, .NET or commercial software, and the model's training data may overlap them. The rules have not been measured for false positives on ordinary software.
 It does not run samples, so it cannot see runtime behavior (use an isolated VM for that). A packed or
 encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 

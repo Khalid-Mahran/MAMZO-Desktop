@@ -37,6 +37,8 @@ def main() -> None:
 
     model = Path(os.environ.get("MAMZO_EMBER_MODEL", ROOT / "packaging" / "models" / "EMBER2024_PE.model"))
     ml_args = []
+    if model.is_file() and model.name != "EMBER2024_PE.model":
+        raise SystemExit("The model file must be named EMBER2024_PE.model: the packaged app looks for that name.")
     if model.is_file():  # the pre-trained EMBER2024 model (Apache-2.0, not trained by MAMZO) ships inside the app
         ml_args = ["--add-data", f"{model}{SEP}models"]
         for pkg in ("lightgbm", "thrember", "sklearn", "polars", "signify", "mscerts", "scipy", "tqdm", "huggingface_hub"):

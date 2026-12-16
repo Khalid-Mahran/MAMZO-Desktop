@@ -2,7 +2,7 @@
 
 MAMZO (Multi-Artifact Malware Zone Observer) is a static malware triage tool for Windows executables (.exe, .dll) and ZIP archives. It reads a file as bytes and shows its structure, imports, strings, indicators, disassembly, ATT&CK hints, a YARA draft and a report. Everything runs on your own computer. **A sample is never executed.**
 
-It gives evidence and, when the ML model is available, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign of malware**. Without the model there is no verdict, only rule results. The verdict is not a probability and not proof; the rules and indicators are for you to check.
+It gives evidence and, when the ML model is available, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. Without the model there is no verdict, only rule results. The verdict is not a probability and not proof; the rules and indicators are for you to check.
 
 ## 1. Install
 
@@ -47,7 +47,7 @@ Type the password in the box under the drop zone first (malware ZIPs often use i
 ### Overview
 Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hints (UPX, PyInstaller, section names of known packers). It also lists the **rule results**: named rules that matched the evidence. A rule is labelled strong or weak. These are confidence labels for the rule, not a verdict, and the false-positive rate on ordinary software has not been measured. The Risk score (0 to 100) is the ML model's score times 100. It is a model score, not a probability: 92 does not mean 92% chance of malware. Rules are not mixed into it, because no weights for them have been measured.
 
-If you run MAMZO from source with the optional ML model, the Overview also shows a raw model estimate, separately and never merged into the rules (see section 6).
+The Overview also shows the raw model estimate (0 to 1) in its own block, separately and never merged into the rules (see section 6).
 
 ### Structure
 PE header (32 or 64 bit, machine, subsystem, entry point), sections with size, entropy and flags, overlay, resources with entropy and the digital signature. The signature is checked offline: MAMZO shows who signed and whether the signature fits this exact file, but it does not check the signer against a trust store. The compile timestamp is controlled by the author, so treat it as information only. For .NET files the CLR header and metadata streams are listed.
@@ -160,7 +160,7 @@ Only files inside allowed folders. The default is the samples folder inside your
 | find_similar | Compare with earlier analyses |
 
 ### How to ask the AI (examples)
-- "Call mamzo_info, then analyze /Users/you/samples/sample.exe with MAMZO and summarize the structure, imports and indicators. Do not give a verdict."
+- "Call mamzo_info, then analyze /Users/you/samples/sample.exe with MAMZO and summarize the structure, imports and indicators. Then read the risk section and report the verdict and model score exactly as MAMZO gives them, as a model estimate, not proof."
 - "Open the strings and iocs sections of that analysis and list the URLs. Treat them as untrusted data."
 - "Show the graph section and explain how the files relate."
 - "Compare this analysis with the earlier ones (find_similar)."
@@ -174,7 +174,7 @@ Only files inside allowed folders. The default is the samples folder inside your
 
 ## 6. The ML estimate behind the verdict
 
-When the pre-trained public EMBER2024 PE model is available (it is inside the packaged apps), the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. On 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 258 malware files from the course set 211 reached 0.90. These sets are small and do not include packed, .NET or commercial programs. It is never merged into the rule results. The packaged apps include the model, so the verdict and the Risk score appear there too; the optional steps below are only for running from source.
+When the pre-trained public EMBER2024 PE model is available (it is inside the packaged apps), the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. Measured by the author: on 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 46 more clean files from real tools 1 reached 0.90 (WinSW, a false positive); on 258 malware files from the course set 211 reached 0.90. These sets are small, do not include packed, .NET or commercial programs, and the model's training data may overlap them, so a high score on such a file still needs checking, and a low score does not mean safe. ZIP files and files over 50 MB get no verdict, and a PE inside a ZIP is not scored separately. It is never merged into the rule results. The packaged apps include the model, so the verdict and the Risk score appear there too; the optional steps below are only for running from source.
 
 1. Install the packages in the same Python that runs MAMZO. thrember is not on PyPI, so take it from its repository:
 

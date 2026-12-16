@@ -73,11 +73,11 @@ def build_report(info: dict, st: dict) -> dict:
                     "edges": len((st.get("graph") or {}).get("edges", [])),
                     "truncated": (st.get("graph") or {}).get("truncated", []),
                 },
-                "risk_score": "not computed (ML term and heuristic weights not defined yet)",
+                "risk_score": (f"{st['risk']['model_score_100']} / 100 (EMBER2024 model score, not a probability)" if st.get("risk", {}).get("model_score_100") is not None else "not available (no model score for this file)"),
             },
             "8_conclusion": {
-                "malware_classification": ND,
-                "threat_level": ND,
+                "malware_classification": (st.get("risk", {}).get("verdict") or {}).get("label", ND),
+                "threat_level": (st.get("risk", {}).get("verdict") or {}).get("basis", ND),
                 "recommendations": [
                     "Continue with dynamic analysis inside the isolated VM (snapshot first).",
                     "Check the hashes against antivirus databases.",

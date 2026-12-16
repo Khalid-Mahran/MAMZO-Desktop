@@ -1,8 +1,8 @@
 """Named heuristic rules and MITRE ATT&CK mapping (paper phase 9, rule-based part only).
 
 Every hit lists its evidence. Mapping is from import and string INDICATORS, not from observed
-behavior. No numeric score is produced: the paper's weights (c1..c6) and the ML term are not
-defined in the project documents we have, so we do not invent them.
+behavior. No combined score is produced: the paper's weights (c1..c6) are not defined in the project
+documents we have, so we do not invent them. The verdict and the Risk score use the EMBER2024 estimate alone.
 """
 
 TECHNIQUES = {
@@ -201,23 +201,26 @@ def evaluate(artifacts: list) -> dict:
 
 
 VERDICT_MALICIOUS = 0.90
+NO_SIGN = "No strong sign (this does not mean safe)"
 
 
 def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
     """The paper's consensus terms, reported separately. Only the heuristic term has data."""
     prob = ml["malicious_probability"] if ml and ml.get("available") else None
     if prob is None:
-        verdict = {"label": "No verdict", "basis": "The ML model is not available in this build or run, so there is nothing to base a verdict on. Rules alone are not a verdict."}
+        verdict = {"label": "No verdict", "basis": "No model score for this file" + (f" ({ml.get('reason')})" if ml and ml.get("reason") else "") + ". Rules alone are not a verdict."}
     else:
-        label = "Likely malicious" if prob >= VERDICT_MALICIOUS else "Suspicious" if prob >= 0.5 else "No strong sign of malware"
-        verdict = {"label": label, "basis": f"EMBER2024 pre-trained model estimate {prob:.3f}. Likely malicious at 0.90 or more, suspicious from 0.50. "
-                   "Measured by MAMZO on 222 clean Windows files from Python packages: 0 reached 0.90 and 2 reached 0.50; on 258 malware files in the course sample set, 211 reached 0.90. "
-                   "Small, one-sided sets: packed, .NET and commercial files are not covered. Not a probability and not proof."}
+        label = "Likely malicious" if prob >= VERDICT_MALICIOUS else "Suspicious" if prob >= 0.5 else NO_SIGN
+        verdict = {"label": label, "basis": f"EMBER2024 pre-trained model estimate {prob:.3f}. Likely malicious at 0.90 or more, Suspicious from 0.50. "
+                   "Measured by the author, not by the model's creators: on 222 clean Windows files from Python packages 0 reached 0.90 and 2 reached 0.50; "
+                   "on 258 malware files from the course set 211 reached 0.90; on 46 more clean files from real tools 1 reached 0.90 (WinSW, a false positive). "
+                   "The sets are small, do not cover packed, .NET or commercial files, and the model's training data may overlap them. "
+                   "A low score does not mean the file is safe: packed, .NET and new malware can score low. This is a model score, not a probability and not proof."}
     return {
         "verdict": verdict,
-        "model_score_100": round(prob * 100) if prob is not None else None,
+        "model_score_100": min(100, int(prob * 100)) if prob is not None else None,  # rounded down, so the score never reads above the line the label used
         "score": None,
-        "reason": "no combined score: the weights that would merge the ML term, heuristics and threat-intel are not defined. The verdict above uses the ML estimate alone",
+        "reason": "Rule results have no score; no combined score: the weights that would merge the ML term, heuristics and threat-intel are not defined. The verdict above uses the ML estimate alone",
         "terms": {
             "ml_probability": ml["malicious_probability"] if ml and ml.get("available") else None,
             "ml_note": "uncalibrated estimate from a public pre-trained model, not a verdict" if ml and ml.get("available") else None,

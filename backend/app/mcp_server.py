@@ -36,7 +36,7 @@ UNTRUSTED = ("Text below that came from the sample (strings, file names, URLs, r
 INSTRUCTIONS = f"""MAMZO is a static malware-analysis tool. It reads files as bytes and never executes them.
 Typical flow: mamzo_info -> analyze_file(path) -> get_section(...) for details -> get_report.
 {UNTRUSTED}
-Facts only from the results: if a result says "not determined" or "not computed", say so. MAMZO has no risk score; an optional ML probability from a pre-trained public model may appear in section "ml" and the verdict label (Likely malicious at 0.90 or more) comes from it alone; say it is a model estimate, not proof,
+Facts only from the results: if a result says "not determined" or "not computed", say so. MAMZO gives a verdict (Likely malicious at 0.90 or more, Suspicious from 0.50) and a Risk score (model score x100) only for single PE files, taken from the EMBER2024 model in sections "risk" and "ml"; always say it is a model estimate, not a probability and not proof, and that a low score never means the file is safe,
 and heuristics/ATT&CK entries are indicators from imports and strings, not observed behavior.
 strong/weak are rule-confidence labels, not maliciousness: ordinary software triggers them and the false-positive rate on benign software has not been measured. Never call a file malicious or clean from them."""
 
@@ -172,7 +172,8 @@ def _summary(item, st: dict) -> dict:
             "urls": len(iocs["urls"]), "ipv4": len(iocs["ipv4"]), "registry_keys": len(iocs["registry_keys"]),
             "graph_nodes": len(graph.get("nodes", [])), "yara_rules": len((st.get("yara") or {}).get("rules", [])),
         },
-        "risk_score": "not computed (no defined weights); the optional ML probability is in section ml when available; do not invent a combined score",
+        "risk": (st.get("risk") or {}).get("verdict"),
+        "risk_score": (f"{st['risk']['model_score_100']} / 100 (EMBER2024 model score, not a probability; no combined score exists)" if (st.get("risk") or {}).get("model_score_100") is not None else "not available for this file"),
         "limitations": st["limitations"],
         "next": "Use get_section for imports, strings, iocs, graph, yara... or get_report for the full report.",
     }
@@ -193,7 +194,7 @@ def mamzo_info() -> dict:
         "can": ["analyze a file as bytes (PE, ZIP incl. nested ZIPs)", "read results, report, YARA, ATT&CK indicators, graph",
                 "compare with earlier analyses"],
         "cannot": ["execute anything", "read files outside the allowed folders", "use VirusTotal/Hybrid Analysis or any API key",
-                   "produce a verdict or a combined risk score (an optional ML estimate appears only in source builds)"],
+                   "produce a combined risk score (the verdict and Risk score come from the EMBER2024 model alone, for single PE files up to 50 MB)"],
         "warning": UNTRUSTED,
     }
 

@@ -833,7 +833,7 @@ function mdInline(text) {
     const t = m[0];
     if (t.startsWith("**")) out.push(h("b", {}, t.slice(2, -2)));
     else if (t.startsWith("`")) out.push(h("code", {}, t.slice(1, -1)));
-    else out.push(h("a", { href: t, target: "_blank", rel: "noopener noreferrer" }, t));
+    else out.push(h("a", { href: t.replace(/[.,;:]+$/, ""), target: "_blank", rel: "noopener noreferrer" }, t));
     last = m.index + t.length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -868,7 +868,9 @@ function mdRender(src) {
       const ordered = /^\d+\. /.test(ln);
       const items = [];
       while (i < lines.length && /^(- |\d+\. )/.test(lines[i])) items.push(lines[i++].replace(/^(- |\d+\. )/, ""));
-      out.push(h(ordered ? "ol" : "ul", {}, items.map((t) => h("li", {}, mdInline(t)))));
+      const list = h(ordered ? "ol" : "ul", {}, items.map((t) => h("li", {}, mdInline(t))));
+      if (ordered) list.setAttribute("start", ln.match(/^\d+/)[0]);
+      out.push(list);
     } else {
       const para = [];
       while (i < lines.length && lines[i].trim() && !/^(```|#{1,3} |\||- |\d+\. )/.test(lines[i])) para.push(lines[i++]);
