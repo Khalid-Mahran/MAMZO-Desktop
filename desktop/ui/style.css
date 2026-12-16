@@ -82,3 +82,5 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .manual .mtable th, .manual .mtable td { border: 1px solid rgba(255,255,255,.14); padding: 6px 8px; text-align: left; vertical-align: top; }
 
 .verdict { font-size: 1.4rem; font-weight: 700; margin: 4px 0; }
+.manual a { color: #7ab8ff; }
+.manual a:visited { color: #b69bff; }
