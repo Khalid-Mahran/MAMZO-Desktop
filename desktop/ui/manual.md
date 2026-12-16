@@ -105,6 +105,9 @@ Keys stay in a private file in your MAMZO data folder and are never shown again.
 
 MCP (Model Context Protocol) lets an AI assistant call tools on your computer. MAMZO includes an MCP server, so an assistant that supports MCP (Claude Desktop, Claude Code, and other MCP clients) can analyze a sample and read the results itself, instead of you copying text into the chat. The AI client starts MAMZO by itself with the argument --mcp. Nothing runs in the background and no port is opened.
 
+### The easy way: the AI (MCP) button
+Press **AI (MCP)** in the top bar. It shows the folder the AI may read and the exact settings for your copy of MAMZO. **Add MAMZO to Claude Desktop** writes the entry into Claude Desktop's config file for you (after asking, and after making a backup copy); then quit and reopen Claude Desktop and ask it to call mamzo_info. The panel also gives the Claude Code command and an example prompt. MAMZO has no chat of its own: the AI is the client you connect, with its own account.
+
 ### How it is connected
 The AI client launches this command: the MAMZO program with --mcp, and talks to it over standard input and output. You only tell the client what the command is.
 

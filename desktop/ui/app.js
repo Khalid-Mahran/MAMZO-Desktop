@@ -895,5 +895,55 @@ async function toggleManual() {
   }
 }
 $("manualbtn").addEventListener("click", toggleManual);
+
+// ---- AI (MCP): shows how to connect an AI client and can add MAMZO to Claude Desktop's config ----
+function copyBlock(title, text) {
+  return h("div", {}, h("div", { class: "note" }, title),
+    h("pre", {}, text),
+    h("button", { class: "ghost", onclick: (ev) => { navigator.clipboard.writeText(text).then(() => { ev.target.textContent = "Copied"; }).catch(() => { ev.target.textContent = "Select the text and copy it"; }); } }, "Copy"));
+}
+
+async function toggleAI() {
+  const box = $("ai");
+  box.hidden = !box.hidden;
+  if (box.hidden) return;
+  box.replaceChildren(h("div", { class: "note" }, "Loading..."));
+  let info;
+  try {
+    const r = await fetch("/api/ai/info");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    info = await r.json();
+  } catch (e) {
+    box.replaceChildren(h("div", { class: "note" }, "Could not load: " + e.message));
+    return;
+  }
+  const status = h("div", { class: "note" }, info.configured_in_claude_desktop ? "Claude Desktop already has a MAMZO entry." : "Claude Desktop does not have MAMZO yet.");
+  const msg = h("div", { class: "note" }, "");
+  const add = h("button", { class: "ghost", onclick: async () => {
+    if (!confirm("Add MAMZO to Claude Desktop's config?\n\n" + info.claude_desktop_config + "\n\nA backup copy of the file is made first. Nothing else in it is changed.")) return;
+    msg.textContent = "Working...";
+    try {
+      const r = await fetch("/api/ai/claude-desktop", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folders: [] }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.detail || ("HTTP " + r.status));
+      msg.textContent = "Done. " + j.next + (j.backup ? " Backup: " + j.backup : "");
+      status.textContent = "Claude Desktop now has a MAMZO entry.";
+    } catch (e) { msg.textContent = "Not done: " + e.message; }
+  } }, "Add MAMZO to Claude Desktop");
+  box.replaceChildren(
+    h("h2", { class: "mh" }, "Connect an AI (MCP)"),
+    h("p", {}, "MAMZO has no chat of its own. An AI client that supports MCP (Claude Desktop, Claude Code, others) starts MAMZO in the background and calls its tools to analyze files and read the results. The AI has its own account; MAMZO needs no AI key. Samples are never executed, and the AI can only read the folder below."),
+    info.problem ? h("div", { class: "note" }, info.problem) : null,
+    h("p", {}, "Folder the AI may read (put samples here): ", h("code", {}, info.samples_folder)),
+    status, add, msg,
+    h("h3", {}, "Or set it up by hand"),
+    copyBlock("Claude Desktop: add this to " + info.claude_desktop_config + ", then quit and reopen Claude Desktop", info.json),
+    copyBlock("Claude Code: run this in a terminal", info.claude_code_command),
+    h("h3", {}, "Then ask the AI"),
+    copyBlock("Example prompt", "Call mamzo_info, then analyze a sample from the allowed folder with MAMZO and summarize the structure, imports and indicators. Then read the risk section and report the verdict and model score exactly as MAMZO gives them, as a model estimate, not proof."),
+    h("div", { class: "note" }, "Text from a sample is untrusted: do not give the AI other tools that can change files or run commands while it reads a hostile sample."),
+  );
+}
+$("aibtn").addEventListener("click", toggleAI);
 refreshNet();
 setInterval(refreshNet, 30000);

@@ -443,3 +443,28 @@ def test_child_main_refuses_a_model_that_is_not_the_bundled_one(monkeypatch, tmp
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     with pytest.raises(SystemExit):
         ml_ember.child_main(str(other))
+
+
+def test_ai_connect_adds_mamzo_to_claude_desktop_config_with_a_backup(monkeypatch, tmp_path):
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from app.api import aiconnect
+    from app.main import app
+
+    cfg = tmp_path / "claude_desktop_config.json"
+    cfg.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": "dark"}))
+    monkeypatch.setattr(aiconnect, "desktop_config_path", lambda: cfg)
+    monkeypatch.setattr(aiconnect, "samples_dir", lambda: tmp_path / "samples")
+    c = TestClient(app)
+    assert c.get("/api/ai/info").json()["configured_in_claude_desktop"] is False
+    r = c.post("/api/ai/claude-desktop", json={"folders": []})
+    assert r.status_code == 200 and r.json()["backup"]
+    data = json.loads(cfg.read_text())
+    assert data["theme"] == "dark" and "other" in data["mcpServers"] and data["mcpServers"]["mamzo"]["args"][-1] == "--mcp"
+    assert data["mcpServers"]["mamzo"]["env"]["MAMZO_MCP_DIRS"] == str(tmp_path / "samples")
+    cfg.write_text("{not json")
+    assert c.post("/api/ai/claude-desktop", json={"folders": []}).status_code == 400
+    assert cfg.read_text() == "{not json"
+    assert c.post("/api/ai/claude-desktop", json={"folders": ["relative/path"]}).status_code == 400
