@@ -5,6 +5,26 @@ Anything this API cannot know is reported as "not determined" / "not performed",
 ND = "not determined"
 NP = "not performed"
 
+LAMPS = {"red": "RED (likely malicious)", "amber": "AMBER (suspicious)", "green": "GREEN (no strong sign; this does not mean safe)", "grey": "GREY (no verdict)"}
+
+
+def verdict_light(st: dict) -> dict:
+    """The traffic light at the bottom of every report: colour and percentage come from the EMBER2024 model score only."""
+    from app.services.static_analysis import inspector
+
+    ml = st.get("ml") or {}
+    p = ml.get("malicious_probability") if ml.get("available") else None
+    light = inspector.light_for(p)
+    pct = inspector.percent_of(p) if p is not None else None
+    return {
+        "light": light,
+        "lamp": LAMPS[light],
+        "malware_score_percent": pct,
+        "meaning": ("Model score of " + f"{pct}% (EMBER2024). Red from 90%, amber from 50%, green below 50%." if pct is not None
+                    else "No model score for this file" + (f" ({ml.get('reason')})" if ml.get("reason") else "") + "; no light can be given."),
+        "caution": "The percentage is a raw, uncalibrated model score, not a probability and not proof. Green means no strong sign, not safe; packed, .NET and new malware can score low.",
+    }
+
 
 def build_report(info: dict, st: dict) -> dict:
     tri, struct = st["triage"], st.get("structure") or {}
@@ -85,6 +105,7 @@ def build_report(info: dict, st: dict) -> dict:
                 ],
             },
             "9_additional_notes": st["limitations"],
+            "10_verdict_light": verdict_light(st),
         },
     }
 

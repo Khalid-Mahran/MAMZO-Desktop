@@ -84,3 +84,12 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .verdict { font-size: 1.4rem; font-weight: 700; margin: 4px 0; }
 .manual a { color: #7ab8ff; }
 .manual a:visited { color: #b69bff; }
+
+.lamp { display: flex; align-items: center; gap: 12px; margin: 8px 0; }
+.lamp b { font-size: 1.1rem; }
+.lamp .pct { color: var(--mut); font-size: 12px; }
+.bulb { display: inline-block; flex: none; width: 24px; height: 24px; border-radius: 50%; background: currentColor; box-shadow: 0 0 12px currentColor; }
+.lamp.big .bulb { width: 44px; height: 44px; box-shadow: 0 0 20px currentColor; }
+.lamp.big b { font-size: 1.4rem; }
+.bulb.red { color: #ff5470; } .bulb.amber { color: #ff9a3c; } .bulb.green { color: #4cd7a0; } .bulb.grey { color: #8a96ad; box-shadow: none; }
+#inspectview .f-high { color: #ff9aa9; } #inspectview .f-warn { color: #ffc27a; }

@@ -183,6 +183,18 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     _bullets(doc, st["limitations"])
     doc.add_paragraph("Recommended next steps: " + " ".join(rep["sections"]["8_conclusion"]["recommendations"]))
 
+    vl = rep["sections"]["10_verdict_light"]
+    doc.add_heading("10. Verdict light", 1)
+    lp = doc.add_paragraph()
+    dot = lp.add_run("\u25CF  ")
+    dot.font.size = Pt(28)
+    dot.font.color.rgb = {"red": RGBColor(0xD7, 0x26, 0x3D), "amber": RGBColor(0xF0, 0x8A, 0x00), "green": RGBColor(0x1F, 0xA0, 0x5A)}.get(vl["light"], RGBColor(0x88, 0x88, 0x88))
+    word = lp.add_run(clean(vl["lamp"] + (f", {vl['malware_score_percent']}%" if vl["malware_score_percent"] is not None else "")))
+    word.bold = True
+    word.font.size = Pt(14)
+    doc.add_paragraph(clean(vl["meaning"]))
+    doc.add_paragraph(clean(vl["caution"]))
+
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()

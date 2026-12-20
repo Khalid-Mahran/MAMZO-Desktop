@@ -78,7 +78,8 @@ function upload(file, pwOverride) {
     xhr.onload = () => {
       let body = null;
       try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
-      xhr.status === 201 ? resolve(body) : reject(new Error((body && body.detail) || `HTTP ${xhr.status}`));
+      const msg = (body && body.detail) || `HTTP ${xhr.status}`;
+      xhr.status === 201 ? resolve(body) : reject(new Error(msg + (xhr.status === 415 ? ". Use \"Inspect any file\" to look inside it." : "")));
     };
     xhr.onerror = () => reject(new Error("Request failed"));
     const fd = new FormData();
@@ -301,6 +302,20 @@ function MlBlock() {
   return [h("h3", {}, "Machine-learning estimate (optional)"), ...body];
 }
 
+const LAMP_TEXT = { red: "Likely malicious", amber: "Suspicious", green: "No strong sign (this does not mean safe)", grey: "No verdict" };
+function lamp(light, label, percent, big) {
+  const l = LAMP_TEXT[light] ? light : "grey";
+  return h("div", { class: "lamp" + (big ? " big" : "") },
+    h("span", { class: "bulb " + l, role: "img", "aria-label": l + " light" }),
+    h("div", {}, h("b", {}, label || LAMP_TEXT[l]), h("div", { class: "pct" }, percent === null || percent === undefined ? "no model score" : `${percent}% model score`)));
+}
+function lampOfData() {
+  const ml = DATA.ml, p = ml && ml.available ? ml.malicious_probability : null;
+  const light = p === null ? "grey" : p >= 0.9 ? "red" : p >= 0.5 ? "amber" : "green";
+  const pct = DATA.risk.model_score_100 === undefined ? null : DATA.risk.model_score_100;
+  return lamp(light, DATA.risk.verdict ? DATA.risk.verdict.label : "No verdict", pct, false);
+}
+
 function Overview() {
   const t = DATA.triage, pk = DATA.packing;
   return [
@@ -312,7 +327,7 @@ function Overview() {
     ...(pk.indicators.length ? [table(["Indicator", "Section", "Detail"], pk.indicators.map((i) => [i.type, i.section || "", i.detail]))] : []),
     ...PyiContents(pk),
     h("h3", {}, "Verdict"),
-    h("div", { class: "verdict" }, DATA.risk.verdict ? DATA.risk.verdict.label : "No verdict"),
+    lampOfData(),
     h("div", {}, DATA.risk.model_score_100 === null || DATA.risk.model_score_100 === undefined ? "Risk score: not available for this file" + (DATA.ml && DATA.ml.reason ? " (" + DATA.ml.reason + ")" : "") : `Risk score: ${DATA.risk.model_score_100} / 100 (model score; it is not a probability)`),
     h("div", { class: "note" }, DATA.risk.verdict ? DATA.risk.verdict.basis : ""),
     h("h3", {}, "Rule results"),
@@ -708,7 +723,9 @@ function wordButton() {
 function Report() {
   return [h("div", { class: "row" }, wordButton(), saver(`mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.md`, REPORT_MD),
           saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, JSON.stringify(DATA, null, 2))),
-    h("pre", {}, REPORT_MD || "report unavailable")];
+    h("pre", {}, REPORT_MD || "report unavailable"),
+    h("h3", {}, "Verdict light"), lampOfData(),
+    h("div", { class: "note" }, "Colour and percentage come from the EMBER2024 model score only. Red from 90%, amber from 50%, green below 50%. It is a raw model score, not a probability and not proof; green means no strong sign, not safe.")];
 }
 
 const drop = $("drop"), input = $("file");
@@ -1007,5 +1024,76 @@ async function toggleModel() {
   );
 }
 $("modelbtn").addEventListener("click", toggleModel);
+
+// ---- Inspect any file: type, hidden programs, verdict light ----
+function postForm(url, fd, label) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (e) => e.lengthComputable && status(`${label} ${Math.round((100 * e.loaded) / e.total)}%`);
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      xhr.status >= 200 && xhr.status < 300 ? resolve(body) : reject(new Error((body && body.detail) || `HTTP ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new Error("Request failed"));
+    xhr.send(fd);
+  });
+}
+
+async function inspectAny(file) {
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    status("Sending the file to look inside it…");
+    const j = await postForm("/api/inspect", fd, "Sending the file…");
+    status("");
+    drawInspect(file, j);
+  } catch (e) {
+    status(`Inspect failed: ${e.message}`, true);
+  }
+}
+
+async function openProgram(file, offset) {
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("offset", String(offset));
+    status("Cutting the program out of the file (in memory)…");
+    const meta = await postForm("/api/inspect/extract", fd, "Sending the file…");
+    await openAnalysis(meta.analysis_id, `${file.name} @${offset}`);
+  } catch (e) {
+    status(`Could not open the program: ${e.message}`, true);
+  }
+}
+
+function drawInspect(file, j) {
+  const box = $("inspectview"), v = j.verdict;
+  box.hidden = false;
+  const progs = j.programs.map((p) => [
+    p.location, `${p.format} ${p.bits}-bit${p.is_dll ? " DLL" : ""}${p.machine ? " " + p.machine : ""}`, String(p.offset), fmtBytes(p.size),
+    p.ml && p.ml.available ? `${Math.min(100, Math.floor(Math.round(p.ml.malicious_probability * 1e6) / 1e4))}%` : (p.ml ? p.ml.reason : ""),
+    p.format === "PE" ? h("button", { class: "ghost", onclick: () => openProgram(file, p.offset) }, "Open full analysis") : "",
+  ]);
+  box.replaceChildren(
+    h("div", { class: "row" }, h("h2", { class: "mh" }, "Inspect any file"), h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Close")),
+    lamp(v.light, v.label, v.percent, true),
+    h("p", {}, v.basis),
+    h("div", { class: "note" }, v.caution),
+    h("h3", {}, "File"),
+    kv([["Name", j.filename], ["Type", j.file_type.description], ["Size", fmtBytes(j.size_bytes)], ["SHA-256", j.hashes.sha256],
+        ["Format ends at byte", j.format_ends_at === null || j.format_ends_at === undefined ? "not determined" : String(j.format_ends_at)],
+        ["Programs found", String(j.programs.length)]]),
+    h("h3", {}, "Findings"),
+    j.findings.length ? h("ul", {}, j.findings.map((f) => h("li", { class: "f-" + f.level }, f.text))) : h("div", {}, "Nothing unusual found."),
+    ...(j.programs.length ? [h("h3", {}, "Programs inside"), table(["Where", "Kind", "Starts at byte", "Size", "Model score", ""], progs)] : []),
+    h("div", { class: "note" }, j.scope),
+  );
+  box.scrollIntoView({ block: "nearest" });
+}
+
+$("inspectbtn").addEventListener("click", () => $("inspectfile").click());
+$("inspectfile").addEventListener("change", () => { const f = $("inspectfile").files[0]; $("inspectfile").value = ""; if (f) inspectAny(f); });
+
 refreshNet();
 setInterval(refreshNet, 30000);
