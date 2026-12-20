@@ -26,6 +26,12 @@ def verdict_light(st: dict) -> dict:
     }
 
 
+def _explain(st: dict) -> dict:
+    from app.services.static_analysis import explain
+
+    return explain.explain(st)
+
+
 def build_report(info: dict, st: dict) -> dict:
     tri, struct = st["triage"], st.get("structure") or {}
     iocs = st["iocs"]
@@ -105,7 +111,8 @@ def build_report(info: dict, st: dict) -> dict:
                 ],
             },
             "9_additional_notes": st["limitations"],
-            "10_verdict_light": verdict_light(st),
+            "10_plain_explanation": _explain(st),
+            "11_verdict_light": verdict_light(st),
         },
     }
 

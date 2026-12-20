@@ -183,8 +183,16 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     _bullets(doc, st["limitations"])
     doc.add_paragraph("Recommended next steps: " + " ".join(rep["sections"]["8_conclusion"]["recommendations"]))
 
-    vl = rep["sections"]["10_verdict_light"]
-    doc.add_heading("10. Verdict light", 1)
+    ex = rep["sections"]["10_plain_explanation"]
+    doc.add_heading("10. In plain words", 1)
+    doc.add_paragraph(clean(ex["summary_en"]))
+    for r in ex["reasons_en"]:
+        doc.add_paragraph(clean(r), style="List Bullet")
+    doc.add_paragraph(clean(ex["what_to_do_en"]))
+    doc.add_paragraph(clean(ex["caution_en"]))
+
+    vl = rep["sections"]["11_verdict_light"]
+    doc.add_heading("11. Verdict light", 1)
     lp = doc.add_paragraph()
     dot = lp.add_run("\u25CF  ")
     dot.font.size = Pt(28)

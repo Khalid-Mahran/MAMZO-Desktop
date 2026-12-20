@@ -1,0 +1,91 @@
+"""Plain-language explanation of a verdict, in English and Arabic, built only from facts already in the analysis.
+
+Nothing here is a new finding: every sentence is produced from a field the analysis already holds, and the text
+never says more than that field does (a capability is "can", never "did"; a missing model score gives no verdict).
+"""
+from app.services.static_analysis import inspector
+
+_HEAD = {
+    "red": ("The model rates this program as likely malicious.", "النموذج يقيّم هذا البرنامج على أنه على الأرجح خبيث."),
+    "amber": ("The model rates this program as suspicious.", "النموذج يقيّم هذا البرنامج على أنه مشبوه."),
+    "green": ("The model found no strong sign of malware. This does not mean the file is safe.", "النموذج لم يجد دليلًا قويًا على أنه خبيث. هذا لا يعني أن الملف آمن."),
+    "grey": ("No verdict could be given for this file.", "لا يمكن إعطاء حكم لهذا الملف."),
+}
+_ACTION = {
+    "red": ("Do not open it on a normal computer. Keep it away from other people, and check its hash on VirusTotal if you can share the hash.",
+            "لا تفتحه على جهاز عادي. ابعده عن الآخرين، وتحقق من الهاش في VirusTotal إن أمكن مشاركة الهاش."),
+    "amber": ("Treat it with care: do not open it on a normal computer until someone has checked it further.",
+              "تعامل معه بحذر: لا تفتحه على جهاز عادي قبل أن يفحصه شخص آخر بتعمق."),
+    "green": ("If the file came from an unknown source, still check where it came from before you open it.",
+              "إذا جاء الملف من مصدر مجهول، تحقق من مصدره قبل أن تفتحه."),
+    "grey": ("Ask someone to check it with another tool.", "اطلب من شخص آخر فحصه بأداة أخرى."),
+}
+_STRONG = ("C-INJECT", "C-HOLLOW")
+_AR_CAP = {
+    "C-INJECT": "يستطيع حقن كود داخل برنامج آخر",
+    "C-HOLLOW": "يستطيع تفريغ برنامج آخر وتشغيل كوده مكانه (process hollowing)",
+    "C-KEYLOG": "يستطيع تسجيل ما يُكتب على لوحة المفاتيح",
+    "C-DLEXEC": "يستطيع تنزيل شيء من الشبكة ثم تشغيل برنامج",
+    "C-SERVICE": "يستطيع تثبيت خدمة ويندوز وتشغيلها",
+    "C-SOCKET": "يستطيع الاتصال بجهاز عبر الشبكة",
+    "C-HTTP": "يستطيع التحدث مع مواقع الويب",
+    "C-PROCENUM": "يستطيع سرد البرامج الشغالة",
+    "C-ENCFILES": "يستطيع المرور على الملفات وتشفير بيانات (قد يكون برنامج فدية، وليس دليلًا)",
+    "C-PRIV": "يستطيع رفع صلاحياته",
+    "C-ANTIDBG": "يفحص إن كان أحد يراقبه بأداة فحص",
+}
+
+
+def explain(st: dict) -> dict:
+    ml = st.get("ml") or {}
+    prob = ml.get("malicious_probability") if ml.get("available") else None
+    light = inspector.light_for(prob)
+    pct = inspector.percent_of(prob) if prob is not None else None
+    en, ar = [], []
+
+    if pct is not None:
+        en.append(f"Model score: {pct}% (EMBER2024). It is a score, not the chance that the file is malware.")
+        ar.append(f"درجة النموذج: {pct}% (EMBER2024). هي درجة وليست احتمال أن الملف خبيث.")
+
+    caps = [h for h in (st.get("heuristics") or []) if str(h.get("rule_id", "")).startswith("C-")]
+    for h in caps[:6]:
+        en.append(f"By its imported functions it can: {h['name'][0].lower() + h['name'][1:]}. This says what it is able to do, not that it did it.")
+        ar.append(f"من الدوال التي يستوردها: {_AR_CAP.get(h['rule_id'], h['name'])}. هذا ما يستطيع فعله وليس دليلًا على أنه فعله.")
+
+    pk = st.get("packing") or {}
+    if pk.get("indicators"):
+        en.append("The file looks packed or hides its code, which malware often does but legitimate software also does.")
+        ar.append("الملف يبدو مضغوطًا أو يخفي كوده، وهذا شائع في البرمجيات الخبيثة لكن بعض البرامج السليمة تفعله أيضًا.")
+
+    sig = (st.get("structure") or {}).get("signature") or {}
+    if sig.get("present"):
+        en.append("It carries a digital signature" + (" that checks out." if sig.get("verified") else ", but this tool could not confirm it."))
+        ar.append("عليه توقيع رقمي" + (" سليم." if sig.get("verified") else "، لكن الأداة لم تتمكن من تأكيده."))
+    else:
+        en.append("It has no digital signature, so there is no named publisher to check.")
+        ar.append("لا يحمل توقيعًا رقميًا، فلا يوجد ناشر معروف يمكن التحقق منه.")
+
+    iocs = st.get("iocs") or {}
+    n_urls, n_ips = len(iocs.get("urls") or []), len(iocs.get("ipv4") or [])
+    if n_urls or n_ips:
+        en.append(f"Its text contains {n_urls} web address(es) and {n_ips} IP address(es); check where they point before trusting it.")
+        ar.append(f"يحتوي على {n_urls} رابط و{n_ips} عنوان IP في نصه؛ تحقق إلى أين تشير قبل أن تثق به.")
+    if iocs.get("exfil_endpoints") or iocs.get("browser_data_paths"):
+        en.append("It mentions places that data thieves use (upload endpoints or browser data folders).")
+        ar.append("يذكر أماكن يستخدمها لصوص البيانات (عناوين رفع أو مجلدات بيانات المتصفح).")
+
+    if st.get("resources") and any(e.get("embedded_pe") for e in (st["resources"].get("entries") or [])):
+        en.append("It contains another program inside its resources.")
+        ar.append("يحتوي على برنامج آخر داخل موارده.")
+
+    return {
+        "light": light,
+        "summary_en": _HEAD[light][0],
+        "summary_ar": _HEAD[light][1],
+        "reasons_en": en,
+        "reasons_ar": ar,
+        "what_to_do_en": _ACTION[light][0],
+        "what_to_do_ar": _ACTION[light][1],
+        "caution_en": "This is a static check of the file's bytes. It was not run. It can miss new, packed or .NET malware.",
+        "caution_ar": "هذا فحص ثابت لبايتات الملف ولم يتم تشغيله. قد يفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
+    }

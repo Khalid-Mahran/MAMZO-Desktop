@@ -55,6 +55,13 @@ def get_yara(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
     return _result_for(db, analysis_id)[1]["yara"]
 
 
+@router.get("/analysis/{analysis_id}/stix")
+def get_stix(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
+    from app.services.static_analysis import stix_export
+
+    return stix_export.build(_result_for(db, analysis_id)[1])
+
+
 @router.get("/reports/experiment")
 def experiment_report(ids: str, title: str = "Static analysis experiment", db: Session = Depends(get_db)):
     """One Word document for several already-analyzed samples (lab write-up)."""

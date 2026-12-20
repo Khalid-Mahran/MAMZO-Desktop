@@ -152,21 +152,21 @@ def test_report_has_the_light_at_the_bottom_in_all_formats(monkeypatch):
     pe = tiny_pe()
     st = pipeline.analyze("id1", "a.exe", "pe", pe)
     rep = report.build_report({"filename": "a.exe"}, st)
-    vl = rep["sections"]["10_verdict_light"]
+    vl = rep["sections"]["11_verdict_light"]
     assert vl["light"] == "red" and vl["malware_score_percent"] == 95 and "RED" in vl["lamp"]
-    assert list(rep["sections"])[-1] == "10_verdict_light"
+    assert list(rep["sections"])[-1] == "11_verdict_light"
     md = report.to_markdown(rep)
-    assert "## 10. Verdict Light" in md and md.index("Verdict Light") > md.index("Additional Notes")
+    assert "## 11. Verdict Light" in md and md.index("Verdict Light") > md.index("Additional Notes")
     from docx import Document
     d = Document(io.BytesIO(report_docx.build("a.exe", st, rep)))
     texts = [p.text for p in d.paragraphs]
-    assert "10. Verdict light" in texts and any("RED" in t and "95%" in t for t in texts)
+    assert "11. Verdict light" in texts and any("RED" in t and "95%" in t for t in texts)
 
 
 def test_report_light_is_grey_without_a_model_score(monkeypatch):
     monkeypatch.setattr(ml_ember, "score", lambda d: {"available": False, "reason": "no model"})
     st = pipeline.analyze("id2", "a.exe", "pe", tiny_pe())
-    vl = report.build_report({"filename": "a.exe"}, st)["sections"]["10_verdict_light"]
+    vl = report.build_report({"filename": "a.exe"}, st)["sections"]["11_verdict_light"]
     assert vl["light"] == "grey" and vl["malware_score_percent"] is None and "no model" in vl["meaning"]
 
 
