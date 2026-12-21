@@ -41,6 +41,10 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 - **ATT&CK and YARA:** technique hints from the evidence and a draft YARA rule you can save.
 - **Report:** a Word (.docx) report, a Markdown report and the full JSON result.
 - **Several files at once:** choose or drop many files to get a results table (saved as CSV) and one tab per file.
+- **Inspect any file:** the button next to **Choose files** takes any file (a picture, a PDF, a document, an archive, a program). It names the real format from the first bytes, finds where that format ends, and looks for a program hidden inside or appended after it (a Windows program is recognised by its real headers, not by two letters). A program that is found is cut out in memory and scored with the same model; **Open full analysis** sends it to the normal tabs. Files up to 200 MB. It cannot see data hidden in pixels or sound (steganography) or programs that are compressed or encrypted inside the file, and Linux programs are found but not scored.
+- **Verdict light:** a red, amber or green light with a percentage, at the top of the Overview and at the bottom of every report (Word, Markdown, JSON). Red from 90%, amber from 50%, green below 50%, grey when there is no model score. The percentage is the model score, not a probability; green means no strong sign, not safe.
+- **In plain words:** every report explains the verdict in simple English and Arabic, built only from what the analysis found ("it can inject code", never "it injected code"), with what to do next.
+- **Command line and STIX:** `python -m app.cli scan FILE [--lang ar] [--json] [--stix OUT.json]` prints the light and the reasons, and exits with 0 (green), 1 (amber), 2 (red) or 3 (no verdict), so scripts can use it. `--stix` writes a STIX 2.1 bundle of the hashes, the indicators found as text and the ATT&CK hints for threat-intelligence tools (also `GET /api/analysis/{id}/stix`).
 - **History and Similar:** past analyses stay on your computer (you can switch this off), and new files are compared with them.
 - Files up to 5 GB.
 

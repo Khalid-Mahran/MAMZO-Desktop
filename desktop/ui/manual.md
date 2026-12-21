@@ -76,8 +76,29 @@ A draft YARA rule built from specific strings and imports of each PE file. It ne
 ### VirusTotal and Hybrid Analysis
 Optional outside lookups. Only the SHA-256 hash is sent, never the file. They show what those services already know about this exact file. The result is theirs; MAMZO adds no score. Without a key the tab says Add key in Services (section 4).
 
+### Verdict light
+At the top of the Overview and at the bottom of the Report tab (and of every Word, Markdown and JSON report) a light shows the model's answer: red from 90%, amber from 50%, green below 50%, grey when there is no model score for the file. The percentage is the EMBER2024 model score. It is not a probability and not proof: green means no strong sign, not safe, and packed, .NET and new malware can score low. A file with no model score (a ZIP, a file over 50 MB, or a build without the model) gets a grey light and no percentage.
+
+### In plain words
+Every report has a section that explains the verdict in simple English and Arabic: the model score, what the file can do according to its imported functions, whether it looks packed, whether it is signed, which web and IP addresses are in its text, and what to do next. Each sentence comes from a field of the analysis. It says what a file can do, never that it did it.
+
 ### Report
 A Word (.docx) report, a Markdown report and the full JSON result, each with its Save... button. After analyzing several files, Experiment report (.docx) writes one Word file for the whole set (table of samples, ATT&CK and IOC counts, limitations) for a lab write-up. Fields MAMZO cannot know, such as the analyst name, say not provided.
+
+### Inspect any file
+The **Inspect any file** button (next to **Choose files**) opens a file that is not a program: a picture, a PDF, a document, an archive, or anything else. MAMZO reads its bytes and never runs it or opens it in another program. It shows:
+
+- the real format, from the first bytes, not from the file name;
+- where that format ends, and how many bytes follow it;
+- every Windows program (PE) found inside or after the file, with where it starts, its size and its model score; a program is accepted only if its headers are valid, so random bytes that happen to read "MZ" are ignored;
+- Linux programs (ELF), which are found but not scored;
+- ZIP, RAR or 7z archives hidden in pictures, media or unknown files;
+- the verdict light for the worst program found. A file with no program is green with no percentage.
+
+Press **Open full analysis** next to a program to cut it out in memory and open it in the normal tabs. Limits: files up to 200 MB; data hidden in pixels or sound (steganography) and programs that are compressed or encrypted inside the file cannot be seen. The normal **Choose files** button still accepts only programs and ZIP files; for anything else it tells you to use **Inspect any file**.
+
+### Command line and STIX
+Without the window: `python -m app.cli scan FILE` (from the `backend` folder, or the same command in the source build). Options: `--lang ar` for Arabic, `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
 
 ## 4. Get the API keys (optional)
 
@@ -219,6 +240,8 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 | The AI does not list MAMZO | Check the command path in the config, restart the client, then ask it to call mamzo_info |
 
 ## 9. What MAMZO does not do
+
+- It does not find data hidden inside pixels or sound, or programs that are compressed or encrypted inside a file. It does not score Linux programs.
 
 - It does not run samples, so it cannot see runtime behavior. Use an isolated VM for that.
 - A packed or encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
