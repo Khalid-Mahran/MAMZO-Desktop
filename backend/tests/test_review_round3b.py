@@ -160,3 +160,18 @@ def test_an_upgrade_keeps_the_open_version_whole(tmp_path):
         r = run()
         assert r.returncode == 0 and "from before" in r.stdout and held.read() == "x"
     assert not (app / "old.so").exists() and "two" in (app / "MAMZO").read_text() and not list(app.parent.glob("*.new-*"))
+
+
+def test_the_model_process_reads_a_two_digit_openssl_version():
+    from app.services.static_analysis import ml_ember
+
+    seen = {}
+    sys.modules["oscrypto"] = type(sys)("oscrypto")
+    try:
+        code = ml_ember._FIX.replace("    import oscrypto.asymmetric", r"    seen['v'] = _re.search('\\b(\\d\\.\\d\\.\\d[a-z]*)\\b', 'OpenSSL 3.5.14 1 Dec 2026')[1]")
+        exec(code, {"sys": sys, "seen": seen})
+    finally:
+        del sys.modules["oscrypto"]
+    import re
+    assert seen["v"] == "3.5.14" and re.search(r"a", "a") and re.search.__module__ == "re"
+    assert ml_ember._FIX in ml_ember._CHILD

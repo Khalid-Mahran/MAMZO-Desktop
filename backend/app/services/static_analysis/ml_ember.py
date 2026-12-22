@@ -30,6 +30,23 @@ MAX_BYTES = 50 * 1024 * 1024
 TIMEOUT_SECONDS = 60
 MEMORY_LIMIT = 3 * 1024 ** 3
 
+# oscrypto (used by thrember through signify) reads only one digit of each part of the OpenSSL version, so 3.0.13 or 3.5.10 stops it.
+_FIX = r"""
+import re as _re
+_search = _re.search
+_re.search = lambda p, s, f=0: _search(r"\b(\d+\.\d+\.\d+[a-z]*)\b" if p == "\\b(\\d\\.\\d\\.\\d[a-z]*)\\b" else p, s, f)
+try:
+    import oscrypto
+    import os as _os
+    _in = getattr(sys, "_MEIPASS", None)
+    if _in and sys.platform.startswith("linux") and all(_os.path.exists(_os.path.join(_in, _n)) for _n in ("libcrypto.so.3", "libssl.so.3")):
+        oscrypto.use_openssl(_os.path.join(_in, "libcrypto.so.3"), _os.path.join(_in, "libssl.so.3"))
+    import oscrypto.asymmetric
+except Exception:
+    pass
+_re.search = _search
+"""
+
 _CHILD = r"""
 import json, sys
 try:  # limits first, before any native code reads the hostile file (POSIX; each one on its own, macOS refuses some)
@@ -46,6 +63,7 @@ except Exception:
     pass
 import hashlib
 import lightgbm as lgb
+#FIX#
 import thrember
 data = sys.stdin.buffer.read()
 raw = open(sys.argv[1], "rb").read()
@@ -54,6 +72,7 @@ if hashlib.sha256(raw).hexdigest() != %r:
 booster = lgb.Booster(model_str=raw.decode("utf-8"))
 print(json.dumps({"p": float(thrember.predict_sample(booster, data))}))
 """ % (MEMORY_LIMIT, TIMEOUT_SECONDS * 8, MODEL_SHA256)
+_CHILD = _CHILD.replace("#FIX#\n", _FIX)
 
 _ENV_KEEP = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "TMPDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LD_LIBRARY_PATH",
              "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "VIRTUAL_ENV", "CONDA_PREFIX"}
@@ -89,6 +108,7 @@ def child_main(model_file: str) -> None:
     except Exception:  # noqa: BLE001 - no resource module on Windows
         pass
     import lightgbm as lgb
+    exec(_FIX, {"sys": sys})  # noqa: S102 - our own constant text above, the same as in _CHILD
     import thrember
     with open(0, "rb", closefd=False) as fin:
         data = fin.read()
