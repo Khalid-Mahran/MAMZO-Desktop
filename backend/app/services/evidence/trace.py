@@ -160,7 +160,7 @@ def parse(buf, opts: dict) -> dict:
                 continue
             matched += 1
             pids[rpid] += 1
-            op, path, result = row[ix["operation"]], row[ix["path"]], row[ix["result"]]
+            op, path, result = _clip(row[ix["operation"]], 60), row[ix["path"]], row[ix["result"]]
             detail = row[ix["detail"]] if "detail" in ix else ""
             if len(ops) < 1000 or op in ops:
                 ops[op] += 1

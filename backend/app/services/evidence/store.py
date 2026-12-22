@@ -21,7 +21,7 @@ def _path(item: Investigation) -> Path:
 def load(item: Investigation) -> list[dict]:
     try:
         data = json.loads(_path(item).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return []
     return [r for r in data if _whole(r)] if isinstance(data, list) else []
 
@@ -29,7 +29,31 @@ def load(item: Investigation) -> list[dict]:
 SCHEMA = 2  # findings of an older MAMZO have another shape: they are not shown, and the file can be added again
 
 
+def check(found: dict) -> None:
+    """Raises when a part of the program could not show these findings."""
+    from app.services import behavior
+    from app.services.evidence import correlate
+    from app.services.static_analysis import report
+
+    json.dumps(found, allow_nan=False)
+    links = correlate.correlate(None, [found])
+    b = behavior.build({}, [found])
+    behavior.action_list(b)
+    behavior.ioc_rows({"triage": {"hashes": {}}}, [found])
+    report._evidence({"items": [found], "links": links})
+
+
 def _whole(r) -> bool:
+    if not _shape(r):
+        return False
+    try:
+        check(r)
+        return True
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        return False  # damaged on the disk: one bad entry must not close the page of the others
+
+
+def _shape(r) -> bool:
     return (isinstance(r, dict) and r.get("schema") == SCHEMA and isinstance(r.get("findings"), dict)
             and all(isinstance(r.get(k), str) for k in ("id", "kind", "name", "sha256", "kind_label")))
 

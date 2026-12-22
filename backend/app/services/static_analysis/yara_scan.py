@@ -108,7 +108,7 @@ def _scan(data, rules_text: str | None = None) -> dict:
     from app.services.static_analysis.sanitize import scrub
 
     try:
-        hits = rules.match(data=data, timeout=SECONDS)
+        hits = rules.match(data=data, timeout=SECONDS, console_callback=lambda text: None)  # console.log would write into the answer
     except yara.TimeoutError:
         raise YaraError(f"The scan took longer than {SECONDS} seconds and was stopped.")
     except yara.Error as e:

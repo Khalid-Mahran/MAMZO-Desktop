@@ -73,9 +73,17 @@ def _read_cached(item: Investigation):
     """The cached result, or None if it is missing, damaged (for example cut short by a crash) or from an older schema."""
     try:
         stored = json.loads(_result_path(item).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
-    return stored if isinstance(stored, dict) and stored.get("schema_version") == SCHEMA_VERSION else None
+    if not isinstance(stored, dict) or stored.get("schema_version") != SCHEMA_VERSION:
+        return None
+    from app.schemas.static_analysis import StaticResultOut
+
+    try:
+        StaticResultOut.model_validate(stored)
+    except ValueError:
+        return None  # damaged on the disk: it is made again
+    return stored
 
 
 def _write_cached(item: Investigation, result: dict) -> None:

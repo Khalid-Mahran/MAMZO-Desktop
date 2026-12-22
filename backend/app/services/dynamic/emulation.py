@@ -31,6 +31,7 @@ _KINDS = {
 _TRAFFIC = {"connect": "connect", "bind": "listen on", "accept": "accept a connection from", "data_out": "send to", "data_in": "receive from"}
 _PORTS = {"INTERNET_DEFAULT_HTTP_PORT": 80, "INTERNET_DEFAULT_HTTPS_PORT": 443, "INTERNET_DEFAULT_FTP_PORT": 21}
 _ROOTS = {0x80000000: "HKEY_CLASSES_ROOT", 0x80000001: "HKEY_CURRENT_USER", 0x80000002: "HKEY_LOCAL_MACHINE", 0x80000003: "HKEY_USERS"}
+MOST = 200_000  # events read from one report
 _QUIET = {"file_open", "file_read", "reg_open_key", "reg_read_value", "module_load"}
 _SPLIT = re.compile(r"(?:ExA|ExW|Ex|A|W)$")
 _NOTE = re.compile(r"(?i)speakeasy_(?:user|host)|^10\.1\.2\.3$")
@@ -107,7 +108,7 @@ def parse(rep: dict) -> dict:
 
     total = 0
     owners = {x.get("pid"): x.get("path") for x in rep.get("processes") if isinstance(x, dict) and isinstance(x.get("pid"), int)} if isinstance(rep.get("processes"), list) else {}
-    for run in rep.get("runs") if isinstance(rep.get("runs"), list) else []:
+    for run in rep["runs"][:5000] if isinstance(rep.get("runs"), list) else []:
         if not isinstance(run, dict):
             continue
         n = run.get("instruction_count") if isinstance(run.get("instruction_count"), int) and 0 <= run["instruction_count"] < 1 << 53 else 0
@@ -117,12 +118,14 @@ def parse(rep: dict) -> dict:
             ends.append(_s(f"{run.get('type')} {run.get('name') or ''}: {err.get('type')}" + (f" at {err['api_name']}" if err.get("api_name") else "") + (f" ({err['message']})" if err.get("message") else ""), 250))
         if n and run.get("events_cut"):
             ends.append(f"only the first events of {run['events_cut']} were kept")
-        evs = [_clean(e) for e in run.get("events") or [] if isinstance(e, dict)] if isinstance(run.get("events"), list) else []
+        evs = [_clean(e) for e in run["events"][:max(0, MOST - total)] if isinstance(e, dict) and e.get("event")] if isinstance(run.get("events"), list) else []
+        if isinstance(run.get("events"), list) and len(run["events"]) > MOST - total and not any("this report holds" in x for x in ends):
+            ends.append(f"this report holds more than {MOST} events, and the rest was not read")
         home = run.get("pid") if isinstance(run.get("pid"), int) else None
         # The emulator calls every export of a DLL by itself, with invented arguments. That says what the export can do, not that the DLL did it.
         origin = f"export {_s(run.get('name'), 80)}" if run.get("type") == "export" else None
         own, foreign = owners.get(home), False
-        for c in run.get("dynamic_code") if isinstance(run.get("dynamic_code"), list) else []:
+        for c in run["dynamic_code"][:200] if isinstance(run.get("dynamic_code"), list) else []:
             first = (c.get("contents") or [{}])[0] if isinstance(c, dict) and isinstance(c.get("contents"), list) else {}
             if isinstance(c, dict) and isinstance(first, dict):
                 x = _clean({"event": "own_code", **first, "base": c.get("region"), "size": c.get("size"), "pid": None})

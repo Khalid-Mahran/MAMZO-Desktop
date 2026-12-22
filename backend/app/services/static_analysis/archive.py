@@ -4,6 +4,7 @@ Full extraction (MAX_EXTRACTION_DEPTH in the paper) is a later milestone and nee
 """
 import zipfile
 
+from app.services.static_analysis.sanitize import scrub
 from app.services.static_analysis.zipio import open_zip
 
 MAX_ENTRIES_LISTED = 200
@@ -30,14 +31,14 @@ def list_zip(data: bytes) -> dict:
     for i in infos:
         n = i.filename
         if n.startswith("/") or n.startswith("\\") or ".." in n.replace("\\", "/").split("/") or (len(n) > 1 and n[1] == ":"):
-            indicators.append({"type": "path_traversal_name", "detail": n[:MAX_NAME_LEN]})
+            indicators.append({"type": "path_traversal_name", "detail": scrub(n)[:MAX_NAME_LEN]})
             break
     if any(i.flag_bits & 0x1 for i in infos):
         indicators.append({"type": "encrypted_members", "detail": "some members are password protected"})
 
     entries = [
         {
-            "name": i.filename[:MAX_NAME_LEN],
+            "name": scrub(i.filename)[:MAX_NAME_LEN],
             "size": i.file_size,
             "compressed_size": i.compress_size,
             "encrypted": bool(i.flag_bits & 0x1),

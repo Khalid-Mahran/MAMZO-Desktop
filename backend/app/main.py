@@ -4,6 +4,7 @@ import sys
 import time
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import OperationalError
 
@@ -119,6 +120,14 @@ if os.environ.get("MAMZO_SETTINGS"):  # desktop app: the API also needs the secr
             return response
 
     app.add_middleware(SessionToken)
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_request(request, exc):
+    """The usual answer without the input: it can hold a key, or values that JSON cannot carry."""
+    from starlette.responses import JSONResponse
+
+    return JSONResponse({"detail": [{"loc": [str(x) for x in e.get("loc", ())], "msg": str(e.get("msg", "")), "type": str(e.get("type", ""))} for e in exc.errors()]}, status_code=422)
 
 
 @app.exception_handler(OSError)

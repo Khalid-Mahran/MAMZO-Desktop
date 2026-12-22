@@ -224,9 +224,9 @@ def parse_file(kind: str, buf) -> dict:
     if kind == "strace":
         return from_strace(bytes(buf).decode("latin-1"))
     try:
-        rep = json.loads(bytes(buf))
+        rep = _plain(json.loads(bytes(buf)))
     except (ValueError, RecursionError):
         raise EvidenceError("The JSON file is damaged.")
     if not emulation.looks_like(rep):
         raise EvidenceError("This JSON is not a Speakeasy report.")
-    return from_speakeasy(_plain(rep))
+    return from_speakeasy(rep)

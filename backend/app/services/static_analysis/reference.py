@@ -49,8 +49,8 @@ def _facts(data, kind: str) -> dict:
             n = s.Name.rstrip(b"\0").decode("latin-1")
             secs[n if n not in secs else f"{n}#{i}"] = (s.SizeOfRawData, hashlib.sha256(s.get_data()).hexdigest(), bool(s.Characteristics & 0x20000000))
         return {"sections": secs, "imports": {f"{i['dll'].lower()}!{f}" for i in pe_parse.list_imports(pe) for f in i["functions"]}, "exports": set(pe_parse.list_exports(pe, 100000)),
-                "resources": {f"{r['type']}/{r['name']}": (r["size"], r["embedded_pe"]) for r in res.get("entries", [])}, "signature": ((st.get("signature") or {}).get("verification") or {}), "present": (st.get("signature") or {}).get("present"),
-                "entry": st["entry_point_rva"], "overlay": _after(data, (st.get("overlay") or {}).get("offset") or len(data)),
+                "resources": {f"{r['type']}/{r['name']}" + (f" ({r['language']})" if r.get("language") else ""): (r["size"], r["embedded_pe"]) for r in res.get("entries", [])}, "signature": ((st.get("signature") or {}).get("verification") or {}), "present": (st.get("signature") or {}).get("present"),
+                "entry": st["entry_point_rva"], "overlay": _after(data, int((st.get("overlay") or {}).get("offset") or hex(len(data)), 16)),
                 "header": {f"rights of {s.Name.rstrip(bytes(1)).decode('latin-1')}#{i}": hex(s.Characteristics) for i, s in enumerate(pe.sections)}
                 | {"protection flags (ASLR, NX and others)": hex(pe.OPTIONAL_HEADER.DllCharacteristics), "subsystem": pe.OPTIONAL_HEADER.Subsystem, "size of the signature table": _cert(pe),
                    "start of the file before the PE header": hashlib.sha256(bytes(data[:pe.DOS_HEADER.e_lfanew])).hexdigest()}, "time": st["timestamp_utc"]}

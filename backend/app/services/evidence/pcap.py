@@ -156,15 +156,16 @@ def _transport(p: bytes):
 
 class _Side:
     """One direction of a TCP connection: segments by sequence number."""
-    __slots__ = ("base", "segs", "size", "cut", "fin")
+    __slots__ = ("base", "segs", "size", "cut", "fin", "low")
 
     def __init__(self):
-        self.base, self.segs, self.size, self.cut, self.fin = None, [], 0, False, False
+        self.base, self.segs, self.size, self.cut, self.fin, self.low = None, [], 0, False, False, 0
 
     def join(self):
         """Bytes in order plus [(offset, frame, time)]. Stops at the first hole (a lost packet)."""
         out, marks = bytearray(), []
         for rel, frame, t, data in sorted(self.segs, key=lambda s: (s[0], s[1])):
+            rel -= self.low  # segments from before the first one we saw have negative places
             if rel > len(out):
                 return bytes(out), marks, True
             new = data[len(out) - rel:]
@@ -466,11 +467,10 @@ def parse(buf, opts: dict) -> dict:
         if data:
             rel = (seq + (1 if syn else 0) - side.base) & 0xFFFFFFFF
             if rel > 0x7FFFFFFF:
-                if side.segs and rel < 0xFFFFFFFF - 1:
+                if side.segs and not (rel == 0xFFFFFFFF and len(data) <= 1):
                     shift = 0x100000000 - rel
-                    if shift < 1 << 20:  # an earlier segment arrived late, before the first one we saw
-                        side.segs = [(r + shift, f, tt, d) for r, f, tt, d in side.segs]
-                        side.base, rel = seq, 0
+                    if shift + side.low < 1 << 20:  # an earlier segment arrived late, before the first one we saw
+                        rel = side.low = -(0x100000000 - rel)
                     else:
                         continue
                 else:

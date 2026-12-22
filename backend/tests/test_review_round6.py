@@ -125,3 +125,103 @@ def test_a_file_without_a_start_and_bytes_behind_the_end():
     assert ov["size"] == 3004 and ov["looks_like"] == "ZIP archive" and not elf_parse.describe(tiny_elf())["overlay"]["present"]
     say = explain.explain({"detected_type": "elf", "elf": {"overlay": ov}})
     assert any("3004 bytes stand behind" in x for x in say["reasons_en"]) and any("3004" in x for x in say["reasons_ar"])
+
+
+# ---- damaged and hostile input ----
+def test_comparing_programs_with_bytes_behind_the_end():
+    from app.services.static_analysis import reference
+    from test_robustness import tiny_pe
+
+    a = tiny_pe()
+    got = reference.compare(a + b"overlay" * 20, a, "pe", "pe")
+    assert not got["same"] and any("end" in x["what"].lower() or "behind" in x["what"].lower() or "overlay" in x["what"].lower() for x in got["changes"])
+
+
+def test_a_damaged_member_and_the_time_limit_keep_the_rest(monkeypatch):
+    import io
+    import zipfile
+
+    from app.services.static_analysis import deadline, ecosystem, pipeline
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_LZMA) as z:
+        z.writestr("bad.txt", "x" * 200)
+    raw = bytearray(buf.getvalue())
+    at = raw.index(b"\x5d\x00\x00")
+    raw[at] = 0xFF  # impossible LZMA settings
+    st = pipeline.analyze("1", "a.zip", "zip", bytes(raw))
+    assert st["graph"]["truncated"][0]["reason"] == "unreadable_member"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for i in range(5):
+            z.writestr(f"{i}.txt", f"http://host{i}.evil.net/a.php")
+    real, seen = ecosystem.extract_strings, []
+
+    def slow(*a, **k):
+        seen.append(1)
+        if len(seen) == 3:
+            raise deadline.AnalysisTimeout("x")
+        return real(*a, **k)
+
+    monkeypatch.setattr(ecosystem, "extract_strings", slow)
+    st = pipeline.analyze("1", "a.zip", "zip", buf.getvalue())
+    assert st["graph"]["unread"] == 3 and any(t["reason"] == "time_limit" for t in st["graph"]["truncated"]) and any("host0" in u for u in st["iocs"]["urls"])
+
+
+def test_repeated_key_names_do_not_stall():
+    import time
+
+    from app.services.static_analysis import strings_iocs
+
+    t = time.monotonic()
+    strings_iocs.find_iocs({"ascii": ["HKEY_" * 12000] * 3, "utf16": []})
+    assert time.monotonic() - t < 3
+
+
+def test_evidence_with_odd_fields_is_not_kept():
+    import pytest
+
+    from app.services.evidence import EvidenceError, store
+
+    f, _, _ = emu(api(1, "kernel32.Sleep", dwMilliseconds="0x7d0"))
+    row = {"id": "1", "schema": store.SCHEMA, "kind": "sandbox", "kind_label": "x", "name": "s", "sha256": "0", "size_bytes": 1, "findings": f}
+    assert store._whole(row)
+    for k, v in (("odd_memory", 5), ("files_left", ["x"]), ("exit_code", float("nan")), ("events", 5)):
+        assert not store._whole({**row, "findings": {**f, k: v}}), k
+    with pytest.raises(EvidenceError):
+        findings.parse_file("speakeasy", b'{"report_version":1,"runs":[],"x":' + b"[" * 1500 + b"]" * 1500 + b"}")
+
+
+def test_a_name_cannot_pretend_to_be_a_hidden_secret():
+    import io
+    import zipfile
+
+    from app.services.static_analysis import pipeline
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a\u27e6redacted:sha256-deadbeef\u27e7.txt", "x")
+    assert "\u27e6redacted" not in str(pipeline.analyze("1", "a.zip", "zip", buf.getvalue()))
+
+
+def test_console_rules_and_a_bad_request():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.services.static_analysis import yara_scan
+
+    assert yara_scan.scan(b"MZ", 'import "console"\nrule j { condition: console.log("x") }')["matches"][0]["rule"] == "j"
+    r = TestClient(app, base_url="http://127.0.0.1").put("/api/settings", content=b"\xff", headers={"content-type": "text/plain"})
+    assert r.status_code == 422 and "input" not in r.text
+
+
+def test_segments_in_reverse_order():
+    import time
+
+    from test_evidence import C, S, _eth, _ip4, _tcp, pcap
+    from test_review_round4 import read
+
+    req = b"GET /long HTTP/1.1\r\nHost: a.example\r\nX: " + b"y" * 30000 + b"\r\n\r\n"
+    parts = [_eth(_ip4(C, S, 6, _tcp(50000, 80, 1000 + i, 24, req[i:i + 2]))) for i in range(0, len(req), 2)]
+    t = time.monotonic()
+    assert read(pcap(parts[::-1]))["http"][0]["url"] == "http://a.example/long" and time.monotonic() - t < 5

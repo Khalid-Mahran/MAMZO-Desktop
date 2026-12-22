@@ -80,6 +80,7 @@ def _read_pyi_toc(data, pos: int, size: int) -> dict:
             break
         _pos, cmp_size, raw_size, flag, typ = struct.unpack_from("!IIIBc", toc, off + 4)
         name = toc[off + 18:off + esize].split(b"\x00")[0].decode("utf-8", "replace")
+        name = scrub(name)
         count += 1
         raw.append((_pos, cmp_size, raw_size, flag, typ.decode("latin-1"), name))
         if len(entries) < LIST_LIMIT:

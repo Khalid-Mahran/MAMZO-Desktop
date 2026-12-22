@@ -7,6 +7,7 @@ Safety rules:
   * Per-member and total byte budgets stop zip bombs. Encrypted members are skipped.
 Risk propagation (gamma) is NOT implemented here: no per-node risk score exists yet.
 """
+import lzma
 import zipfile
 import zlib
 from collections import Counter, deque
@@ -14,13 +15,15 @@ from collections import Counter, deque
 from app.services.static_analysis import deadline, rules, triage
 from app.services.static_analysis.zipio import open_zip
 from app.services.static_analysis.pipeline import analyze_artifact
+from app.services.static_analysis.sanitize import scrub
 from app.services.static_analysis.strings_iocs import extract_strings, find_iocs
 
 MAX_MEMBER_BYTES = 50 * 1024 * 1024
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
+RESERVE = 30  # seconds kept to finish the result when an archive is too much work
 MAX_BEACONS_PER_ARTIFACT = 20
 # What zipfile raises for a damaged member: wrong CRC, broken deflate stream, unsupported compression, bad password flag.
-MEMBER_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError, ValueError)
+MEMBER_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError, ValueError, OverflowError, lzma.LZMAError)
 
 
 def _kind(data: bytes) -> str:
@@ -135,62 +138,72 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             note("unreadable_zip", nodes[parent_id]["label"])
             continue
         with z:
-            for place, info in enumerate(infos):
-                deadline.check()
-                if info.is_dir():
-                    continue
-                label = f"{nodes[parent_id]['label']}!{info.filename}"[:255]
-                encrypted = bool(info.flag_bits & 0x1)
-                if encrypted and info.compress_type == 99:
-                    note("aes_encryption_not_supported", label)
-                    continue
-                if encrypted and not password:
-                    note("encrypted_member", label)
-                    continue
-                if info.file_size > MAX_MEMBER_BYTES:
-                    note("member_too_large", label)
-                    continue
-                if budget["bytes"] + info.file_size > MAX_TOTAL_BYTES:
-                    note("total_size_budget", f"stopped at {label}; {len(infos) - place} not read", len(infos) - place)
-                    break
-                try:
-                    with z.open(info, pwd=password if encrypted else None) as fh:
-                        blob = fh.read(MAX_MEMBER_BYTES + 1)
-                except MEMBER_ERRORS as exc:  # one damaged member must not cancel the analysis of the others
-                    wrong = encrypted and (isinstance(exc, RuntimeError) or "CRC" in str(exc))
-                    note("wrong_password" if wrong else "unreadable_member", label)
-                    continue
-                if len(blob) > MAX_MEMBER_BYTES:
-                    note("member_too_large", label)
-                    continue
-                budget["bytes"] += len(blob)
-                sha = triage.compute_hashes(blob)["sha256"]
-                if sha in nodes:  # visited set: same content seen again, link only
-                    add_edge(sha, parent_id, "EXTRACTED_BY")
-                    continue
-                if len(nodes) >= max_nodes:
-                    note("node_cap", f"max_nodes={max_nodes} reached at {label}")
-                    break
-                kind = _kind(blob)
-                node = {"id": sha, "label": label, "kind": kind, "depth": depth + 1, "size_bytes": len(blob), "summary": None}
-                nodes[sha] = node
-                add_edge(sha, parent_id, "EXTRACTED_BY")
-                if kind in ("pe", "elf"):
-                    res = analyze_artifact(sha, label, kind, blob)
-                    node["summary"] = _summary(res)
-                    add_artifact_evidence(sha, label, res, is_pe=kind == "pe")
-                elif kind == "zip":
-                    queue.append((blob, sha, depth + 1))
-                else:
-                    strings = extract_strings(blob, 5, 100_000, whole=True)
-                    iocs = find_iocs(strings)
-                    if any(iocs.values()):
-                        add_artifact_evidence(
-                            sha, label,
-                            {"triage": {"hashes": {"sha256": sha}}, "import_indicators": [], "packing": {"indicators": []},
-                             "iocs": iocs, "imports": []},
-                            is_pe=False,
-                        )
+            place = 0
+            try:
+                with deadline.earlier(RESERVE):
+                    for place, info in enumerate(infos):
+                        deadline.check()
+                        if info.is_dir():
+                            continue
+                        label = f"{nodes[parent_id]['label']}!{scrub(info.filename)}"[:255]
+                        encrypted = bool(info.flag_bits & 0x1)
+                        if encrypted and info.compress_type == 99:
+                            note("aes_encryption_not_supported", label)
+                            continue
+                        if encrypted and not password:
+                            note("encrypted_member", label)
+                            continue
+                        if info.file_size > MAX_MEMBER_BYTES:
+                            note("member_too_large", label)
+                            continue
+                        if budget["bytes"] + info.file_size > MAX_TOTAL_BYTES:
+                            note("total_size_budget", f"stopped at {label}; {len(infos) - place} not read", len(infos) - place)
+                            break
+                        try:
+                            with z.open(info, pwd=password if encrypted else None) as fh:
+                                blob = fh.read(MAX_MEMBER_BYTES + 1)
+                        except MEMBER_ERRORS as exc:  # one damaged member must not cancel the analysis of the others
+                            wrong = encrypted and (isinstance(exc, RuntimeError) or "CRC" in str(exc))
+                            note("wrong_password" if wrong else "unreadable_member", label)
+                            continue
+                        if len(blob) > MAX_MEMBER_BYTES:
+                            note("member_too_large", label)
+                            continue
+                        budget["bytes"] += len(blob)
+                        sha = triage.compute_hashes(blob)["sha256"]
+                        if sha in nodes:  # visited set: same content seen again, link only
+                            add_edge(sha, parent_id, "EXTRACTED_BY")
+                            continue
+                        if len(nodes) >= max_nodes:
+                            note("node_cap", f"max_nodes={max_nodes} reached at {label}")
+                            break
+                        kind = _kind(blob)
+                        node = {"id": sha, "label": label, "kind": kind, "depth": depth + 1, "size_bytes": len(blob), "summary": None}
+                        nodes[sha] = node
+                        add_edge(sha, parent_id, "EXTRACTED_BY")
+                        if kind in ("pe", "elf"):
+                            res = analyze_artifact(sha, label, kind, blob)
+                            node["summary"] = _summary(res)
+                            add_artifact_evidence(sha, label, res, is_pe=kind == "pe")
+                        elif kind == "zip":
+                            queue.append((blob, sha, depth + 1))
+                        else:
+                            strings = extract_strings(blob, 5, 100_000, whole=True)
+                            iocs = find_iocs(strings)
+                            if any(iocs.values()):
+                                add_artifact_evidence(
+                                    sha, label,
+                                    {"triage": {"hashes": {"sha256": sha}}, "import_indicators": [], "packing": {"indicators": []},
+                                     "iocs": iocs, "imports": []},
+                                    is_pe=False,
+                                )
+            except deadline.AnalysisTimeout:  # the time is over: what was read until now is kept, and the rest is named
+                if deadline.none():
+                    raise
+                note("time_limit", f"stopped in {nodes[parent_id]['label']}; {len(infos) - place} not read", len(infos) - place)
+                for _, waiting, _ in queue:
+                    note("time_limit", f"{nodes[waiting]['label']} was not opened")
+                break
 
     # LOADED_BY: an artifact imports a DLL whose name matches another extracted artifact.
     by_base = {}

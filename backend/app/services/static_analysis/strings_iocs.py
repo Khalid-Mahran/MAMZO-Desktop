@@ -65,7 +65,7 @@ _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,24}")
 _KEY = r"[^\s\"'\\]{1,80}"  # a name may hold single spaces only when another part follows, or the rest of a sentence would be taken
 _REG = re.compile(
-    r"(?:HKEY_[A-Z_]+|HK(?:LM|CU|CR|U|CC)):?\\(?:" + _KEY + r"(?: (?![/\-]|HK(?:LM|CU|CR|U|CC|EY_))[^\s\"'\\:]{1,80}){0,4}\\){0,12}" + _KEY
+    r"(?:HKEY_[A-Z_]{1,40}|HK(?:LM|CU|CR|U|CC)):?\\(?:" + _KEY + r"(?: (?![/\-]|HK(?:LM|CU|CR|U|CC|EY_))[^\s\"'\\:]{1,80}){0,4}\\){0,12}" + _KEY
     + r"|\bSoftware\\Microsoft\\Windows\\CurrentVersion\\Run\w*"
     r"|\bSYSTEM\\(?:CurrentControlSet|ControlSet00\d)\\Services\\" + _KEY,
     re.I,

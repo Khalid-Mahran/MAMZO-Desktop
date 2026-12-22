@@ -28,7 +28,8 @@ router = APIRouter()
 def _keep(db, item, result, found: dict) -> None:
     try:
         correlate.correlate(result, [found])  # what cannot be shown must not be stored: it could not be removed again
-    except (ValueError, KeyError, TypeError, AttributeError):
+        store.check(found)
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
         raise EvidenceError("This file holds values that could not be read.")
     store.add(item, found)
     if not still_there(db, item):
@@ -108,7 +109,7 @@ def cached_code(item) -> dict | None:
         got = json.loads(_code_path(item).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return got["map"] if isinstance(got, dict) and got.get("schema") == SCHEMA_VERSION else None
+    return got["map"] if isinstance(got, dict) and got.get("schema") == SCHEMA_VERSION and isinstance(got.get("map"), dict) and "supported" in got["map"] else None
 
 
 def _code(item) -> dict:
@@ -183,7 +184,9 @@ def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), c
         raise HTTPException(status_code=409, detail=str(err))
     except EvidenceError as err:
         raise HTTPException(status_code=422, detail=str(err))
-    except (ValueError, KeyError, TypeError, AttributeError):  # the guest handled a hostile file: its answer is not trusted to be well formed
+    except AnalysisTimeout:
+        raise HTTPException(status_code=504, detail="The program ran, but reading its recording took too long.")
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):  # the guest handled a hostile file: its answer is not trusted to be well formed
         raise HTTPException(status_code=502, detail="The answer of the sandbox could not be read.")
     return _view(item, result)
 
