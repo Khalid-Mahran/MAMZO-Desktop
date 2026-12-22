@@ -46,10 +46,10 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
             for r in f["dns"]:
                 put(net, r["name"].lower(), w, f"{tag}: DNS lookup in frame {r['first_frame']}")
             for r in f["conversations"]:
-                put(net, r["server"], w, f"{tag}: {r['connections']} connection(s) to port {r['port']}")
+                put(net, r["server"], w, f"{tag}: {r['connections']} {r.get('proto', 'TCP')} connection(s) to port {r['port']}" + ("" if r.get("answered", True) else ", NO ANSWER"))
         elif w == "trace":
             for r in f["remote_endpoints"]:
-                put(net, _split(r["remote"])[0], w, f"{tag}: record {r['first_record']}")
+                put(net, _split(r["remote"])[0], w, f"{tag}: record {r['first_record']}" + (", only attempts" if r.get("only_attempts") else ""))
             for p in f["pids"]:
                 pids.setdefault(int(p) if p.isdecimal() else p, {})[w] = f"{tag}: {f['pids'][p]} events"
         elif w == "dump":
@@ -75,10 +75,11 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
                                (net, "same_host", "The same host or address appears in both places.")):
         for v, where in box.items():
             if len(where) > 1:
-                observed = [a for a in ("pcap", "trace") if a in where and "DNS lookup" not in where[a]]
+                tried = "NO ANSWER" in where.get("pcap", "") or "only attempts" in where.get("trace", "")
+                observed = [a for a in ("pcap", "trace") if a in where and "DNS lookup" not in where[a] and "NO ANSWER" not in where[a] and "only attempts" not in where[a]]
                 asked = "DNS lookup" in where.get("pcap", "")
                 out.append({"kind": kind, "value": v, "seen": [{"where": a, "ref": b} for a, b in where.items()],
-                            "meaning": meaning + (" It was contacted during the recording." if observed and {"sample", "dump", "sandbox", "strace", "speakeasy"} & set(where) else " Its name was looked up during the recording; no connection to it by name was seen." if asked and not observed else "")})
+                            "meaning": meaning + (" It was contacted during the recording." if observed and {"sample", "dump", "sandbox", "strace", "speakeasy"} & set(where) else " Its name was looked up during the recording; no connection to it by name was seen." if asked and not observed else " A connection was tried during the recording, but there was no answer." if tried and not observed else "")})
     for p, where in pids.items():
         if len(where) > 1:
             out.append({"kind": "same_pid", "value": str(p), "seen": [{"where": a, "ref": b} for a, b in where.items()],

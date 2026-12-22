@@ -267,6 +267,7 @@ def trace(job, data):
         left = []
     return {"strace": base64.b64encode(text).decode(), "program": path, "stopped": stopped, "exit_code": proc.returncode, "output": out[:4000].decode("latin-1"),
             "files_left": left[:100], "memory": [{"address": a, "text": t.decode("latin-1")} for t, a in seen.items()],
+            "resolvers": re.findall(r"(?m)^\s*nameserver\s+(\S+)", open("/etc/resolv.conf", errors="replace").read())[:5] if os.path.exists("/etc/resolv.conf") else [],
             "odd_memory": list(odd.values())[:50], "memory_looks": looks}
 
 

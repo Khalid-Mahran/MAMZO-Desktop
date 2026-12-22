@@ -177,7 +177,7 @@ EXTRA_COVERAGE = {
     "yara_generation": "implemented (rule from imports/strings of each PE artifact)",
     "ml_classifier": "pre-trained EMBER2024 LightGBM (PE files up to 50 MB); bundled in the packaged apps; drives the verdict; not merged with the rules",
     "shap_explainability": "not implemented (depends on the ML classifier)",
-    "disassembly": "entry-point listing only (Capstone), no control-flow graph",
+    "disassembly": "entry-point listing and code map (Capstone), no control-flow graph",
     "authenticode": "offline check: does the signature fit this file, who signed it. Certificate chain, revocation and timestamp are not checked",
     "pyinstaller_upx": "detected from markers; PyInstaller scripts are decompressed in memory only (size-limited): nothing is written to disk, imported or run",
     "risk_score": "model score x100 (EMBER2024 only); not a probability; rules and threat-intel are not mixed in",
@@ -189,6 +189,6 @@ LIMITATIONS_V2 = [
     "A digital signature is checked offline (it fits the file or not, and who signed it). The signer is not checked against a trust store, so a signature that fits does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",
     "Strong and weak are rule-confidence labels, not maliciousness. Measured by the author: on 222 clean Windows files from Python packages 47% had a weak hit and 1 file a strong hit; on 123 course malware PE files 106 had any rule and 9 a strong rule. Ordinary software triggers them, so they are not part of the verdict.",
-    "The verdict and Risk score come from the pre-trained public EMBER2024 model (bundled in the packaged apps; from source it needs the model file and the thrember and lightgbm packages). It scores single PE files up to 50 MB only (ZIP files and larger files get no verdict), and its output is a raw, uncalibrated model estimate, not a probability and not proof. It was checked on small sample sets that do not cover packed, .NET or commercial files.",
+    "The verdict and Risk score come from the pre-trained public EMBER2024 model (bundled in the packaged apps; from source it needs the model file and the thrember and lightgbm packages). It scores single PE files up to 50 MB only (Linux programs, ZIP files and larger files get no verdict), and its output is a raw, uncalibrated model estimate, not a probability and not proof. It was checked on small sample sets that do not cover packed, .NET or commercial files.",
     "The model estimate is not combined with the rule hits. No SHAP. Antivirus and threat-intelligence lookups are optional and only use the hash.",
 ]

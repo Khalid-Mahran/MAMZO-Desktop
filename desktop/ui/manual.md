@@ -17,11 +17,11 @@ Download the file for your system from the Releases page: https://github.com/Kha
 
 On a Mac, Apple menu, About This Mac: a chip named Apple M needs arm64, Intel needs x86_64. The apps are not code-signed, so macOS and Windows warn you the first time. If macOS still blocks it: System Settings, Privacy and Security, Open Anyway.
 
-On Linux keep the terminal open while you work; closing it stops MAMZO. Antivirus may delete a real malware sample as soon as you download it: keep samples in a password ZIP or work inside an isolated VM.
+On Linux, closing the MAMZO window stops it. If MAMZO opened in an ordinary browser tab instead, press Quit MAMZO in the page; closing the tab does not stop it. Antivirus may delete a real malware sample as soon as you download it: keep samples in a password ZIP or work inside an isolated VM.
 
 ### Run from source (optional)
 
-Needs Python 3.10 or newer.
+Needs Python 3.11 or newer.
 
 ```
 git clone https://github.com/Khalid-Mahran/MAMZO-Desktop.git
@@ -32,11 +32,11 @@ python desktop/launcher.py
 
 ## 2. Analyze a file
 
-1. Drag a .exe, .dll or .zip onto the drop zone, or press Choose files. You can pick many files at once.
+1. Drag a Windows program (.exe, .dll), a Linux program or a .zip onto the drop zone, or press Choose files. You can pick many files at once.
 2. MAMZO copies the file to a private quarantine folder and analyzes it. Each file opens in its own tab; the x closes the tab.
 3. Click the tabs under it, from Overview to Report.
 
-Files up to 5 GB are accepted. For several files you also get a results table that you can save as CSV.
+Files up to 5 GB are accepted. An analysis stops after 2 minutes. For several files you also get a results table that you can save as CSV.
 
 ### Encrypted ZIP files
 
@@ -97,7 +97,7 @@ This tab answers "what does it do", and it is the only place in MAMZO that can s
 
 **Prepare once.** Install Docker Desktop and start it. In the tab press **Prepare the sandbox**. This downloads about 200 MB, one time. Later runs need no internet.
 
-**Run.** Press the run button and wait.
+**Run.** Press the run button and wait. Files up to 100 MB; a run lasts 5 to 120 seconds.
 
 - A Windows program is run by an emulator (Speakeasy): a simulated processor and a simulated Windows. .NET programs are not supported by it.
 - A Linux program (x86-64) really runs, and strace records its system calls. MAMZO also looks in its memory for addresses.
@@ -129,7 +129,7 @@ Use this tab when the sample was run in an isolated VM and something was recorde
 2. Press **Add evidence file**. To read a file again with other values, add it again.
 3. **Links between sources** lists values that appear in more than one place, for example an address that is in the sample, in memory and in the capture. Matches are exact. A link is a reason to look closer; check that the recordings are from the same run.
 
-The findings go into the report as section 9a. Limits: 500 MB for a file, 12 files for an analysis. A native `.PML` recording must be saved as CSV first. Whole-system memory images are not read. Traffic inside TLS is not readable.
+The findings go into the report as section 9a. Limits: 500 MB for a file (60 MB for strace and Speakeasy files), 12 files for an analysis. A native `.PML` recording must be saved as CSV first. Whole-system memory images are not read. Traffic inside TLS is not readable.
 
 ### Report
 A Word (.docx) report, a Markdown report and the full JSON result, each with its Save... button. After analyzing several files, Experiment report (.docx) writes one Word file for the whole set (table of samples, ATT&CK and IOC counts, limitations) for a lab write-up. Fields MAMZO cannot know, such as the analyst name, say not provided.
@@ -142,14 +142,14 @@ The **Inspect any file** button (next to **Choose files**) opens a file that is 
 - every Windows program (PE) found inside or after the file, with where it starts, its size and its model score; a program is accepted only if its headers are valid, so random bytes that happen to read "MZ" are ignored;
 - Linux programs (ELF), which are found but not scored;
 - ZIP, RAR or 7z archives hidden in pictures, media or unknown files;
-- the verdict light for the worst program found. A file with no program is green with no percentage.
+- the verdict light for the worst program found. A file with no program is green with no percentage. An archive is grey, because its contents are compressed and were not checked; a script is grey, because the model cannot score it.
 
 Press **Open full analysis** next to a program to cut it out in memory and open it in the normal tabs. Limits: files up to 200 MB; data hidden in pixels or sound (steganography) and programs that are compressed or encrypted inside the file cannot be seen. The normal **Choose files** button still accepts only programs and ZIP files; for anything else it tells you to use **Inspect any file**.
 
 ### Command line and STIX
 `python -m app.cli evidence run.pcap trace.csv --sample bad.exe --process bad.exe` reads recorded evidence without the window. Add `--json` for the full result.
 
-Without the window: `python -m app.cli scan FILE` (from the `backend` folder, or the same command in the source build). Options: `--lang ar` for Arabic, `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
+Without the window: `python -m app.cli scan FILE` (from the `backend` folder), or `mamzo scan FILE` after the Linux installer. Files up to 200 MB. The command line cannot take a ZIP password; it lists the parts that were not checked. Options: `--lang ar` for Arabic, `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
 
 ## 4. Get the API keys (optional)
 
@@ -285,7 +285,7 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 | Windows SmartScreen blocks MAMZO.exe | More info, then Run anyway |
 | The sample vanished after download | Antivirus removed it. Use a password ZIP or an isolated VM |
 | An encrypted ZIP is not opened | Enter the password before choosing the file |
-| Linux opens a browser tab | Install Chromium (sudo apt install chromium) and start MAMZO again: it then has its own window. Keep the terminal open |
+| Linux opens a browser tab | Install Chromium (sudo apt install chromium) and start MAMZO again: it then has its own window |
 | VirusTotal tab says no API key | Add a key in Services |
 | The Graph shows one dot | A single .exe has no relations. Try a ZIP or a file with URLs |
 | The AI says the file is outside the allowed folders | Put the file in the samples folder or add its folder to MAMZO_MCP_DIRS, then restart the AI client |

@@ -21,7 +21,7 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 
 ## How to use
 
-1. Open MAMZO. Drag a `.exe`, `.dll` or `.zip` onto the drop zone, or press **Choose file**.
+1. Open MAMZO. Drag a Windows program (`.exe`, `.dll`), a Linux program or a `.zip` onto the drop zone, or press **Choose file**.
 2. The file is copied to a private quarantine folder and analyzed. It opens in its own tab (one tab per file).
 3. Click through the tabs: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **Behavior**, **Evidence**, **Report**.
 4. Use **Save…** on the YARA and Report tabs to export a rule, a Markdown report or the full JSON.
@@ -49,12 +49,12 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 - **Verdict light:** a red, amber or green light with a percentage, at the top of the Overview and at the bottom of every report (Word, Markdown, JSON). Red from 90%, amber from 50%, green below 50%, grey when there is no model score. The percentage is the model score, not a probability; green means no strong sign, not safe.
 - **In plain words:** every report explains the verdict in simple English and Arabic, built only from what the analysis found ("it can inject code", never "it injected code"), with what to do next.
 - **Command line and STIX:** `python -m app.cli scan FILE [--lang ar] [--json] [--stix OUT.json]` prints the light and the reasons, and exits with 0 (green), 1 (amber), 2 (red) or 3 (no verdict), so scripts can use it. `--stix` writes a STIX 2.1 bundle of the hashes, the indicators found as text and the ATT&CK hints for threat-intelligence tools (also `GET /api/analysis/{id}/stix`).
-- **History and Similar:** past analyses stay on your computer (you can switch this off), and new files are compared with them.
+- **History and Similar:** every analysis and its sample stay on your computer until you delete them (**Delete** or **Delete history**). New files are compared with them; **Compare with earlier files** switches only that comparison off.
 - Files up to 5 GB.
 
 ## Optional online lookups (off until you add a key)
 
-By default MAMZO never touches the network (the header shows **Local only**). In **Services** you can add your own
+MAMZO uses the network only when you press **Prepare the sandbox** (one download) or add a lookup key; otherwise the header shows **Local only**. In **Services** you can add your own
 free API key for **VirusTotal** and/or **Hybrid Analysis**. Then each analysis gets a **Check** button that looks up the
 file's SHA-256 hash and shows what those services already know. Only the hash is sent, never the file, and the keys stay in
 your own data folder. Results come from those services and are shown as theirs; MAMZO adds no score of its own.
@@ -87,7 +87,7 @@ analyze a sample for you and read the results, instead of you copying text into 
 
 ## What it does not do
 
-It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; ZIP files and larger files get no verdict. Measured by the author: 222 clean Windows files from Python packages, none reached 0.90 and 2 reached 0.50; 258 malware files from the course set, 211 reached 0.90; 46 more clean files from real tools, 1 reached 0.90 (WinSW, a false positive). The 211 of 258 is 82% of that malware set; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. The sets are small, were not checked for duplicates between them beyond SHA-256, and do not cover packed, .NET or commercial software. The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
+It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; Linux programs, ZIP files and larger files get no verdict. Measured by the author: 222 clean Windows files from Python packages, none reached 0.90 and 2 reached 0.50; 258 malware files from the course set, 211 reached 0.90; 46 more clean files from real tools, 1 reached 0.90 (WinSW, a false positive). The 211 of 258 is 82% of that malware set; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. The sets are small, were not checked for duplicates between them beyond SHA-256, and do not cover packed, .NET or commercial software. The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
 The sandbox has no internet and a program can notice it, so use an isolated VM for a full picture. A packed or
 encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 
@@ -103,7 +103,7 @@ Results and quarantined samples stay on your machine:
 
 ## Build from source
 
-Needs Python 3.10 or newer.
+Needs Python 3.11 or newer.
 
 ```bash
 pip install -r requirements-desktop.txt

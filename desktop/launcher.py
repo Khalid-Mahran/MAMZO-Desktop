@@ -121,6 +121,9 @@ def say(text: str) -> None:
         pass
 
 
+IN_TAB, QUIT = threading.Event(), threading.Event()  # shown in an ordinary browser tab; the Quit button was pressed
+
+
 def start_server():
     import uvicorn
     from fastapi.staticfiles import StaticFiles
@@ -129,6 +132,16 @@ def start_server():
     from app.main import app
 
     init_db()
+
+    @app.get("/api/quit")
+    def can_quit():
+        return {"available": IN_TAB.is_set()}
+
+    @app.post("/api/quit")
+    def quit_now():
+        QUIT.set()
+        return {"ok": True}
+
     app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")
     port = free_port()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None))
@@ -217,6 +230,10 @@ def main() -> None:
         from app.services.static_analysis.yara_scan import child_main as yara_main
         yara_main()
         return
+    if sys.argv[1:2] in (["scan"], ["evidence"], ["--help"]):  # the command line, also in the packaged app
+        sys.path.insert(0, str(HOME / "backend"))
+        from app.cli import entry
+        sys.exit(entry(sys.argv[1:]))
     if "--mcp" in sys.argv[1:]:
         run_mcp()
         return
@@ -230,10 +247,17 @@ def main() -> None:
             while True:
                 time.sleep(1)
         elif not show_native_window(port) and not (sys.platform == "linux" and show_app_window(open_url)):
+            IN_TAB.set()
+            if getattr(sys, "frozen", False) and sys.platform == "linux":  # the browser needs the libraries of the system, not ours
+                old = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+                os.environ.pop("LD_LIBRARY_PATH", None)
+                if old:
+                    os.environ["LD_LIBRARY_PATH"] = old
             webbrowser.open(open_url)
-            say("Close this window or press Ctrl+C to stop MAMZO.")
-            while True:
-                time.sleep(1)
+            say("Press Quit MAMZO in the page, or Ctrl+C here, to stop MAMZO.")
+            while not QUIT.wait(1):
+                pass
+            time.sleep(0.5)  # let the answer of the button reach the page
     except KeyboardInterrupt:
         pass
     finally:

@@ -5,6 +5,7 @@ Static only: the file is read as bytes, never run. `evidence` reads recordings m
 import argparse
 import hashlib
 import json
+import os
 import sys
 
 from app.services import validation
@@ -46,9 +47,10 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
             print(f"type: {res['file_type']['description']}   sha256: {res['hashes']['sha256']}")
             for f in res["findings"]:
                 print(" -", f["text"] if isinstance(f, dict) else f)
+            print(v["basis"])
             print(v["caution"])
         if stix_out:
-            print("STIX export needs a full analysis of a PE or ZIP; not written.", file=sys.stderr)
+            print("STIX export needs a full analysis of a PE, ELF or ZIP; not written.", file=sys.stderr)
         return _EXIT[v["light"]]
     st = pipeline.analyze(hashlib.sha256(data).hexdigest()[:32], name, kind, data)
     rep = report.build_report({"filename": name}, st)
@@ -61,6 +63,8 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
         print(f"{_DOT[lamp['light']]}  " + ex["summary_" + lang] + (f"  [{pct}%]" if pct is not None else ""))
         for r in ex["reasons_" + lang]:
             print(" -", r)
+        for t in st["graph"]["truncated"][:20]:
+            print(f" ! NOT checked ({t['reason']}): {t['detail']}")
         print(ex["what_to_do_" + lang])
         print(ex["caution_" + lang])
     if stix_out:
@@ -136,5 +140,22 @@ def main(argv=None) -> int:
     return _scan(a.file, a.lang, a.json, a.stix)
 
 
+def entry(argv=None) -> int:
+    """main() for a real console: never the exit code 1 of a crash, which would read as "amber"."""
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):
+            s.reconfigure(encoding="utf-8", errors="backslashreplace")
+    try:
+        code = main(argv)
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:  # `| head` closed the pipe
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 64
+    except Exception as e:  # noqa: BLE001
+        print(f"the scan failed: {type(e).__name__}: {e}", file=sys.stderr)
+        return 64
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entry())

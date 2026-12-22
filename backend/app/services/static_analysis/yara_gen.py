@@ -41,8 +41,9 @@ def _rule(art: dict) -> str | None:
         return None
     name = "MAMZO_" + art["sha256"][:12]
     is_pe = art.get("is_pe", True)  # a script or config inside a ZIP has no MZ header and no imports
+    shown = _esc(re.sub(r"[^\x20-\x7e]", "?", art["name"][:80]))
     lines = (['import "pe"', ""] if is_pe else []) + [f"rule {name} {{", "  meta:",
-             f'    description = "Indicators from {_esc(re.sub(r"[^\x20-\x7e]", "?", art["name"][:80]))}"',
+             f'    description = "Indicators from {shown}"',
              f'    sha256 = "{art["sha256"]}"', '    generated_by = "MAMZO static analysis"',
              '    note = "auto-generated from imports and strings; review before use"']
     if strings:

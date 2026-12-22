@@ -11,7 +11,10 @@ from app.services.static_analysis.sanitize import scrub
 
 NEED = {"process name", "pid", "operation", "path", "result"}
 MAX_ROWS = 400
-_TIME = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})(?:[.,٫](\d{1,7}))?\s*([AaPpصم])?")  # Windows in Arabic writes ص and م
+_TIME = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})(?:[.,٫](\d{1,7}))?")
+_DOTTIME = re.compile(r"^\D*(\d{1,2})\.(\d{2})\.(\d{2})(?:[,.](\d{1,7}))?\D*$")  # Finnish and Danish: 15.04.05
+_PM = re.compile(r"^(?:p\.?\s?m?\.?|م|오후|下午|午後|ch|μμ|μ\.μ\.|du\.|mj\.?|md\.?)$", re.I)  # the word beside a 12-hour time, in the languages of Windows
+_AM = re.compile(r"^(?:a\.?\s?m?\.?|ص|오전|上午|午前|sa|πμ|π\.μ\.|de\.|pd\.?)$", re.I)
 MAX_NAMES = 20_000
 GROUPS = {
     "file_writes": ("WriteFile",), "file_deletes_renames": ("SetDispositionInformationFile", "SetDispositionInformationEx", "SetRenameInformationFile", "SetRenameInformationEx"),
@@ -41,12 +44,18 @@ def looks_like(head: bytes) -> bool:
 
 def _seconds(text: str):
     """Time of day in ticks of 100 ns, or None."""
-    m = _TIME.search((text or "")[:60])
+    text = (text or "")[:60]
+    m = _TIME.search(text) or _DOTTIME.match(text)
     if not m:
         return None
+    words = [w for w in re.split(r"[\s\d:/,\u200e\u200f\u202f-]+", text.replace(m[0], " ") if m.re is _TIME else re.sub(r"[\d.,]{6,}", " ", text)) if w.strip(".")]
     h, mi, s = int(m[1]), int(m[2]), int(m[3])
-    if m[5]:
-        h = h % 12 + (12 if m[5] in "Ppم" else 0)
+    if any(_PM.match(w) for w in words):
+        h = h % 12 + 12
+    elif any(_AM.match(w) for w in words):
+        h = h % 12
+    elif words:
+        return -1  # a word we do not know can mean "afternoon": no time is better than one that is 12 hours wrong
     if h > 23 or mi > 59 or s > 59:
         return None
     return ((h * 60 + mi) * 60 + s) * 10**7 + int((m[4] or "").ljust(7, "0"))
@@ -101,6 +110,7 @@ def parse(buf, opts: dict) -> dict:
     procs, ops, groups, matched, total, bad = Counter(), Counter(), {g: [] for g in GROUPS}, 0, 0, 0
     counts, remotes, pids, persist = Counter(), {}, Counter(), []
     lo = hi = prev = None
+    odd_words = 0
     days = 0
     try:
         for total, row in enumerate(csv.reader(text, delimiter=delim), 1):
@@ -113,6 +123,8 @@ def parse(buf, opts: dict) -> dict:
             if len(procs) < MAX_NAMES or (name, rpid) in procs:
                 procs[(name, rpid)] += 1
             ticks = _seconds(row[ix[tcol]]) if tcol and tcol != "relative time" else None
+            if ticks == -1:
+                ticks, odd_words = None, odd_words + 1
             if ticks is not None:
                 if prev is not None and prev - ticks > 12 * 3600 * 10**7:
                     days += 1  # the recording ran past midnight
@@ -144,7 +156,8 @@ def parse(buf, opts: dict) -> dict:
                 if far and (len(remotes) < MAX_NAMES or far in remotes):
                     r = remotes.setdefault(far, {"remote": _clip(far, 260), "events": 0, "first_record": total, "first_time": when})
                     r["events"] += 1
-            if op in ("RegSetValue", "WriteFile") and result.upper() == "SUCCESS" and _RUN.search(path[:2000]) and len(persist) < 50:
+                    r["only_attempts"] = r.get("only_attempts", True) and op == "TCP Reconnect"
+            if op in ("RegSetValue", "WriteFile") and result.upper() == "SUCCESS" and _RUN.search(path[:2000]) and len(persist) < 50 or op.startswith("SetRenameInformation") and result.upper() == "SUCCESS" and _RUN.search(detail[:2000]) and len(persist) < 50:
                 persist.append(ev)
             if len(groups[g]) < MAX_ROWS:
                 groups[g].append(ev)
@@ -155,6 +168,8 @@ def parse(buf, opts: dict) -> dict:
     if not total:
         raise EvidenceError("The CSV has a header but no events.")
     notes = []
+    if odd_words:
+        notes.append(f"{odd_words} time(s) carry a word this reader does not know (it may mean before or after noon), so they are left out. Export the trace with a 24-hour clock.")
     if bad:
         notes.append(f"{bad} record(s) had missing columns and were skipped.")
     if not (want or pid):

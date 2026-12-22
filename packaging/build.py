@@ -58,6 +58,7 @@ def main() -> None:
         "--collect-submodules", "uvicorn",
         "--collect-all", "mcp_types",
         "--hidden-import", "app.main",
+        "--hidden-import", "app.cli",
         *ml_args,
         "--distpath", str(DIST), "--workpath", str(ROOT / "build"), "--specpath", str(ROOT / "build"),
     ]

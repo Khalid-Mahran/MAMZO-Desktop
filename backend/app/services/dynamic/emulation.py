@@ -20,7 +20,7 @@ CALLS = {
     "Sleep": ("time", "sleep"), "GetTickCount": ("time", "read the clock"), "QueryPerformanceCounter": ("time", "read the clock"), "AdjustTokenPrivileges": ("privilege", "enable a privilege"), "CreateRemoteThread": ("inject", "start a thread in another process"),
     "NtUnmapViewOfSection": ("inject", "remove the image of a process"), "ZwUnmapViewOfSection": ("inject", "remove the image of a process"), "SetThreadContext": ("inject", "change a thread of another process"), "QueueUserAPC": ("inject", "queue code in a thread"),
     "WriteProcessMemory": ("inject", "write into another process"), "VirtualAllocEx": ("inject", "reserve memory in another process"), "ShellExecute": ("process", "run"), "WinExec": ("process", "run"), "DeleteFile": ("file", "delete"),
-    "MoveFile": ("file", "rename"), "CopyFile": ("file", "copy"), "GetProcAddress": ("api", "look up a function by name"),
+    "MoveFile": ("file", "rename"), "CopyFile": ("file", "copy"), "GetProcAddress": ("api", "look up a function by name"), "system": ("process", "run"), "_wsystem": ("process", "run"), "_popen": ("process", "run"), "sendto": ("network", "send to"), "WSASendTo": ("network", "send to"),
 }
 _KINDS = {
     "file_create": ("file", "create"), "file_write": ("file", "write"), "file_read": ("file", "read"), "file_open": ("file", "open"), "file_delete": ("file", "delete"), "directory_create": ("file", "create a folder"),
@@ -70,7 +70,7 @@ def _self(e) -> bool:
 
 def _words(e) -> str:
     """The arguments that hold readable text."""
-    return ", ".join(str(a.get("display")) for a in _args(e) if a.get("type") in ("str", "text", "wstr") and a.get("display"))
+    return ", ".join(str(a.get("display")) for a in _args(e) if a.get("type") in ("str", "text", "wstr") and a.get("display") and not re.fullmatch(r"0x[0-9a-fA-F]+", str(a["display"])))
 
 
 def _clean(e) -> dict:
@@ -117,6 +117,7 @@ def parse(rep: dict) -> dict:
         for e in evs:
             if e.get("event") in _KINDS:
                 shown.setdefault((e.get("pos") or {}).get("tick") if isinstance(e.get("pos"), dict) else None, set()).add(_KINDS[e["event"]][0])
+        exact = {(e["pos"] or {}).get("tick") for e in evs if e["event"] == "api" and _SPLIT.sub("", str(e.get("api_name") or "").split(".")[-1]) in ("URLDownloadToFile", "InternetOpenUrl")}
         for e in evs:
             total += 1
             if total % 2000 == 0:
@@ -127,7 +128,7 @@ def parse(rep: dict) -> dict:
             if kind == "api":
                 name = str(e.get("api_name") or "").split(".")[-1]
                 cat, act = CALLS.get(name) or CALLS.get(_SPLIT.sub("", name)) or (None, None)
-                if not cat or cat in shown.get(tick, ()):
+                if not cat or (cat in shown.get(tick, ()) and tick not in exact):
                     continue
                 if cat == "api":  # an unpacker looks up hundreds of names: one line for all of them
                     found = _words(e)
@@ -137,6 +138,14 @@ def parse(rep: dict) -> dict:
                             at = next((i for i in range(len(events) - 1, -1, -1) if events[i]["act"] == act), None)
                         if found not in names:
                             names.append(found)
+                    continue
+                if act == "list running processes" and _number(e, "dwflags") is not None and not _number(e, "dwflags") & 2:
+                    continue  # a list of the modules or threads, not of the processes
+                if act == "send to":
+                    m = re.search(r"sa_data: 0x([0-9a-f]{4})([0-9a-f]{8})", _arg(e, "to", "lpto"))
+                    if m and "sa_family: 0x2," in _arg(e, "to", "lpto"):  # the simulated Windows prints the bytes of the port in the order of the processor
+                        raw = bytes.fromhex(m[1] + m[2])
+                        add(e, cat, act, ".".join(map(str, raw[2:6])) + f":{int.from_bytes(raw[:2], 'big')}", name)
                     continue
                 if cat == "inject" and _self(e):
                     continue  # an unpacker replaces its own image; no other process is touched
@@ -171,6 +180,8 @@ def parse(rep: dict) -> dict:
                     add(e, "inject", "reserve memory in another process", e.get("path"), f"{e.get('size')} bytes")
             elif kind == "mem_write" and not other:
                 continue
+            elif kind in ("net_dns", "net_http") and tick in exact:
+                continue  # the call beside it holds the full address
             elif kind in _KINDS and kind not in _QUIET:
                 cat, act = _KINDS[kind]
                 if kind == "net_http":

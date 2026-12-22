@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from pathlib import Path
 
 
 def tiny_pe() -> bytes:
@@ -127,6 +128,12 @@ def main(exe: str) -> None:
         assert call(f"{base}/api/reports/{aid}")[0] == 200, "report"
         status, raw = call(f"{base}/api/reports/{aid}?format=docx")
         assert status == 200 and raw[:2] == b"PK", "Word report (python-docx must be bundled)"
+        b2 = "scanform"
+        status, raw = call(f"{base}/api/analysis/{aid}/yara/scan", f"--{b2}--\r\n".encode(), {"Content-Type": f"multipart/form-data; boundary={b2}"})
+        assert status == 200 and json.loads(raw)["rules"] >= 10, "YARA in its own process"
+        parts = [p for p in Path(exe).resolve().parent.parent.rglob("guest.py") if (p.parent / "Dockerfile").is_file()]
+        assert parts, "the sandbox recipe is not in the package"
+        print("YARA process and sandbox recipe OK")
         if sys.platform.startswith("win"):
             print("MCP check skipped: the windowed Windows build has no console for stdio")
         else:

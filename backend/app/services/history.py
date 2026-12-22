@@ -96,7 +96,7 @@ def _load(row: Fingerprint) -> dict:
 
 def find_similar(db: Session, analysis_id: uuid.UUID, limit: int = 20) -> dict:
     if not app_settings.history_enabled():
-        return {"available": False, "disabled": True, "matches": [], "note": "History is switched off."}
+        return {"available": False, "disabled": True, "matches": [], "note": "The comparison with earlier files is switched off."}
     me = db.get(Fingerprint, analysis_id)
     if me is None:
         return {"available": False, "matches": [], "note": "This analysis is not in the comparison memory. Open the file again to compare it."}

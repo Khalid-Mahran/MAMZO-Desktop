@@ -266,7 +266,7 @@ function SimilarList() {
     fetch(`/api/analysis/${id}/similar`).then((r) => r.json()).then(done).catch(() => done({ available: false, matches: [], note: "Request failed" }));
   }
   if (!SIM) return [h("div", { class: "note" }, "Checking history…")];
-  if (SIM.disabled) return [h("div", { class: "note" }, "History is switched off, so nothing is remembered or compared. Turn on \"Remember analyses\" at the top.")];
+  if (SIM.disabled) return [h("div", { class: "note" }, "The comparison with earlier files is switched off. Turn on \"Compare with earlier files\" at the top.")];
   if (!SIM.available) return [h("div", { class: "note" }, SIM.note)];
   const out = [h("div", { class: "note" }, `${SIM.note} Compared with ${SIM.history_size} earlier analysis(es).`)];
   if (!SIM.matches.length) out.push(h("div", {}, "No earlier analysis shares anything we track with this one. This does not mean it is new to the world, only to this computer."));
@@ -1164,6 +1164,12 @@ $("inspectfile").addEventListener("change", () => { const f = $("inspectfile").f
 
 refreshNet();
 setInterval(refreshNet, 30000);
+// Only when MAMZO runs in an ordinary browser tab: closing the tab would leave the program running.
+fetch("/api/quit").then((r) => (r.ok ? r.json() : null)).then((j) => {
+  if (!j || !j.available) return;
+  const b = h("button", { class: "ghost", onclick: async () => { await fetch("/api/quit", { method: "POST" }); document.body.replaceChildren(h("p", { class: "note", style: "padding:40px" }, "MAMZO has stopped. You can close this tab.")); } }, "Quit MAMZO");
+  $("manualbtn").after(b);
+}).catch(() => {});
 
 // ---- Evidence: a packet capture, Procmon CSV, process dump or findings text that was recorded elsewhere ----
 const EV_WHERE = { sandbox: "sandbox", strace: "strace", speakeasy: "emulator", sample: "the sample", pcap: "capture", trace: "trace", dump: "memory", memtext: "findings text" };

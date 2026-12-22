@@ -30,4 +30,4 @@ else
 fi
 update-desktop-database "$data/applications" 2>/dev/null || true
 echo "Done. MAMZO is in the applications menu."
-echo "To remove it later, delete $app and $data/applications/mamzo.desktop. Your analyses are in $data/MAMZO."
+echo "To remove it later, delete $app, $data/applications/mamzo.desktop and $link. Your analyses are in $data/MAMZO."

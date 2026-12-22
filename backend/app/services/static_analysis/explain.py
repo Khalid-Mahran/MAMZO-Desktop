@@ -6,33 +6,33 @@ never says more than that field does (a capability is "can", never "did"; a miss
 from app.services.static_analysis import inspector
 
 _HEAD = {
-    "red": ("The model rates this program as likely malicious.", "النموذج يقيّم هذا البرنامج على أنه على الأرجح خبيث."),
+    "red": ("The model rates this program as likely malicious.", "يرجّح النموذج أن هذا البرنامج خبيث."),
     "amber": ("The model rates this program as suspicious.", "النموذج يقيّم هذا البرنامج على أنه مشبوه."),
     "green": ("The model found no strong sign of malware. This does not mean the file is safe.", "النموذج لم يجد دليلًا قويًا على أنه خبيث. هذا لا يعني أن الملف آمن."),
     "grey": ("No verdict could be given for this file.", "لا يمكن إعطاء حكم لهذا الملف."),
 }
 _ACTION = {
     "red": ("Do not open it on a normal computer. Keep it away from other people, and check its hash on VirusTotal if you can share the hash.",
-            "لا تفتحه على جهاز عادي. ابعده عن الآخرين، وتحقق من الهاش في VirusTotal إن أمكن مشاركة الهاش."),
+            "لا تفتحه على جهاز عادي. أبعده عن الآخرين، وتحقق من بصمته (hash) في VirusTotal إن كان بإمكانك مشاركتها."),
     "amber": ("Treat it with care: do not open it on a normal computer until someone has checked it further.",
-              "تعامل معه بحذر: لا تفتحه على جهاز عادي قبل أن يفحصه شخص آخر بتعمق."),
+              "تعامل معه بحذر: لا تفتحه على جهاز عادي قبل أن يُفحص فحصًا أعمق."),
     "green": ("If the file came from an unknown source, still check where it came from before you open it.",
-              "إذا جاء الملف من مصدر مجهول، تحقق من مصدره قبل أن تفتحه."),
+              "إذا جاء الملف من مصدر مجهول، فتحقق من مصدره قبل أن تفتحه."),
     "grey": ("Ask someone to check it with another tool.", "اطلب من شخص آخر فحصه بأداة أخرى."),
 }
 _STRONG = ("C-INJECT", "C-HOLLOW")
 _AR_CAP = {
-    "C-INJECT": "يستطيع حقن كود داخل برنامج آخر",
-    "C-HOLLOW": "يستطيع تفريغ برنامج آخر وتشغيل كوده مكانه (process hollowing)",
+    "C-INJECT": "يستطيع حقن شيفرة داخل برنامج آخر",
+    "C-HOLLOW": "يستطيع تفريغ برنامج آخر وتشغيل شيفرته الخاصة مكانه (process hollowing)",
     "C-KEYLOG": "يستطيع تسجيل ما يُكتب على لوحة المفاتيح",
     "C-DLEXEC": "يستطيع تنزيل شيء من الشبكة ثم تشغيل برنامج",
     "C-SERVICE": "يستطيع تثبيت خدمة ويندوز وتشغيلها",
     "C-SOCKET": "يستطيع الاتصال بجهاز عبر الشبكة",
     "C-HTTP": "يستطيع التحدث مع مواقع الويب",
-    "C-PROCENUM": "يستطيع سرد البرامج الشغالة",
+    "C-PROCENUM": "يستطيع سرد البرامج قيد التشغيل",
     "C-ENCFILES": "يستطيع المرور على الملفات وتشفير بيانات (قد يكون برنامج فدية، وليس دليلًا)",
     "C-PRIV": "يستطيع رفع صلاحياته",
-    "C-ANTIDBG": "يفحص إن كان أحد يراقبه بأداة فحص",
+    "C-ANTIDBG": "يستطيع التحقق مما إذا كانت أداة تحليل تراقبه",
 }
 
 
@@ -69,7 +69,7 @@ def explain(st: dict) -> dict:
     pk = st.get("packing") or {}
     if pk.get("indicators"):
         en.append("The file looks packed or hides its code, which malware often does but legitimate software also does.")
-        ar.append("الملف يبدو مضغوطًا أو يخفي كوده، وهذا شائع في البرمجيات الخبيثة لكن بعض البرامج السليمة تفعله أيضًا.")
+        ar.append("يبدو أن الملف مضغوط أو يخفي شيفرته، وهذا شائع في البرمجيات الخبيثة، لكن بعض البرامج السليمة تفعله أيضًا.")
 
     sig = (st.get("structure") or {}).get("signature") or {}
     if sig.get("present"):
@@ -84,7 +84,7 @@ def explain(st: dict) -> dict:
     n_urls, n_ips = len(iocs.get("urls") or []), len(iocs.get("ipv4") or [])
     if n_urls or n_ips:
         en.append(f"Its text contains {n_urls} web address(es) and {n_ips} IP address(es); check where they point before trusting it.")
-        ar.append(f"يحتوي على {n_urls} رابط و{n_ips} عنوان IP في نصه؛ تحقق إلى أين تشير قبل أن تثق به.")
+        ar.append(f"عدد الروابط في نصه: {n_urls}، وعدد عناوين IP: {n_ips}. تحقق من وجهتها قبل أن تثق به.")
     if iocs.get("exfil_endpoints") or iocs.get("browser_data_paths"):
         en.append("It mentions places that data thieves use (upload endpoints or browser data folders).")
         ar.append("يذكر أماكن يستخدمها لصوص البيانات (عناوين رفع أو مجلدات بيانات المتصفح).")
@@ -101,6 +101,6 @@ def explain(st: dict) -> dict:
         "reasons_ar": ar,
         "what_to_do_en": _ACTION[light][0],
         "what_to_do_ar": _ACTION[light][1],
-        "caution_en": "The verdict comes from the bytes of the file, not from running it. It can miss new, packed or .NET malware.",
-        "caution_ar": "الحكم مبني على بايتات الملف وليس على تشغيله. قد يفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
+        "caution_en": "The file was only read, not run. No verdict does not mean safe." if light == "grey" else "The verdict comes from the bytes of the file, not from running it. It can miss new, packed or .NET malware.",
+        "caution_ar": "قُرئ الملف فقط ولم يُشغَّل. غياب الحكم لا يعني أن الملف آمن." if light == "grey" else "الحكم مبني على بايتات الملف وليس على تشغيله. قد تفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
     }

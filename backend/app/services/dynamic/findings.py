@@ -1,6 +1,7 @@
 """One shape for every recording of behaviour: events, addresses contacted or found in memory, and what was hidden from the file."""
 import base64
 import json
+import ipaddress
 import re
 import socket
 
@@ -16,7 +17,11 @@ CAUTION_EMU = ("The program ran on a simulated processor with a simulated Window
 CAUTION_RUN = "The program really ran, in a box without a network, so every connection fails by design and what would follow a successful one is not seen. A program can notice strace and behave differently."
 
 
-def _indicators(events: list, texts: list) -> list:
+_ANYHOST = re.compile(r"(?i)^(?=.{4,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,23}$")
+_IP6 = re.compile(r"^\[([0-9a-f:.]+)\]:\d+$", re.I)
+
+
+def _indicators(events: list, texts: list, resolvers=()) -> list:
     """[{value, type, seen}]. seen = used (in an event) or memory (only text in memory)."""
     out = {}
 
@@ -37,17 +42,44 @@ def _indicators(events: list, texts: list) -> list:
 
     for e in events:
         if e["cat"] == "network":
-            if e["target"].endswith(":53"):
+            at, _, port = e["target"].rpartition(":")
+            if port == "53" and (at.strip("[]") in resolvers or re.match(r"(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.", at)):
                 continue  # the name server of the machine, not an address of the program
+            six = _IP6.match(e["target"])
+            if six:
+                try:
+                    if ipaddress.ip_address(six[1]).is_loopback:
+                        continue
+                    put(str(ipaddress.ip_address(six[1])), "ip", "used", e["ref"])
+                except ValueError:
+                    pass
+                continue
             scan(e["target"], "used", e["ref"])
             host = re.sub(r":\d+$", "", e["target"])
-            if "://" not in host and _HOST.match(host):
+            if "://" not in host and (_ANYHOST if e["act"] in ("look up a name", "open a connection", "connect") else _HOST).match(host):
                 put(host.lower(), "host", "used", e["ref"])
         elif e["cat"] == "mutex" and e["target"]:
             put(e["target"], "mutex", "used", e["ref"])
     for t in texts:
         scan(t, "memory")
     return list(out.values())
+
+
+def _alone(low: bytes, value: str) -> bool | None:
+    """True: the value stands in the file by itself. None: only as a part of something longer (192.0.2.1 in 192.0.2.10), which proves nothing. False: not there."""
+    seen = False
+    for raw, step in ((value.encode("utf-8", "replace"), 1), (value.encode("utf-16-le", "replace"), 2)):
+        at = low.find(raw)
+        for _ in range(2000):
+            if at < 0:
+                break
+            seen = True
+            before = low[at - step:at - step + 1] if at >= step else b""
+            after, after2 = low[at + len(raw):at + len(raw) + 1], low[at + len(raw) + step:at + len(raw) + step + 1]
+            if not (before.isalnum() or before == b"-" or after.isalnum() or after == b"-" or (after == b"." and after2.isalnum())):
+                return True
+            at = low.find(raw, at + 1)
+    return None if seen else False
 
 
 def mark_hidden(found: dict, sample) -> None:
@@ -77,7 +109,12 @@ def mark_hidden(found: dict, sample) -> None:
                         continue
                 except OSError:
                     pass
-            x["in_file"] = has(v) or bool(host and has(host))  # programs build an address from a host and a path: the host decides
+            if x.get("type") == "ip" and ":" in v and not ip:
+                x["in_file"] = has(v) or sample.find(socket.inet_pton(socket.AF_INET6, v)) >= 0
+            elif x.get("type") == "mutex":
+                x["in_file"] = has(v)
+            else:
+                x["in_file"] = True if "://" in v and has(v) else _alone(low, host or v.lower())  # programs build an address from a host and a path: the host decides
 
 
 def from_speakeasy(rep: dict) -> dict:
@@ -94,6 +131,7 @@ def from_speakeasy(rep: dict) -> dict:
 def from_strace(text: str, guest: dict | None = None) -> dict:
     p = strace.parse(text)
     g = guest or {}
+    resolvers = {str(x) for x in g.get("resolvers") or []} | {"127.0.0.1", "127.0.0.53", "::1"}
     notes = []
     if g.get("stopped"):
         notes.append(f"The program was stopped: {g['stopped']}. It may do more later.")
@@ -115,7 +153,15 @@ def from_strace(text: str, guest: dict | None = None) -> dict:
             if g.get("output"):
                 notes.append("Message: " + strace._clip(str(g["output"]), 250))
     texts = [str(m.get("text"))[:400] for m in g.get("memory") or [] if isinstance(m, dict)]
-    ind = _indicators(p["events"], texts)
+    asked = 0
+    for e in p["events"]:  # a sandbox without a network shows only the question to the name server, not the name in it
+        at, _, port = e["target"].rpartition(":")
+        if e["cat"] == "network" and port == "53" and at.strip("[]") in resolvers:
+            e["act"], asked = "try to look up a name", asked + e.get("times", 1)
+    asked = asked or (guest and any(e["act"] == "read" and e["target"] == "/etc/resolv.conf" for e in p["events"]))
+    if asked:
+        notes.append("The program tried to look up a name on the internet. The name itself is not visible without a network; look for it in the strings and in the memory text.")
+    ind = _indicators(p["events"], texts, resolvers)
     where = {str(m.get("text")): m.get("address") for m in g.get("memory") or [] if isinstance(m, dict)}
     for x in ind:
         if x["seen"] == "memory":

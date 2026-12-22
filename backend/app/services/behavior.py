@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 LEVELS = ("seen", "can", "hint")
 NAMES = {
     "T1055": "Process Injection", "T1055.012": "Process Hollowing", "T1622": "Debugger Evasion", "T1027": "Obfuscated Files or Information", "T1027.002": "Software Packing", "T1140": "Deobfuscate/Decode Files or Information",
-    "T1071.001": "Web Protocols", "T1105": "Ingress Tool Transfer", "T1112": "Modify Registry", "T1547.001": "Registry Run Keys / Startup Folder", "T1053.003": "Cron", "T1547.004": "Winlogon Helper DLL", "T1543.003": "Windows Service", "T1543.002": "Systemd Service",
+    "T1071.001": "Web Protocols", "T1105": "Ingress Tool Transfer", "T1112": "Modify Registry", "T1547.001": "Registry Run Keys / Startup Folder", "T1053.003": "Cron", "T1547.004": "Winlogon Helper DLL", "T1546.004": "Unix Shell Configuration Modification", "T1547.013": "XDG Autostart Entries", "T1543.003": "Windows Service", "T1543.002": "Systemd Service",
     "T1056.001": "Keylogging", "T1113": "Screen Capture", "T1115": "Clipboard Data", "T1057": "Process Discovery", "T1082": "System Information Discovery", "T1033": "System Owner/User Discovery", "T1087.001": "Local Account Discovery",
     "T1016": "System Network Configuration Discovery", "T1614.001": "System Language Discovery", "T1497.003": "Time Based Evasion", "T1059.003": "Windows Command Shell", "T1059.001": "PowerShell", "T1059.004": "Unix Shell",
     "T1070.004": "File Deletion", "T1036": "Masquerading", "T1036.005": "Match Legitimate Resource Name or Location", "T1222.002": "Linux and Mac File and Directory Permissions Modification", "T1567": "Exfiltration Over Web Service", "T1555.003": "Credentials from Web Browsers",
@@ -31,6 +31,8 @@ ADVICE = {
     "T1105": ("Sysmon 11 (file created) for programs and scripts written by a program that also uses the network.", "Block program downloads for normal users at the proxy."),
     "T1112": ("Sysmon 12 to 14 (registry) for the keys in the evidence.", "Limit who can change machine keys."),
     "T1547.001": ("Sysmon 13 on ...\\CurrentVersion\\Run and the Startup folder.", "Remove the value and the file it points to; list the autostart entries of all machines with Autoruns."),
+    "T1546.004": ("Changes in ~/.bashrc, ~/.profile and /etc/profile.d.", "Remove the added lines; compare the file with the one of a clean user."),
+    "T1547.013": ("New files in ~/.config/autostart.", "Remove the entry and the program it starts."),
     "T1547.004": ("Sysmon 13 on ...\\Winlogon\\Shell and Userinit.", "Set the value back to the one of a clean machine and remove the file it points to."),
     "T1053.003": ("Changes in /etc/cron*, /var/spool/cron and in the crontab of each user.", "Remove the line; allow cron only for named users (cron.allow)."),
     "T1543.003": ("System log event 7045 (a service was installed).", "Remove the service; do not give normal users administrator rights."),
@@ -58,30 +60,41 @@ ADVICE = {
     "T1106": ("Useful together with other signs.", "No direct protection."), "T1027.007": ("Useful together with other signs.", "No direct protection."), "T1055.012": ("Sysmon 1 and 10: a normal program started suspended by the sample.", "Turn on the memory protection of the endpoint product."),
 }
 _RUN = re.compile(r"\\currentversion\\run(?:once|services|onceex)?(?:\\|$)|\\start menu\\programs\\startup\\", re.I)
+_WINLOGON = re.compile(r"\\winlogon\\(?:shell|userinit|notify)", re.I)
+_SERVICE = re.compile(r"\\services\\[^\\]+\\(?:imagepath|servicedll|parameters\\servicedll)", re.I)
+_CRONDIR = re.compile(r"/etc/cron|/var/spool/cron|crontabs", re.I)
+_UNIT = re.compile(r"systemd/(?:system|user)/.*\.(?:service|timer)", re.I)
+_SHELLRC = re.compile(r"/\.(?:bashrc|bash_profile|profile|zshrc|bash_login)$|^/etc/profile", re.I)
+_XDG = re.compile(r"/autostart/[^/]+\.desktop$", re.I)
 _CATEGORY = {"network": None, "process_injection": "T1055", "anti_analysis": "T1622"}
 _SYSTEM_NAMES = ("svchost.exe", "explorer.exe", "lsass.exe", "csrss.exe", "winlogon.exe", "services.exe", "smss.exe", "spoolsv.exe", "rundll32.exe", "taskhost.exe", "taskhostw.exe", "dllhost.exe", "conhost.exe", "wininit.exe", "regsvr32.exe", "ctfmon.exe")
+
+
+def autostart_id(path: str):
+    """The ATT&CK id of a place that starts programs, or None."""
+    low = path.lower()
+    for rx, tid in ((_RUN, "T1547.001"), (_WINLOGON, "T1547.004"), (_SERVICE, "T1543.003"), (_CRONDIR, "T1053.003"), (_UNIT, "T1543.002"), (_SHELLRC, "T1546.004"), (_XDG, "T1547.013")):
+        if rx.search(low):
+            return tid
+    return None
 
 
 def event_techniques(e: dict) -> list:
     """ATT&CK ids that ONE recorded event supports by itself."""
     cat, act, tgt = e["cat"], e["act"], e["target"] or ""
     low = tgt.lower()
-    if e.get("failed") and cat not in ("network", "inject") and act != "try to write":
+    if e.get("failed") and cat not in ("network", "inject") and act != "try to write" and "debugger" not in act:  # under a recorder the debugger check always fails, and that is the point of it
         return []
     out = []
     if cat == "registry" and act in ("write a value", "create a key"):
         if act == "write a value":
-            out.append("T1547.001" if _RUN.search(tgt) else "T1112")
+            out.append(autostart_id(tgt) or "T1112")
     elif cat == "persist":
         out.append({"write a scheduled-job line": "T1053.003", "install a service": "T1543.003"}.get(act))
     elif cat == "file":
         if act in ("write", "create", "create or open for writing", "copy", "rename", "try to write"):
-            if _RUN.search(tgt):
-                out.append("T1547.001")
-            if re.search(r"/etc/cron|/var/spool/cron|crontabs", low):
-                out.append("T1053.003")
-            if re.search(r"systemd/(?:system|user)/.*\.service", low):
-                out.append("T1543.002")
+            to = re.sub(r"^to ", "", e.get("detail") or "") if act == "rename" else tgt
+            out.append(autostart_id(to))
         if act == "make executable":
             out.append("T1222.002")
         if low == "/etc/passwd" and act == "read":
@@ -183,11 +196,20 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
                 if e["cat"] in ("process", "file") and imitates(e["target"]):
                     put("T1036.005", "seen", tag, f"{e['act']}: {e['target'][:140]}, almost {imitates(e['target'])} ({_ref(k, f, e)})")
                 row = {"source": tag, "what": e["act"], "target": e["target"], "ref": _ref(k, f, e), "times": e.get("times", 1)}
+                if e["act"] == "rename" and e.get("detail"):
+                    row["target"] += " " + e["detail"]
+                if e.get("failed"):
+                    row["what"] += f" (failed: {e['failed']})"
                 when = _iso(e["time"]) if isinstance(e["time"], float) else None
                 (line if when else steps).append({**row, "time": when})
-            own = [e for e in f["events"] if e["act"] == "delete" and any(w["target"] == e["target"] and w["act"] in ("create", "write", "create or open for writing") for w in f["events"])]
-            if own:
-                put("T1070.004", "seen", tag, f"it deletes a file it had written: {own[0]['target'][:140]} ({_ref(k, f, own[0])})")
+            made, name = set(), (st.get("filename") or "").lower()
+            for e in f["events"]:
+                base = re.split(r"[\\/]", e["target"].lower())[-1]
+                if e["act"] in ("create", "write", "create or open for writing", "start the sample"):
+                    made.add(e["target"])
+                elif e["act"] == "delete" and not e.get("failed") and (e["target"] in made or (name and base == name)):
+                    put("T1070.004", "seen", tag, f"it deletes {'its own file' if name and base == name else 'a file it had written'}: {e['target'][:140]} ({_ref(k, f, e)})")
+                    break
             clock = f["counts"].get("read the clock", 0)
             if clock >= 1000:
                 put("T1497.003", "seen", tag, f"it reads the clock {clock} times")
@@ -201,15 +223,16 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
                 box += [{"source": tag, "text": n} for n in f["notes"][:6]]
         elif k == "trace":
             for e in f["autostart_writes"]:
-                low = e["path"].lower()
-                put("T1543.003" if "\\services\\" in low else "T1547.004" if "\\winlogon\\" in low else "T1547.001", "seen", tag, f"{e['operation']} {e['path'][:140]} (record {e['record']})")
+                put(autostart_id(e["path"]) or autostart_id(e.get("detail") or "") or "T1547.001", "seen", tag, f"{e['operation']} {e['path'][:140]} (record {e['record']})")
             for g, rows in f["events"].items():
                 for e in rows:
                     if g == "processes" and e["operation"] == "Process Create":
                         for tid in event_techniques({"cat": "process", "act": "run", "target": e["path"]}):
                             put(tid, "seen", tag, f"started {e['path'][:140]} (record {e['record']})")
-                    if g != "modules" and (e["time"] or "").endswith("Z") and "T" in e["time"]:
-                        line.append({"time": e["time"], "source": tag, "what": e["operation"], "target": e["path"], "ref": f"record {e['record']}", "times": 1})
+                    if g != "modules":
+                        ok = (e["result"] or "").upper() in ("SUCCESS", "")
+                        utc = (e["time"] or "").endswith("Z") and "T" in e["time"]
+                        (line if utc else steps).append({"time": e["time"] if utc else None, "source": tag, "what": e["operation"] + ("" if ok else f" (result: {e['result']})"), "target": e["path"], "ref": f"record {e['record']}", "times": 1})
         elif k == "dump":
             for x in f["urls"] + f["ips"]:
                 if x.get("in_file") is False:
@@ -298,7 +321,7 @@ def ioc_rows(st: dict, items: list) -> list:
             for r in f["tls"]:
                 put("host", r["server_name"], f"{tag}: TLS, frame {r['first_frame']}", "")
             for r in f["conversations"]:
-                put("ip", r["server"], f"{tag}: port {r['port']}", "")
+                put("ip", r["server"], f"{tag}: {r.get('proto', 'TCP')} port {r['port']}" + ("" if r.get("answered", True) else ", no answer"), "")
         elif k == "trace":
             for r in f["remote_endpoints"]:
                 put("endpoint", r["remote"], f"{tag}: record {r['first_record']}", "")

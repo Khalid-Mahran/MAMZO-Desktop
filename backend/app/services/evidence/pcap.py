@@ -342,7 +342,7 @@ def _dns(d: bytes):
 
 
 def parse(buf, opts: dict) -> dict:
-    streams, order, live, dns = [], {}, {}, {}
+    streams, order, live, dns, udp = [], {}, {}, {}, {}
     frames = other = fragments = total = 0
     first = last = None
     notes = []
@@ -373,6 +373,15 @@ def parse(buf, opts: dict) -> dict:
                     e = dns.setdefault((r[1], r[2]), {"name": r[1], "type": r[2], "queries": 0, "first_frame": frame, "time_utc": iso(t), "answers": []})
                     e["queries"] += not r[0]
                     e["answers"] = sorted(set(e["answers"]) | set(r[3]))[:20]
+                    continue
+            a, b = (src, sp), (dst, dp)
+            back = (b, a) in udp
+            k = (b, a) if back else (a, b)
+            if k in udp or len(udp) < MAX_STREAMS:
+                e = udp.setdefault(k, {"t": t, "packets": 0, "bytes": 0, "answered": False})
+                e["packets"] += 1
+                e["bytes"] += len(seg) - 8
+                e["answered"] |= back
             continue
         if proto != 6 or len(seg) < 20:
             continue
@@ -395,6 +404,8 @@ def parse(buf, opts: dict) -> dict:
             streams.append(s)
         s["packets"] += 1
         s["t1"] = t
+        if a == s["server"] and not flags & 4:
+            s["up"] = True  # the server answered with something else than a refusal
         side = s["sides"][a]
         data = bytes(seg[hl:]) if 20 <= hl <= len(seg) else b""
         if side.base is None:
@@ -449,11 +460,20 @@ def parse(buf, opts: dict) -> dict:
         k = (s["client"][0], s["server"])
         e = convs.setdefault(k, {"client": k[0], "server": k[1][0], "port": k[1][1], "connections": 0, "packets": 0, "payload_bytes": 0, "_t": []})
         e["connections"] += 1
+        e["answered"] = e.get("answered", False) or bool(s.get("up"))
         e["packets"] += s["packets"]
         e["payload_bytes"] += s["bytes"]
         if s["t0"] is not None:
             e["_t"].append(s["t0"])
     http.sort(key=lambda r: (r.pop("_t"), r["request_frame"] or 0))
+    for (a, b), u in udp.items():
+        e = convs.setdefault((a[0], b, "UDP"), {"client": a[0], "server": b[0], "port": b[1], "proto": "UDP", "connections": 0, "packets": 0, "payload_bytes": 0, "answered": False, "_t": []})
+        e["connections"] += 1
+        e["packets"] += u["packets"]
+        e["payload_bytes"] += u["bytes"]
+        e["answered"] |= u["answered"]
+        if u["t"] is not None:
+            e["_t"].append(u["t"])
     rows = sorted(convs.values(), key=lambda e: (-e["connections"], -e["payload_bytes"]))
     for e in rows:
         e["repeats"] = _repeat(sorted(e.pop("_t")))
