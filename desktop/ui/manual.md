@@ -106,7 +106,7 @@ Both happen in a Docker container that has no network, no folder of your compute
 
 **Read the result.**
 
-- Every ATT&CK technique has a level. **seen**: a recording shows it. **can**: the program has the functions for it. **hint**: only text or a code pattern points to it.
+- Every ATT&CK technique has a level. **seen**: a recording shows it. **can**: the program has the functions for it. **hint**: one function, text or a code pattern points to it.
 - **Not written in the file** lists addresses that the program used or decoded in memory and that a scan of the file would miss.
 - **Do now** and **Watch for** say how to react. They come only from techniques that were found.
 - **Time line** joins captures, traces and Linux runs in UTC order.

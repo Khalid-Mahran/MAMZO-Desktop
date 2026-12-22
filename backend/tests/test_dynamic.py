@@ -164,7 +164,7 @@ def test_api_sandbox_run_is_explicit_and_changes_no_verdict(client, monkeypatch)
     monkeypatch.setattr(sandbox, "_run_box", call)
     assert client.post(url).status_code == 400 and seen == []
     r = client.post(url, data={"confirm": "true", "seconds": "10"})
-    assert r.status_code == 201 and seen == ["run", "rm"] and [i["kind"] for i in r.json()["items"]] == ["sandbox"]
+    assert r.status_code == 201 and seen == ["ps", "run", "rm"] and [i["kind"] for i in r.json()["items"]] == ["sandbox"]
     assert len(client.post(url, data={"confirm": "true"}).json()["items"]) == 1  # a second run replaces the first
     b = client.get(f"/api/analysis/{aid}/behavior").json()
     assert b["counts"]["seen"] == 6 and b["dynamic"]

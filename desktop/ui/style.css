@@ -19,7 +19,8 @@ nav button.on{background:var(--acc);color:#04142e}
 #panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;min-height:240px}
 h3{margin:18px 0 8px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}h3:first-child{margin-top:0}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;word-break:break-word}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.tag,th{white-space:nowrap}
 table.dll td:first-child,table.dll th:first-child{white-space:nowrap}
 th{color:var(--mut);font-weight:500}
 .kv{display:grid;grid-template-columns:190px 1fr;gap:4px 12px}.kv div:nth-child(odd){color:var(--mut)}
@@ -110,3 +111,6 @@ h3,.kv>div{overflow-wrap:anywhere;min-width:0}
 h3.asis{text-transform:none;letter-spacing:0}
 h1{margin:0;font:inherit}#batch h2{font-size:16px;margin:0 0 10px}
 :focus-visible{outline:2px solid #ffffff;outline-offset:2px}
+#batch{overflow-x:auto}#batch td:first-child{min-width:130px}#batch td:last-child{white-space:normal;min-width:170px}
+#panel{overflow-x:auto}
+#panel td .tag{white-space:nowrap}

@@ -120,6 +120,7 @@ def test_a_file_without_a_start_and_bytes_behind_the_end():
 
     e = bytearray(tiny_elf())
     e[24:32] = b"\0" * 8
+    e[16] = 3
     assert disasm.disassemble_entry(bytes(e))["reason"] == disasm.NO_ENTRY
     ov = elf_parse.describe(tiny_elf() + b"PK\x03\x04" + b"x" * 3000)["overlay"]
     assert ov["size"] == 3004 and ov["looks_like"] == "ZIP archive" and not elf_parse.describe(tiny_elf())["overlay"]["present"]

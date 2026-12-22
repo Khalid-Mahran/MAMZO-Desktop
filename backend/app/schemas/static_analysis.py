@@ -132,6 +132,7 @@ class Packing(BaseModel):
     entropy_note: Optional[str] = None
     upx: Optional[dict] = None
     pyinstaller: Optional[dict] = None
+    inside: list[str] = []
 
 
 class Strings(BaseModel):

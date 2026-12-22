@@ -68,7 +68,7 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
         for t in st["graph"]["truncated"][:20]:
             print(f" ! NOT checked ({t['reason']}): {t['detail']}")
         if lamp["light"] == "grey":
-            print(lamp["meaning"])
+            print(report.light_meaning_ar(lamp) if lang == "ar" else lamp["meaning"])
         print(ex["what_to_do_" + lang])
         print(ex["caution_" + lang])
     if stix_out:

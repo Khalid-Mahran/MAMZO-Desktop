@@ -4,7 +4,7 @@ one time line, and the values that are not written in the file.
 Three levels, and they never mix:
   seen : a recording or the sandbox shows the program doing it
   can  : the program has the functions for it (imports or call places in the code)
-  hint : only text in the file points to it
+  hint : one function, text in the file or a code pattern points to it
 The verdict light is not touched by any of this.
 """
 import re
@@ -199,6 +199,9 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
         cap = h["rule_id"].startswith("C-")  # one function or a high entropy alone is a hint
         for tid in h["techniques"]:
             put(tid, "can" if cap else "hint", "file", f"{h['name']}: " + "; ".join(str(e["detail"])[:120] for e in h["evidence"][:2]))
+    keys = sorted({i["function"] for i in (st.get("import_indicators") or []) + ((st.get("member_facts") or {}).get("imports") or []) if i["category"] == "hooking"})
+    if keys and not any(h["rule_id"] == "C-KEYLOG" for h in st.get("heuristics") or []):
+        put("T1056.001", "hint", "file", f"it imports {', '.join(keys[:4])}; key loggers use this, and so do some window programs")
     sites = (code or {}).get("call_sites") or []
     inject = {s["function"] for s in sites if s["category"] == "process_injection"}
     for s in sites:
@@ -305,7 +308,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
     return {
         "contacted": list(contacted.values())[:50], "techniques": rows, "counts": {x: sum(1 for r in rows if r["level"] == x) for x in LEVELS}, "hidden": list(hidden.values())[:200], "timeline": line[:1000], "timeline_total": len(line), "steps": steps[:1000], "steps_total": len(steps), "notes": box[:20],
         "dynamic": any(i["kind"] in ("sandbox", "strace", "speakeasy", "trace") and i["findings"].get("how") != "did not start" for i in items),
-        "meaning": "seen = a recording shows it. can = the program has the functions for it. hint = only text or a code pattern points to it. The verdict light does not change.",
+        "meaning": "seen = a recording shows it. can = the program has the functions for it. hint = one function, text or a code pattern points to it. The verdict light does not change.",
     }
 
 

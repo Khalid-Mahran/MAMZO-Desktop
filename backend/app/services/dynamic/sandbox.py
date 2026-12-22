@@ -178,6 +178,13 @@ def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = Fal
         raise SandboxError("Here the container shares the kernel of the machine Docker runs on. Confirm that this machine is an isolated VM with a snapshot first.")
     if not _one.acquire(blocking=False):
         raise SandboxError("Another sample is in the sandbox. Wait until it ends.")
+    try:
+        busy = _call(["ps", "-q", "--filter", "name=^/?mamzo-"], 15).stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        busy = b""
+    if busy:  # a MAMZO that was closed or crashed leaves its box running until its own time limit
+        _one.release()
+        raise SandboxError("Another sample is still in the sandbox, perhaps from a MAMZO that was closed. It ends by itself within about two minutes.")
     box = "mamzo-" + uuid.uuid4().hex[:16]
     try:
         head = json.dumps({"mode": mode, "name": name, "seconds": seconds}).encode() + b"\n"

@@ -7,6 +7,7 @@ import io
 import re
 
 from app.services.static_analysis import explain
+from app.services.static_analysis.report import _weak
 from app.services.static_analysis.sanitize import defang_text, visible
 from docx import Document
 from docx.shared import Pt, RGBColor
@@ -165,6 +166,8 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     if st["mitre"]:
         doc.add_heading("Techniques", 2)
         _table(doc, ["ID", "Name", "Rules"], [[m["technique_id"], m["name"], ", ".join(m["rules"])] for m in st["mitre"]])
+    else:
+        doc.add_paragraph("ATT&CK techniques: " + _weak(st) + ".")
     doc.add_paragraph("Techniques are mapped from imports and strings (indicators), not from observed behavior.")
     ml = st.get("ml") or {}
     doc.add_heading("Machine-learning estimate (separate from the rules)", 2)
@@ -292,7 +295,7 @@ def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysi
         if st.get("mitre"):
             _table(doc, ["ATT&CK", "Name", "Evidence"], [[m["technique_id"], m["name"], m.get("evidence_count", "")] for m in st["mitre"]], limit=40)
         else:
-            doc.add_paragraph("No ATT&CK techniques mapped from the indicators.")
+            doc.add_paragraph("ATT&CK techniques: " + _weak(st) + ".")
         iocs = st["iocs"]
         doc.add_paragraph("IOCs: " + "; ".join(f"{k} {len(v)}" for k, v in iocs.items() if v) if any(iocs.values()) else "IOCs: none found.")
     doc.add_heading("3. Limitations", 1)

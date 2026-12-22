@@ -10,6 +10,11 @@ NP = "not performed"
 LAMPS = {"red": "RED (likely malicious)", "amber": "AMBER (suspicious)", "green": "GREEN (no strong sign; this does not mean safe)", "grey": "GREY (no verdict)"}
 
 
+def light_meaning_ar(lamp: dict) -> str:
+    pct = lamp["malware_score_percent"]
+    return f"درجة النموذج {pct}% (EMBER2024). أحمر من 90%، برتقالي من 50%، أخضر تحت 50%." if pct is not None else "لا توجد درجة من النموذج لهذا الملف، فلا يمكن إعطاء ضوء."
+
+
 def verdict_light(st: dict) -> dict:
     """The traffic light at the bottom of every report: colour and percentage come from the EMBER2024 model score only."""
     from app.services.static_analysis import inspector

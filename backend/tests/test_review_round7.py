@@ -59,3 +59,54 @@ def test_bytes_behind_the_end_are_judged_by_what_they_are():
     good = b"".join(struct.pack("<8sIhHBB", b"name", 0, 1, 0, 2, 0) for _ in range(5))
     assert pe_parse._symbols(good, 0, 5) and not pe_parse._symbols(os.urandom(0) + b"PK\x03\x04" + b"\xee" * 100, 0, 5)
     assert behavior.action_list({"techniques": [], "contacted": []})["now"] == []
+
+
+def rule(rid, name, strength, *files):
+    return {"rule_id": rid, "name": name, "strength": strength, "techniques": [], "evidence": [{"artifact": f"a.zip!{f}", "detail": "x"} for f in files]}
+
+
+def test_an_injector_among_downloaders_is_named():
+    st = {"detected_type": "zip", "heuristics": [rule("C-DLEXEC", "d", "weak", f"d{i}.exe") for i in range(7)] + [rule("C-INJECT", "i", "strong", "zinj.exe")]}
+    e = explain.explain(st)
+    can = [x for x in e["reasons_en"] if " can " in x]
+    assert can[0].startswith("By imported functions, zinj.exe can inject") and "d0.exe, d1.exe, d2.exe and 4 more" in can[1] and len(can) == 2
+    assert any("zinj.exe" in x and "حقن" in x for x in e["reasons_ar"])
+    e = explain.explain({"detected_type": "pe", "heuristics": [rule("H-PERSIST", "p", "weak", "a.exe")]})
+    assert any("starts programs at logon" in x for x in e["reasons_en"]) and any("تسجيل الدخول" in x for x in e["reasons_ar"])
+
+
+def test_one_keyboard_function_is_a_hint():
+    st = {"import_indicators": [{"dll": "user32.dll", "function": "SetWindowsHookExA", "category": "hooking", "note": ""}]}
+    assert [(t["id"], t["level"]) for t in behavior.build(st, [])["techniques"]] == [("T1056.001", "hint")]
+
+
+def test_an_archive_says_what_is_packed_inside(monkeypatch):
+    import io
+    import zipfile
+
+    from app.services.static_analysis import pipeline
+    from test_signature_packers import tiny_pe
+
+    raw = tiny_pe()
+    i = raw.index(b".text")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("p.exe", raw[:i] + b"UPX0\0" + raw[i + 5:])
+        z.writestr("q.txt", "x")
+    pk = pipeline.analyze("1", "a.zip", "zip", buf.getvalue())["packing"]
+    assert pk["inside"] == ["p.exe"] and "p.exe" in pk["assessment"]
+
+
+def test_a_box_of_an_earlier_program_is_waited_for(monkeypatch):
+    import types
+
+    import pytest
+
+    from app.services.dynamic import sandbox
+
+    monkeypatch.setattr(sandbox, "status", lambda: {"ready": True, "own_vm": True, "message": ""})
+    monkeypatch.setattr(sandbox, "_call", lambda a, t: types.SimpleNamespace(stdout=b"abc\n", returncode=0))
+    with pytest.raises(sandbox.SandboxError, match="still in the sandbox"):
+        sandbox.run("trace", "a", b"x", 5)
+    assert sandbox._one.acquire(blocking=False)
+    sandbox._one.release()

@@ -233,7 +233,7 @@ const rowIdx = (r) => (r.sid == null ? -1 : SESSIONS.findIndex((t) => t.id === r
 function batchRow(r) {
   if (r.sid == null) return [r.name, r.err === "deleted" ? "" : "refused", "", "", "", "", "", "", "", r.err || "failed"];
   const d = r.d, hits = d.risk.terms.heuristic_hits;
-  const pk = [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
+  const pk = d.packing.inside && d.packing.inside.length ? `inside: ${d.packing.inside.length} packed` : [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
   const sg = d.structure && d.structure.signature;
   return [r.name, d.triage.file_type.format, d.triage.hashes.sha256.slice(0, 16), fmtBytes(d.triage.size_bytes), String(d.graph.nodes.length),
     `${hits.strong} / ${hits.weak}`, pk || "none", sigShort(sg), d.risk.model_score_100 == null ? "no verdict" : `${(d.risk.verdict || {}).label || ""} ${d.risk.model_score_100}%`.trim(), notRead(d)];
@@ -310,7 +310,7 @@ function Disassembly() {
   if (!d) return [...picker, h("div", { class: "note" }, "Disassembling…")];
   if (d.error) return [...picker, h("div", { class: "note" }, `Not available: ${d.error}`), retry(() => { delete DISASM[key]; render(); })];
   if (!d.supported) return [...picker, h("div", { class: "note" }, d.reason)];
-  return [...picker, ...(root ? CodeMap() : []), h("h3", {}, "Entry point"),
+  return [...picker, ...(root ? CodeMap() : [h("div", { class: "note" }, "For the code map, take this program out of the archive and open it as its own file.")]), h("h3", {}, "Entry point"),
     h("div", { class: "note" }, `${d.arch}, entry RVA ${d.entry_rva}, image base ${d.image_base}. ${d.note}${d.truncated ? " Listing truncated." : ""}`),
     d.calls.length ? kv([["Imported calls near entry", d.calls.join(", ")]]) : null,
     table(["Address", "Bytes", "Instruction", "Note"], d.instructions.map((i) => [i.address, i.bytes, `${i.mnemonic} ${i.operands}`.trim(), i.note || ""]))].filter(Boolean);
@@ -700,7 +700,9 @@ function NodePanel(mine, n, g) {
 
 function Mitre() {
   const out = [h("h3", {}, "ATT&CK techniques (from imports and strings)")];
-  out.push(DATA.mitre.length ? table(["ID", "Technique", "Rules", "Evidence"], DATA.mitre.map((m) => [m.technique_id, m.name, m.rules.join(", "), String(m.evidence_count)])) : h("div", {}, "none"));
+  out.push(DATA.mitre.length ? table(["ID", "Technique", "Rules", "Evidence"], DATA.mitre.map((m) => [m.technique_id, m.name, m.rules.join(", "), String(m.evidence_count)])) : h("div", {}, "none kept"));
+  const kept = new Set(DATA.mitre.map((m) => m.technique_id)), weak = [...new Set(DATA.heuristics.flatMap((x) => x.techniques))].filter((t) => !kept.has(t)).sort();
+  if (weak.length) out.push(h("div", { class: "note" }, `Only weak rules point to ${weak.join(", ")}. The Behavior tab shows them with their level.`));
   out.push(h("div", { class: "note" }, "Indicators only: the API names suggest a capability, they do not prove the behavior ran."));
   out.push(h("h3", {}, "Heuristic rule hits"));
   out.push(DATA.heuristics.length

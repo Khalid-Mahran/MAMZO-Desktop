@@ -36,6 +36,7 @@ _AR_CAP = {
 }
 
 
+_AR_RULE = {"H-PACKER": "قسم باسم أداة الضغط UPX (تستخدمها برامج سليمة أيضًا)", "H-PERSIST": "كتابة في سجل ويندوز مع مفتاح يشغّل البرامج عند تسجيل الدخول", "H-MARKERS": "نصوص تظهر في برامج السرقة والفدية (وفي برامج الحماية والنسخ الاحتياطي أيضًا)", "H-EXFIL": "عنوان لإرسال البيانات إلى تطبيق محادثة"}
 _EN_CAP = {
     "C-INJECT": "inject code into another program", "C-HOLLOW": "empty another program and run its own code in it (process hollowing)", "C-KEYLOG": "watch the keyboard (key loggers use these functions, and so do some normal window programs)",
     "C-DLEXEC": "download something and then start a program", "C-SERVICE": "install and start a Windows service", "C-SOCKET": "connect to another computer over the network", "C-HTTP": "talk to web sites",
@@ -82,15 +83,36 @@ def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
         ar.append(f"درجة النموذج: {pct}% (EMBER2024). هي درجة وليست احتمال أن الملف خبيث.")
 
     caps = [h for h in (st.get("heuristics") or []) if str(h.get("rule_id", "")).startswith("C-")]
-    for h in caps[:6]:
-        en.append(f"By its imported functions it can {_EN_CAP.get(h['rule_id'], h['name'])}. This says what it is able to do, not that it did it.")
-        ar.append(f"من الدوال التي يستوردها: {_AR_CAP.get(h['rule_id'], h['name'])}. هذا ما يستطيع فعله وليس دليلًا على أنه فعله.")
+    archive = st.get("detected_type") == "zip"
+    who: dict = {}  # one sentence for each ability, the strongest first; in an archive it names the files
+    for h in sorted(caps, key=lambda h: h.get("strength") != "strong"):
+        names = who.setdefault(h["rule_id"], (h, []))[1]
+        names += [n for n in (str(e.get("artifact") or "").rsplit("!", 1)[-1] for e in h.get("evidence") or []) if n and n not in names]
+    for h, names in list(who.values())[:8]:
+        e, a = _EN_CAP.get(h["rule_id"], h["name"]), _AR_CAP.get(h["rule_id"], h["name"])
+        if archive and names:
+            more = len(names) - 3
+            en.append(f"By imported functions, {', '.join(names[:3])}{f' and {more} more' if more > 0 else ''} can {e}. This says what the program is able to do, not that it did it.")
+            ar.append(f"من الدوال المستوردة في {'، '.join(names[:3])}{f' وعدد {more} غيرها' if more > 0 else ''}: {a}. هذا ما يستطيع البرنامج فعله وليس دليلًا على أنه فعله.")
+        else:
+            en.append(f"By its imported functions it can {e}. This says what it is able to do, not that it did it.")
+            ar.append(f"من الدوال التي يستوردها: {a}. هذا ما يستطيع فعله وليس دليلًا على أنه فعله.")
+    auto = [h for h in st.get("heuristics") or [] if h.get("rule_id") == "H-PERSIST" and h.get("strength") != "strong"]
+    if auto and archive:
+        names = list(dict.fromkeys(str(e.get("artifact") or "").rsplit("!", 1)[-1] for h in auto for e in h.get("evidence") or []))
+        en.append(f"{', '.join(names[:3])}{f' and {len(names) - 3} more' if len(names) > 3 else ''} can write to the registry and hold the name of a key that starts programs at logon. Installers do this too.")
+        ar.append(f"في {'، '.join(names[:3])}{f' وعدد {len(names) - 3} غيرها' if len(names) > 3 else ''}: القدرة على الكتابة في سجل ويندوز (الريجستري) واسم مفتاح يشغّل البرامج عند تسجيل الدخول. برامج التثبيت تفعل ذلك أيضًا.")
+    elif auto:
+        en.append("It can write to the registry and holds the name of a key that starts programs at logon. Installers do this too.")
+        ar.append("يستطيع الكتابة في سجل ويندوز (الريجستري)، وفيه اسم مفتاح يشغّل البرامج عند تسجيل الدخول. برامج التثبيت تفعل ذلك أيضًا.")
 
     strong = [h for h in (st.get("heuristics") or []) if h.get("strength") == "strong" and h not in caps]
     if strong:
+        strong = list({h["rule_id"]: h for h in strong}.values())
         names = "; ".join(str(h["name"]) for h in strong[:5])
+        names_ar = "؛ ".join(_AR_RULE.get(h["rule_id"], str(h["name"])) for h in strong[:5])
         en.append(f"Strong rule(s) matched: {names}. A rule is a hint from the file, not proof.")
-        ar.append(f"قواعد قوية انطبقت على الملف: {names}. القاعدة مؤشر وليست دليلًا.")
+        ar.append(f"قواعد قوية انطبقت على الملف: {names_ar}. القاعدة مؤشر وليست دليلًا.")
     did = [f"{t['name']} ({t['id']})" for t in (behavior or {}).get("techniques") or [] if t["level"] == "seen"]
     if did:
         en.append("While it ran, the recording showed: " + "; ".join(did[:10]) + ".")

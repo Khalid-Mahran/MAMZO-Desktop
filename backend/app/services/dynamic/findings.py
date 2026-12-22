@@ -130,7 +130,7 @@ def from_speakeasy(rep: dict) -> dict:
     p = emulation.parse(rep)
     notes = [f"A part of the program stopped early: {x}." for x in p["ends"][:12]]
     if not p["events"]:
-        notes.append("The emulator saw no notable action. Packed, .NET and very new programs often end like this.")
+        notes.append("The emulator saw no notable action. Small ordinary programs end like this, and so do packed, .NET and very new ones.")
     if any(e.get("origin") for e in p["events"]):
         notes.append("The emulator called the exports of this DLL by itself, with invented arguments. What they did shows what they can do; another program has to call them first.")
     if p["truncated"]:
