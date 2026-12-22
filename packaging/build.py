@@ -77,6 +77,9 @@ def main() -> None:
         shutil.make_archive(str(out), "zip", DIST, "MAMZO")
         out = out.with_suffix(".zip")
     else:
+        shutil.copy(ICONS / "MAMZO.png", DIST / "MAMZO" / "MAMZO.png")
+        shutil.copy(ROOT / "packaging" / "linux" / "install.sh", DIST / "MAMZO" / "install.sh")
+        (DIST / "MAMZO" / "install.sh").chmod(0o755)
         out = DIST / "MAMZO-Linux.tar.gz"
         with tarfile.open(out, "w:gz") as tar:
             tar.add(DIST / "MAMZO", arcname="MAMZO")

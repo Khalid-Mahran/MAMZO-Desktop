@@ -13,7 +13,7 @@ Download the file for your system from the Releases page: https://github.com/Kha
 | macOS, Apple silicon | MAMZO-macOS-arm64.zip | Unzip, right-click MAMZO.app, choose Open, press Open |
 | macOS, Intel | MAMZO-macOS-x86_64.zip | Same as above |
 | Windows 10 or 11 | MAMZO-Windows.zip | Extract all, run MAMZO\MAMZO.exe. SmartScreen: More info, then Run anyway |
-| Linux x86-64 (Kali, Ubuntu) | MAMZO-Linux.tar.gz | tar xzf MAMZO-Linux.tar.gz then ./MAMZO/MAMZO. It opens in its own window when Chrome, Chromium, Edge or Brave is installed, otherwise in your browser |
+| Linux x86-64 (Kali, Ubuntu) | MAMZO-Linux.tar.gz | tar xzf MAMZO-Linux.tar.gz then ./MAMZO/install.sh. MAMZO is then in the applications menu. It opens in its own window when Chrome, Chromium, Edge or Brave is installed, otherwise in your browser |
 
 On a Mac, Apple menu, About This Mac: a chip named Apple M needs arm64, Intel needs x86_64. The apps are not code-signed, so macOS and Windows warn you the first time. If macOS still blocks it: System Settings, Privacy and Security, Open Anyway.
 
