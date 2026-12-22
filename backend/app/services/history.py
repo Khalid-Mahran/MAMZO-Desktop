@@ -102,7 +102,7 @@ def compare(a: dict, b: dict) -> dict:
         j = _jaccard(ia, ib)
         if j >= MIN_JACCARD:
             reasons.append({"kind": "similar_imports", "detail": f"Import overlap {j:.2f} (Jaccard, threshold {MIN_JACCARD})", "value": round(j, 3)})
-    net = sorted(u for u in set(a["network"]) & set(b["network"]) if not says_nothing(u))
+    net = sorted(u for u in set(a["network"]) & set(b["network"]) if not says_nothing(u) and not u.startswith("127."))
     if net:
         reasons.append({"kind": "shared_network_indicator", "detail": f"{len(net)} URL/IP indicator(s) in both", "items": net[:20]})
     return {"reasons": reasons}

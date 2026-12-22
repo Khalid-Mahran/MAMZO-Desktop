@@ -250,8 +250,9 @@ def show_app_window(open_url: str) -> bool:
             try:
                 code = subprocess.run([exe, f"--app={open_url}", f"--user-data-dir={profile}", "--class=MAMZO", "--window-size=1280,860", "--no-first-run", "--no-default-browser-check",
                                        "--disable-sync", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-domain-reliability",
-                                       "--disable-features=AutofillServerCommunication,OptimizationHints,MediaRouter", "--no-proxy-server",
-                                       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+                                       "--disable-features=AutofillServerCommunication,OptimizationHints,MediaRouter", 
+                                       # Everything but this computer goes to a proxy that does not exist: the browser reaches no server and asks for no name.
+                                       "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=127.0.0.1"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
             except OSError:
                 continue
         if code == 0 or time.monotonic() - begin > 5:
