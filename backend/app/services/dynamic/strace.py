@@ -301,7 +301,7 @@ def parse(text: str, folder: str = "") -> dict:
             add(n, t, pid, "evasion", "change its process name", path)
         elif call in ("setuid", "setresuid", "capset", "setns", "unshare", "mount", "init_module", "finit_module", "bpf"):
             add(n, t, pid, "privilege", call, re.sub(r"\)\s*=.*", "", args)[:80], err=err)
-        elif call == "kill" and re.match(r"-?\d+", args):
+        elif call in ("kill", "pidfd_send_signal") and re.match(r"-?\d+", args):
             add(n, t, pid, "process", "send a signal", re.sub(r"\)\s*=.*", "", args)[:40], err=err)
     # Reading its own status file only matters as an anti-debug step; reading many other processes is process listing.
     others = {e["target"] for e in events if e["act"] == "read" and re.match(r"/proc/\d+/", e["target"])}
