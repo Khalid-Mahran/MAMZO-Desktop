@@ -93,3 +93,9 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .lamp.big b { font-size: 1.4rem; }
 .bulb.red { color: #ff5470; } .bulb.amber { color: #ff9a3c; } .bulb.green { color: #4cd7a0; } .bulb.grey { color: #8a96ad; box-shadow: none; }
 #inspectview .f-high { color: #ff9aa9; } #inspectview .f-warn { color: #ffc27a; }
+
+.evform{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0}
+.evform label{color:var(--mut);font-size:12px;display:grid;gap:4px}
+.evform input{background:#050e1f;border:1px solid var(--line);color:var(--fg,#dbe7ff);border-radius:8px;padding:8px 10px;min-width:0}
+.ev{border-top:1px solid var(--line);margin-top:18px;padding-top:12px}.ev summary{cursor:pointer;font-weight:600;margin-bottom:10px}
+.ev td,#panel td{white-space:pre-line}

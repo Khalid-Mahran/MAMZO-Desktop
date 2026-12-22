@@ -183,6 +183,22 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     _bullets(doc, st["limitations"])
     doc.add_paragraph("Recommended next steps: " + " ".join(rep["sections"]["8_conclusion"]["recommendations"]))
 
+    ev = rep["sections"].get("9a_recorded_evidence")
+    if ev:
+        doc.add_heading("9a. Recorded evidence", 1)
+        doc.add_paragraph(clean(ev["scope"]))
+        for k, v in ev.items():
+            if isinstance(v, dict):
+                doc.add_heading(clean(k.replace("_", " ")), 2)
+                _kv(doc, [(a.replace("_", " "), b) for a, b in v.items() if not isinstance(b, list)])
+                for a, b in v.items():
+                    if isinstance(b, list) and b:
+                        doc.add_heading(clean(f"{a.replace('_', ' ')} ({len(b)})"), 3)
+                        _bullets(doc, b)
+        doc.add_heading("Links between sources", 2)
+        links = ev["links_between_sources"]
+        _bullets(doc, links if isinstance(links, list) else [links])
+
     ex = rep["sections"]["10_plain_explanation"]
     doc.add_heading("10. In plain words", 1)
     doc.add_paragraph(clean(ex["summary_en"]))

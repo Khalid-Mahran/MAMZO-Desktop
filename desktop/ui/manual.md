@@ -82,6 +82,22 @@ At the top of the Overview and at the bottom of the Report tab (and of every Wor
 ### In plain words
 Every report has a section that explains the verdict in simple English and Arabic: the model score, what the file can do according to its imported functions, whether it looks packed, whether it is signed, which web and IP addresses are in its text, and what to do next. Each sentence comes from a field of the analysis. It says what a file can do, never that it did it.
 
+### Evidence
+Use this tab when the sample was run in an isolated VM and something was recorded there. MAMZO reads the recording. It does not run the sample, it keeps only the findings, and the verdict light does not change.
+
+| File | Where it comes from | What you get |
+|---|---|---|
+| `.pcap`, `.pcapng` | Wireshark, tcpdump, a sandbox | HTTP requests paired with their answers, with frame numbers and times; DNS names; TLS server names; connections repeated at a steady pace |
+| `.csv` | Procmon: File, Save, format CSV | files, registry, processes and network events of one process, each with its record number; writes to places that start programs |
+| `.dmp` | `procdump -ma PID`, or Task Manager | PID, modules, URLs and IP-like values with their memory address, program images that are not in the module list, and a text you ask for |
+| `.txt` | MalConfScan output that somebody published | process, PID, malware name, address and size, copied exactly with their line numbers |
+
+1. Fill the boxes first. **Process name** or **PID** selects the program in the trace. **Date** and **UTC offset** turn Procmon's clock times into UTC. **Text to find** is searched in the dump.
+2. Press **Add evidence file**. To read a file again with other values, add it again.
+3. **Links between sources** lists values that appear in more than one place, for example an address that is in the sample, in memory and in the capture. Matches are exact. A link is a reason to look closer; check that the recordings are from the same run.
+
+The findings go into the report as section 9a. Limits: 500 MB for a file, 12 files for an analysis. A native `.PML` recording must be saved as CSV first. Whole-system memory images are not read. Traffic inside TLS is not readable.
+
 ### Report
 A Word (.docx) report, a Markdown report and the full JSON result, each with its Save... button. After analyzing several files, Experiment report (.docx) writes one Word file for the whole set (table of samples, ATT&CK and IOC counts, limitations) for a lab write-up. Fields MAMZO cannot know, such as the analyst name, say not provided.
 
@@ -98,6 +114,8 @@ The **Inspect any file** button (next to **Choose files**) opens a file that is 
 Press **Open full analysis** next to a program to cut it out in memory and open it in the normal tabs. Limits: files up to 200 MB; data hidden in pixels or sound (steganography) and programs that are compressed or encrypted inside the file cannot be seen. The normal **Choose files** button still accepts only programs and ZIP files; for anything else it tells you to use **Inspect any file**.
 
 ### Command line and STIX
+`python -m app.cli evidence run.pcap trace.csv --sample bad.exe --process bad.exe` reads recorded evidence without the window. Add `--json` for the full result.
+
 Without the window: `python -m app.cli scan FILE` (from the `backend` folder, or the same command in the source build). Options: `--lang ar` for Arabic, `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
 
 ## 4. Get the API keys (optional)
@@ -243,7 +261,7 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 
 - It does not find data hidden inside pixels or sound, or programs that are compressed or encrypted inside a file. It does not score Linux programs.
 
-- It does not run samples, so it cannot see runtime behavior. Use an isolated VM for that.
+- It does not run samples, so it cannot see runtime behavior by itself. Run the sample in an isolated VM, record it there, and add the recording in the **Evidence** tab.
 - A packed or encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 - The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
 - The generated YARA rules are drafts and are not validated.

@@ -195,13 +195,13 @@ function drawBatch(rows) {
     h("div", { class: "note" }, "Hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
 }
 
-const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Report"];
+const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Evidence", "Report"];
 
 function render() {
   const nav = $("tabs");
   nav.replaceChildren(...TABS.map((t) => h("button", { class: t === ACTIVE ? "on" : "", onclick: () => { ACTIVE = t; render(); } }, t)));
   const p = $("panel");
-  p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Report }[ACTIVE]());
+  p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Evidence, Report }[ACTIVE]());
 }
 
 // A lookup counts only when every engine count is a real number (a missing field must not read as "nothing flagged").
@@ -1097,3 +1097,93 @@ $("inspectfile").addEventListener("change", () => { const f = $("inspectfile").f
 
 refreshNet();
 setInterval(refreshNet, 30000);
+
+// ---- Evidence: a packet capture, Procmon CSV, process dump or findings text that was recorded elsewhere ----
+const EV_WHERE = { sample: "the sample", pcap: "capture", trace: "trace", dump: "memory", memtext: "findings text" };
+
+async function evidenceCall(mine, method, path, fd) {
+  if (mine.EVBUSY) return;
+  mine.EVBUSY = true;
+  mine.EVMSG = method === "POST" ? "Reading the file… a large dump can take a minute." : "";
+  const redraw = () => { if (SESSIONS[CUR] === mine && ACTIVE === "Evidence") rerenderKeepScroll(); };
+  redraw();
+  try {
+    const r = await fetch(`/api/analysis/${mine.id}/evidence${path}`, { method, body: fd });
+    if (!r.ok) { const d = await detail(r); mine.EVMSG = typeof d === "string" ? d : "Check the values in the boxes."; mine.EVERR = true; } else {
+      mine.EV = await r.json(); mine.EVMSG = ""; mine.EVERR = false;
+      if (method !== "GET") {  // the report has a section for this
+        const m = await fetch(`/api/reports/${mine.id}?format=markdown`);
+        if (m.ok) { mine.REPORT_MD = await m.text(); if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD; }
+      }
+    }
+  } catch { mine.EVMSG = "Request failed"; mine.EVERR = true; }
+  mine.EVBUSY = false;
+  redraw();
+}
+
+function evNotes(f) {
+  return [...f.notes.map((n) => h("div", { class: "warn" }, n)), h("div", { class: "note" }, f.caution)];
+}
+
+function evPcap(f) {
+  const rep = f.conversations.filter((c) => c.repeats && c.repeats.regular);
+  return [kv([["Frames", String(f.frames)], ["From / to (UTC)", `${f.first_packet_utc || "?"} to ${f.last_packet_utc || "?"}`], ["TCP connections", String(f.tcp_connections)],
+      ["HTTP exchanges", `${f.http_total} (${f.http_answered} answered, ${f.http_posts} POST)`]]),
+    ...(rep.length ? [h("h3", {}, "Repeated at a steady pace"), table(["From", "To", "Connections", "Median gap", "Typical spread"], rep.map((c) => [c.client, `${c.server}:${c.port}`, String(c.connections), `${c.repeats.median_seconds} s`, `± ${c.repeats.spread_seconds} s`])),
+      h("div", { class: "note" }, "Malware that calls home does this, and so do update checkers.")] : []),
+    ...(f.http.length ? [h("h3", {}, "HTTP requests and their answers"), table(["Frame", "Time (UTC)", "Request", "Server", "Status", "Answer frame", "After"], f.http.map((r) => [String(r.request_frame), (r.request_utc || "").replace("T", " "),
+      `${r.method} ${r.host || r.server}${r.uri}`, r.server, r.status == null ? "no answer" : String(r.status), r.response_frame == null ? "" : String(r.response_frame), r.seconds == null ? "" : `${r.seconds} s`]))] : []),
+    ...(f.dns.length ? [h("h3", {}, "DNS names"), table(["Name", "Type", "Answers", "First frame"], f.dns.map((r) => [r.name, r.type, r.answers.join(", "), String(r.first_frame)]))] : []),
+    ...(f.tls.length ? [h("h3", {}, "TLS server names"), table(["Name", "Server", "First frame"], f.tls.map((r) => [r.server_name, r.server, String(r.first_frame)]))] : []),
+    h("h3", {}, "Conversations"), table(["From", "To", "Connections", "Payload"], f.conversations.slice(0, 50).map((c) => [c.client, `${c.server}:${c.port}`, String(c.connections), fmtBytes(c.payload_bytes)]))];
+}
+
+function evTrace(f) {
+  const list = (name, k) => (f.events[k].length ? [h("h3", {}, `${name} (${f.counts[k]})`), table(["Record", "Time", "Operation", "Path", "Result", "Detail"], f.events[k].slice(0, 100).map((e) => [String(e.record), e.time || "", e.operation, e.path, e.result, e.detail]))] : []);
+  return [kv([["Records in the CSV", String(f.records)], ["Process", f.process || (f.pid ? "PID " + f.pid : "none chosen")], ["Events of this process", String(f.matched_events)], ["PIDs", Object.keys(f.pids).join(", ") || "none"], ["From / to", f.first_event ? `${f.first_event} to ${f.last_event}` : "none"]]),
+    ...(f.matched_events ? [] : [h("h3", {}, "Recorded processes"), table(["Process", "PID", "Events"], f.processes.map((p) => [p.name, p.pid, String(p.events)]))]),
+    ...(f.autostart_writes.length ? [h("h3", {}, "Written to a place that starts programs"), table(["Record", "Operation", "Path"], f.autostart_writes.map((e) => [String(e.record), e.operation, e.path]))] : []),
+    ...(f.remote_endpoints.length ? [h("h3", {}, "Contacted"), table(["Remote", "Events", "First record"], f.remote_endpoints.map((r) => [r.remote, String(r.events), String(r.first_record)]))] : []),
+    ...list("Files written", "file_writes"), ...list("Files deleted or renamed", "file_deletes_renames"), ...list("Registry", "registry_writes"), ...list("Processes", "processes"), ...list("Network events", "network")];
+}
+
+function evDump(f) {
+  const m = f.marker;
+  return [kv([["PID", f.pid == null ? "not in the dump" : String(f.pid)], ["Main module", f.main_module], ["Architecture", f.architecture], ["Dump made (UTC)", f.dump_time_utc], ["Memory", `${fmtBytes(f.memory_bytes)} in ${f.memory_regions} regions`], ["Modules", String(f.module_count)],
+      ...(m ? [["Text you asked for", m.found ? `found at ${m.hits.map((x) => `${x.address} (${x.encoding})`).join(", ")}` : "not found"]] : [])]),
+    ...(f.unlisted_images.length ? [h("h3", {}, "Program images that are not in the module list"), table(["Address", "Sections", "Image size", "DLL"], f.unlisted_images.map((x) => [x.address, String(x.sections), fmtBytes(x.image_size), x.dll ? "yes" : "no"]))] : []),
+    ...(f.urls.length ? [h("h3", {}, "URLs in memory"), table(["Address", "Value", "Times"], f.urls.map((x) => [x.address, x.value, String(x.count)]))] : []),
+    ...(f.ips.length ? [h("h3", {}, "IP-like values in memory"), table(["Address", "Value", "Times"], f.ips.map((x) => [x.address, x.value, String(x.count)]))] : [])];
+}
+
+function evText(f) {
+  const c = (r, k) => (r[k] ? `${r[k].value} (line ${r[k].line})` : "missing");
+  return [table(["Malware", "Process", "PID", "Base address", "Size"], f.records.map((r) => [c(r, "malware_name"), c(r, "process_name"), c(r, "process_id"), c(r, "base_address"), c(r, "size") + (r.size_bytes == null ? "" : `, ${r.size_bytes} bytes`)]))];
+}
+
+function Evidence() {
+  const mine = SESSIONS[CUR];
+  mine.EVFORM = mine.EVFORM || { process: "", pid: "", date: "", utc_offset: "", marker: "" };
+  if (!mine.EV && !mine.EVBUSY && !mine.EVERR) setTimeout(() => evidenceCall(mine, "GET", ""), 0);
+  const box = (k, label, ph) => h("label", {}, label, h("input", { type: "text", value: mine.EVFORM[k], placeholder: ph, autocomplete: "off", spellcheck: "false", oninput: (e) => { mine.EVFORM[k] = e.target.value.trim(); } }));
+  const pick = h("input", { type: "file", hidden: "", id: "evfile" });
+  pick.addEventListener("change", () => {
+    if (!pick.files.length) return;
+    const fd = new FormData();
+    fd.append("file", pick.files[0]);
+    for (const [k, v] of Object.entries(mine.EVFORM)) if (v) fd.append(k, v);
+    evidenceCall(mine, "POST", "", fd);
+  });
+  const ev = mine.EV || { items: [], links: [] };
+  return [
+    h("div", { class: "note" }, "Add what was recorded while this sample ran in an isolated VM: a packet capture (.pcap, .pcapng), a Procmon CSV, a process dump (.dmp), or MalConfScan text. MAMZO reads the recording. It does not run the sample, keeps only the findings and never the recording, and the verdict light does not change."),
+    h("div", { class: "evform" }, box("process", "Process name (trace)", DATA.filename), box("pid", "PID (trace, dump)", "2948"), box("date", "Date (trace)", "2026-12-09"), box("utc_offset", "UTC offset (trace)", "2"), box("marker", "Text to find (dump)", "optional")),
+    h("div", { class: "row" }, h("button", { onclick: () => pick.click(), ...(mine.EVBUSY ? { disabled: "" } : {}) }, "Add evidence file"), pick, h("span", { class: "note" }, "Fill the boxes first. To change them, add the same file again.")),
+    ...(mine.EVMSG ? [h("div", { class: "status" + (mine.EVERR ? " err" : "") }, mine.EVMSG)] : []),
+    ...(ev.links.length ? [h("h3", {}, `Links between sources (${ev.links.length})`), table(["Value", "Seen in", "Meaning"], ev.links.map((l) => [l.value, l.seen.map((s) => `${EV_WHERE[s.where]}: ${s.ref}`).join("\n"), l.meaning]))]
+      : ev.items.length ? [h("h3", {}, "Links between sources"), h("div", { class: "note" }, "No value appears in more than one source. That does not mean the recordings are unrelated.")] : []),
+    ...ev.items.flatMap((e) => [h("details", { class: "ev", open: "" }, h("summary", {}, `${e.kind_label}: ${e.name}`),
+      h("div", { class: "row" }, h("span", { class: "mono" }, `SHA-256 ${e.sha256}`), h("button", { class: "ghost", onclick: () => evidenceCall(mine, "DELETE", "/" + e.id) }, "Remove")),
+      ...{ pcap: evPcap, trace: evTrace, dump: evDump, memtext: evText }[e.kind](e.findings), ...evNotes(e.findings))]),
+  ];
+}

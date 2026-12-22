@@ -1,0 +1,164 @@
+"""Process Monitor CSV export: what the chosen process did, in time order, with the CSV record number of every event."""
+import csv
+import io
+import ntpath
+import re
+from collections import Counter
+from datetime import date, datetime, timedelta
+
+from app.services.static_analysis import deadline
+from app.services.static_analysis.sanitize import scrub
+
+NEED = {"process name", "pid", "operation", "path", "result"}
+MAX_ROWS = 400
+_TIME = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})(?:[.,](\d{1,7}))?\s*([AaPp])?")
+_REMOTE = re.compile(r"->\s*(.+):([\w-]+)\s*$")
+GROUPS = {
+    "file_writes": ("WriteFile",), "file_deletes_renames": ("SetDispositionInformationFile", "SetDispositionInformationEx", "SetRenameInformationFile", "SetRenameInformationEx"),
+    "registry_writes": ("RegSetValue", "RegCreateKey", "RegDeleteValue", "RegDeleteKey"), "processes": ("Process Create", "Process Start", "Process Exit"),
+    "network": ("TCP Connect", "TCP Reconnect", "TCP Send", "TCP Receive", "TCP Disconnect", "UDP Send", "UDP Receive"), "modules": ("Load Image",),
+}
+_GROUP = {op: g for g, ops in GROUPS.items() for op in ops}
+_RUN = re.compile(r"\\currentversion\\run(once)?(\\|$)|\\winlogon\\(shell|userinit)|\\services\\[^\\]+\\imagepath|\\start menu\\programs\\startup\\", re.I)
+
+
+def _decode(head: bytes) -> str:
+    return "utf-16" if head[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+
+
+def _delim(line: str) -> str:
+    return max(",;\t", key=line.count)
+
+
+def looks_like(head: bytes) -> bool:
+    try:
+        line = head.decode(_decode(head), "replace").splitlines()[0]
+        cols = {c.strip().lower() for c in next(csv.reader([line], delimiter=_delim(line)))}
+    except (IndexError, StopIteration, csv.Error):
+        return False
+    return NEED <= cols
+
+
+def _seconds(text: str):
+    """Time of day in ticks of 100 ns, or None."""
+    m = _TIME.search(text or "")
+    if not m:
+        return None
+    h, mi, s = int(m[1]), int(m[2]), int(m[3])
+    if m[5]:
+        h = h % 12 + (12 if m[5].lower() == "p" else 0)
+    if h > 23 or mi > 59 or s > 59:
+        return None
+    return ((h * 60 + mi) * 60 + s) * 10**7 + int((m[4] or "").ljust(7, "0"))
+
+
+class _Bytes(io.RawIOBase):
+    """Read an mmap or bytes as a stream without copying it."""
+
+    def __init__(self, buf):
+        self.buf, self.pos = buf, 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        part = self.buf[self.pos:self.pos + len(b)]
+        b[:len(part)] = part
+        self.pos += len(part)
+        return len(part)
+
+
+def _clip(s, n=400) -> str:
+    s = scrub(s or "")
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def parse(buf, opts: dict) -> dict:
+    from app.services.evidence import EvidenceError
+
+    want = (opts.get("process") or "").strip().lower()
+    pid = opts.get("pid")
+    day, off = opts.get("date"), opts.get("utc_offset")
+    try:
+        base = date.fromisoformat(day) if day else None
+    except ValueError:
+        raise EvidenceError("The capture date must look like 2026-12-09.")
+    text = io.TextIOWrapper(io.BufferedReader(_Bytes(buf), 1 << 20), encoding=_decode(bytes(buf[:4])), errors="replace", newline="")
+    line = text.readline()
+    delim = _delim(line)
+    cols = [c.strip().lower() for c in next(csv.reader([line], delimiter=delim))]
+    ix = {c: i for i, c in enumerate(cols)}
+    tcol = next((c for c in ("time of day", "date & time", "relative time") if c in ix), None)
+    procs, ops, groups, matched, total, bad = Counter(), Counter(), {g: [] for g in GROUPS}, 0, 0, 0
+    counts, remotes, pids, persist = Counter(), {}, Counter(), []
+    lo = hi = prev = None
+    days = 0
+    try:
+        for total, row in enumerate(csv.reader(text, delimiter=delim), 1):
+            if total % 5000 == 0:
+                deadline.check()
+            if len(row) < len(cols):
+                bad += 1
+                continue
+            name, rpid = row[ix["process name"]], row[ix["pid"]].replace(",", "").strip()
+            procs[(name, rpid)] += 1
+            ticks = _seconds(row[ix[tcol]]) if tcol and tcol != "relative time" else None
+            if ticks is not None:
+                if prev is not None and prev - ticks > 12 * 3600 * 10**7:
+                    days += 1  # the recording ran past midnight
+                prev = ticks
+            if not (want or pid) or (want and name.lower() != want) or (pid and rpid != str(pid)):
+                continue
+            matched += 1
+            pids[rpid] += 1
+            op, path, result = row[ix["operation"]], row[ix["path"]], row[ix["result"]]
+            detail = row[ix["detail"]] if "detail" in ix else ""
+            ops[op] += 1
+            when = None
+            if ticks is not None:
+                if base:
+                    d = datetime(base.year, base.month, base.day) + timedelta(days=days, microseconds=ticks // 10) - timedelta(hours=float(off or 0))
+                    when = d.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ticks % 10**7:07d}" + ("Z" if off is not None else "")
+                else:
+                    s = ticks // 10**7
+                    when = f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}.{ticks % 10**7:07d}" + (f" (+{days} day)" if days else "")
+                lo, hi = lo or when, when
+            g = _GROUP.get(op)
+            if not g:
+                continue
+            counts[g] += 1
+            ev = {"record": total, "time": when, "pid": rpid, "operation": op, "path": _clip(path), "result": _clip(result, 60), "detail": _clip(detail, 200)}
+            if g == "network":
+                m = _REMOTE.search(path)
+                if m:
+                    r = remotes.setdefault(f"{m[1].strip()}:{m[2]}", {"remote": _clip(f"{m[1].strip()}:{m[2]}", 260), "events": 0, "first_record": total, "first_time": when})
+                    r["events"] += 1
+            if op in ("RegSetValue", "RegCreateKey", "WriteFile") and result.upper() == "SUCCESS" and _RUN.search(path) and len(persist) < 50:
+                persist.append(ev)
+            if len(groups[g]) < MAX_ROWS:
+                groups[g].append(ev)
+    except csv.Error as err:
+        raise EvidenceError(f"The CSV is damaged after record {total}: {err}")
+    if not total:
+        raise EvidenceError("The CSV has a header but no events.")
+    notes = []
+    if bad:
+        notes.append(f"{bad} record(s) had missing columns and were skipped.")
+    if not (want or pid):
+        notes.append("No process was chosen, so no events are listed. Pick a process name or PID from the list and add the file again.")
+    elif not matched:
+        notes.append("No event matches that process name or PID. Check the list of recorded processes.")
+    if any(counts[g] > MAX_ROWS for g in counts):
+        notes.append(f"Each list shows the first {MAX_ROWS} events; the counts are complete.")
+    if not base:
+        notes.append("Times are shown as recorded (the clock of the recording machine). Procmon does not store the date or time zone in this column.")
+    elif off is None:
+        notes.append("No time-zone offset was given, so times are the recording machine's local time.")
+    folders = Counter(ntpath.dirname(e["path"]) for e in groups["file_writes"] if e["result"].upper() == "SUCCESS")
+    return {
+        "records": total, "process": want or None, "pid": pid, "matched_events": matched, "pids": dict(pids.most_common(20)),
+        "first_event": lo, "last_event": hi, "operations": dict(ops.most_common(30)), "counts": dict(counts), "events": groups,
+        "remote_endpoints": sorted(remotes.values(), key=lambda r: -r["events"])[:100], "autostart_writes": persist, "written_folders": folders.most_common(20),
+        "processes": [{"name": _clip(n, 120), "pid": p, "events": c} for (n, p), c in procs.most_common(60)], "notes": notes,
+        "caution": "These events were observed on the machine that ran the program, by Procmon. MAMZO only reads the export.",
+    }

@@ -32,7 +32,36 @@ def _explain(st: dict) -> dict:
     return explain.explain(st)
 
 
-def build_report(info: dict, st: dict) -> dict:
+def _evidence(ev: dict) -> dict:
+    """Section 9a: what recorded evidence shows. Kept apart from the static findings and from the verdict."""
+    out = {"scope": "recorded elsewhere and read here; MAMZO did not run the sample. It does not change the verdict light."}
+    for n, e in enumerate(ev["items"], 1):
+        f, k = e["findings"], e["kind"]
+        body = {"file": e["name"], "sha256": e["sha256"], "size_bytes": e["size_bytes"]}
+        if k == "pcap":
+            body |= {"frames": f["frames"], "first_packet": f["first_packet_utc"], "last_packet": f["last_packet_utc"], "http_exchanges": f["http_total"], "answered": f["http_answered"],
+                     "http": [f"frame {r['request_frame']} {r['request_utc']} {r['method']} http://{r['host'] or r['server']}{r['uri']} -> "
+                              + (f"{r['status']} in frame {r['response_frame']}" if r["status"] else "no response in the capture") for r in f["http"][:60]],
+                     "dns_names": [r["name"] for r in f["dns"][:60]], "tls_server_names": sorted({r["server_name"] for r in f["tls"]})[:60],
+                     "repeated_connections": [f"{c['client']} -> {c['server']}:{c['port']}, {c['connections']} times, median gap {c['repeats']['median_seconds']} s"
+                                              for c in f["conversations"] if c["repeats"] and c["repeats"]["regular"]]}
+        elif k == "trace":
+            body |= {"process": f["process"] or f["pid"] or "none chosen", "records": f["records"], "matched_events": f["matched_events"], "operations": f["operations"],
+                     "files_written": [f"record {x['record']} {x['time']} {x['path']} ({x['result']}) {x['detail']}" for x in f["events"]["file_writes"][:40]],
+                     "autostart_writes": [f"record {x['record']} {x['path']}" for x in f["autostart_writes"]],
+                     "remote_endpoints": [f"{x['remote']} (first in record {x['first_record']})" for x in f["remote_endpoints"][:40]]}
+        elif k == "dump":
+            body |= {"pid": f["pid"], "dump_time": f["dump_time_utc"], "memory_bytes": f["memory_bytes"], "memory_regions": f["memory_regions"], "marker": f["marker"],
+                     "urls": [f"{x['address']} {x['value']}" for x in f["urls"][:60]], "ip_like_values": [f"{x['address']} {x['value']}" for x in f["ips"][:60]],
+                     "program_images_not_in_module_list": [f"{x['address']} ({x['sections']} sections, {x['image_size']} bytes)" for x in f["unlisted_images"]]}
+        else:
+            body |= {"findings": [", ".join(f"{a.replace('_', ' ')} {b['value']} (line {b['line']})" for a, b in r.items() if isinstance(b, dict)) for r in f["records"][:60]]}
+        out[f"evidence_{n}_{k}"] = {**body, "notes": f["notes"], "caution": f["caution"]}
+    out["links_between_sources"] = [f"{x['value']}: " + "; ".join(f"{s['where']} ({s['ref']})" for s in x["seen"]) + f". {x['meaning']}" for x in ev["links"][:60]] or "no value appears in more than one source"
+    return out
+
+
+def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
     tri, struct = st["triage"], st.get("structure") or {}
     iocs = st["iocs"]
     categories = sorted({i["category"] for i in st["import_indicators"]})
@@ -111,6 +140,7 @@ def build_report(info: dict, st: dict) -> dict:
                 ],
             },
             "9_additional_notes": st["limitations"],
+            **({"9a_recorded_evidence": _evidence(evidence)} if evidence else {}),
             "10_plain_explanation": _explain(st),
             "11_verdict_light": verdict_light(st),
         },
@@ -155,11 +185,30 @@ def to_markdown(rep: dict) -> str:
         L += [f"## {key.split('_')[0]}. {title}", ""]
         if isinstance(body, list):
             L += [f"- {x}" for x in body] or ["- none"]
+        elif key.startswith("9a_"):
+            L += _evidence_md(body)
         else:
             for k, v in body.items():
                 L.append(f"- **{k.replace('_', ' ')}**: {_fmt(v)}")
         L.append("")
     return "\n".join(L)
+
+
+def _evidence_md(body: dict) -> list:
+    L = []
+    for k, v in body.items():
+        if isinstance(v, dict):
+            L += ["", f"### {k.replace('_', ' ')}", ""]
+            for a, b in v.items():
+                if isinstance(b, list):
+                    L += [f"- **{a.replace('_', ' ')}** ({len(b)})"] + [f"    - `{md_safe(x)}`" for x in b]
+                else:
+                    L.append(f"- **{a.replace('_', ' ')}**: {_fmt(b)}")
+        elif isinstance(v, list):
+            L += ["", f"### {k.replace('_', ' ')}", ""] + [f"- `{md_safe(x)}`" for x in v]
+        else:
+            L.append(f"- **{k.replace('_', ' ')}**: {_fmt(v)}")
+    return L
 
 
 def md_safe(text: str) -> str:

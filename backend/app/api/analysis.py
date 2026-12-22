@@ -85,7 +85,10 @@ def get_report(analysis_id: uuid.UUID, format: str = "json", db: Session = Depen
     if format not in ("json", "markdown", "docx"):
         raise HTTPException(status_code=400, detail="format must be 'json', 'markdown' or 'docx'")
     item, result = _result_for(db, analysis_id)
-    rep = report_mod.build_report({"filename": item.filename}, result)
+    from app.services.evidence import correlate, store
+
+    ev = store.load(item)
+    rep = report_mod.build_report({"filename": item.filename}, result, {"items": ev, "links": correlate.correlate(result, ev)} if ev else None)
     if format == "docx":
         body = report_docx.build(item.filename, result, rep)
         name = f"mamzo_report_{result['triage']['hashes']['sha256'][:12]}.docx"

@@ -1,6 +1,6 @@
 """Command line: python -m app.cli scan FILE [--lang en|ar] [--json] [--stix OUT.json]
 
-Static only: the file is read as bytes, never run. Exit code 0 = green, 1 = amber, 2 = red, 3 = no verdict, 64 = bad input.
+Static only: the file is read as bytes, never run. `evidence` reads recordings made elsewhere. Exit code of scan: 0 = green, 1 = amber, 2 = red, 3 = no verdict, 64 = bad input.
 """
 import argparse
 import hashlib
@@ -60,6 +60,46 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
     return _EXIT[lamp["light"]]
 
 
+def _evidence(a) -> int:
+    import mmap
+
+    from app.services import evidence
+    from app.services.evidence import correlate
+    from app.services.static_analysis.deadline import AnalysisTimeout
+
+    opts = {"process": a.process, "pid": a.pid, "date": a.date, "utc_offset": a.utc_offset, "marker": a.marker}
+    st, items = None, []
+    try:
+        if a.sample:
+            with open(a.sample, "rb") as f:
+                data = f.read(inspector.MAX_BYTES + 1)
+            if len(data) > inspector.MAX_BYTES:
+                raise evidence.EvidenceError("the sample is larger than 200 MB")
+            name = validation.sanitize_filename(a.sample)
+            st = pipeline.analyze(hashlib.sha256(data).hexdigest()[:32], name, validation.detect_file_type(data[:8]), data)
+        for path in a.files:
+            with open(path, "rb") as f:
+                if not f.seek(0, 2):
+                    raise evidence.EvidenceError(f"{path} is empty")
+                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                    items.append(evidence.analyze(validation.sanitize_filename(path), mm, opts))
+    except OSError as err:
+        print(f"cannot read {err.filename}: {err.strerror}", file=sys.stderr)
+        return 64
+    except validation.ValidationError as err:
+        print(f"sample: {err.detail}", file=sys.stderr)
+        return 64
+    except (evidence.EvidenceError, AnalysisTimeout) as err:
+        print(str(err), file=sys.stderr)
+        return 64
+    ev = {"items": items, "links": correlate.correlate(st, items)}
+    if a.json:
+        print(json.dumps(ev, indent=2, ensure_ascii=False))
+    else:
+        print("\n".join(report._evidence_md(report._evidence(ev))))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="mamzo", description="Static malware triage. The file is never run.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -68,7 +108,18 @@ def main(argv=None) -> int:
     s.add_argument("--lang", choices=("en", "ar"), default="en")
     s.add_argument("--json", action="store_true", help="print the full report as JSON")
     s.add_argument("--stix", metavar="OUT", help="also write a STIX 2.1 bundle")
+    e = sub.add_parser("evidence", help="read recorded evidence (capture, Procmon CSV, process dump, findings text) and compare it with a sample")
+    e.add_argument("files", nargs="+")
+    e.add_argument("--sample", help="the PE or ZIP the evidence belongs to")
+    e.add_argument("--process", default="", help="process name in the trace, for example sample.exe")
+    e.add_argument("--pid", type=int)
+    e.add_argument("--date", default="", help="capture date of the trace, YYYY-MM-DD")
+    e.add_argument("--utc-offset", type=float, help="time zone of the recording machine, for example 2")
+    e.add_argument("--marker", default="", help="exact text to look for in the dump")
+    e.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "evidence":
+        return _evidence(a)
     return _scan(a.file, a.lang, a.json, a.stix)
 
 

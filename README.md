@@ -23,7 +23,7 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 
 1. Open MAMZO. Drag a `.exe`, `.dll` or `.zip` onto the drop zone, or press **Choose file**.
 2. The file is copied to a private quarantine folder and analyzed. It opens in its own tab (one tab per file).
-3. Click through the tabs: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **Report**.
+3. Click through the tabs: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **Evidence**, **Report**.
 4. Use **Save…** on the YARA and Report tabs to export a rule, a Markdown report or the full JSON.
 5. **History** lists past analyses; **Remember analyses** switches that memory on or off.
 
@@ -42,6 +42,7 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 - **Report:** a Word (.docx) report, a Markdown report and the full JSON result.
 - **Several files at once:** choose or drop many files to get a results table (saved as CSV) and one tab per file.
 - **Inspect any file:** the button next to **Choose files** takes any file (a picture, a PDF, a document, an archive, a program). It names the real format from the first bytes, finds where that format ends, and looks for a program hidden inside or appended after it (a Windows program is recognised by its real headers, not by two letters). A program that is found is cut out in memory and scored with the same model; **Open full analysis** sends it to the normal tabs. Files up to 200 MB. It cannot see data hidden in pixels or sound (steganography) or programs that are compressed or encrypted inside the file, and Linux programs are found but not scored.
+- **Evidence:** add what was recorded while the sample ran in an isolated VM: a packet capture (`.pcap`, `.pcapng`), a Procmon CSV, a process dump (`.dmp`) or MalConfScan text. MAMZO pairs HTTP requests with their answers, lists what one process did, finds URLs, programs and a chosen text in memory with their addresses, and shows which values appear in more than one source. Every finding keeps its frame, record, address or line number. MAMZO only reads the recording, keeps the findings and not the file, and the verdict light does not change. Also `python -m app.cli evidence FILES --sample SAMPLE`.
 - **Verdict light:** a red, amber or green light with a percentage, at the top of the Overview and at the bottom of every report (Word, Markdown, JSON). Red from 90%, amber from 50%, green below 50%, grey when there is no model score. The percentage is the model score, not a probability; green means no strong sign, not safe.
 - **In plain words:** every report explains the verdict in simple English and Arabic, built only from what the analysis found ("it can inject code", never "it injected code"), with what to do next.
 - **Command line and STIX:** `python -m app.cli scan FILE [--lang ar] [--json] [--stix OUT.json]` prints the light and the reasons, and exits with 0 (green), 1 (amber), 2 (red) or 3 (no verdict), so scripts can use it. `--stix` writes a STIX 2.1 bundle of the hashes, the indicators found as text and the ATT&CK hints for threat-intelligence tools (also `GET /api/analysis/{id}/stix`).

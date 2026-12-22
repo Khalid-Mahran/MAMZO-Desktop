@@ -1,0 +1,97 @@
+"""Values that appear in more than one place: the sample itself, the capture, the trace, the dump. Exact matches only, each side with its reference."""
+import ntpath
+from urllib.parse import urlsplit
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _split(ep: str):
+    host, _, port = ep.rpartition(":")
+    return host.strip("[]").lower(), port
+
+
+_PORTS = {"http": "80", "https": "443", "domain": "53", "ftp": "21", "smtp": "25"}
+
+
+def correlate(static: dict | None, items: list[dict]) -> list[dict]:
+    """`static` is the analysis result (or None). Returns [{kind, value, seen: [{where, ref}], meaning}]."""
+    net: dict = {}  # host or ip -> {where: ref}
+    exact: dict = {}
+
+    def put(box, value, where, ref):
+        if value:
+            box.setdefault(value, {}).setdefault(where, ref)
+
+    iocs = (static or {}).get("iocs") or {}
+    for u in iocs.get("urls", []):
+        put(net, _host(u), "sample", "string in the file")
+        put(exact, u, "sample", "string in the file")
+    for ip in iocs.get("ipv4", []):
+        put(net, ip, "sample", "string in the file")
+    pids, out = {}, []
+    for e in items:
+        f, w, tag = e["findings"], e["kind"], e["name"]
+        if w == "pcap":
+            for r in f["http"]:
+                host = _split(r["host"])[0] if ":" in r["host"] else r["host"].lower()
+                put(net, host, w, f"{tag}: HTTP request in frame {r['request_frame']}")
+                put(net, _split(r["server"])[0], w, f"{tag}: HTTP request in frame {r['request_frame']}")
+                if r["host"]:
+                    put(exact, f"http://{r['host']}{r['uri']}", w, f"{tag}: frame {r['request_frame']}")
+            for r in f["tls"]:
+                put(net, r["server_name"].lower(), w, f"{tag}: TLS server name in connection {r['stream']}")
+                put(net, _split(r["server"])[0], w, f"{tag}: TLS connection {r['stream']}")
+            for r in f["dns"]:
+                put(net, r["name"].lower(), w, f"{tag}: DNS lookup in frame {r['first_frame']}")
+            for r in f["conversations"]:
+                put(net, r["server"], w, f"{tag}: {r['connections']} connection(s) to port {r['port']}")
+        elif w == "trace":
+            for r in f["remote_endpoints"]:
+                put(net, _split(r["remote"])[0], w, f"{tag}: record {r['first_record']}")
+            for p in f["pids"]:
+                pids.setdefault(int(p) if p.isdigit() else p, {})[w] = f"{tag}: {f['pids'][p]} events"
+        elif w == "dump":
+            for r in f["urls"]:
+                put(net, _host(r["value"]), w, f"{tag}: address {r['address']}")
+                put(exact, r["value"], w, f"{tag}: address {r['address']}")
+            for r in f["ips"]:
+                put(net, r["value"].split(":")[0], w, f"{tag}: address {r['address']}")
+            if f["pid"]:
+                pids.setdefault(f["pid"], {})[w] = f"{tag}: process {ntpath.basename(f['main_module'] or '') or 'unnamed'}"
+        elif w == "memtext":
+            for r in f["records"]:
+                v = (r.get("process_id") or {}).get("value", "")
+                if v.isdigit():
+                    pids.setdefault(int(v), {})[w] = f"{tag}: line {r['process_id']['line']}"
+    for box, kind, meaning in ((exact, "same_url", "The same full address appears in both places."),
+                               (net, "same_host", "The same host or address appears in both places.")):
+        for v, where in box.items():
+            if len(where) > 1:
+                observed = {"pcap", "trace"} & set(where)
+                out.append({"kind": kind, "value": v, "seen": [{"where": a, "ref": b} for a, b in where.items()],
+                            "meaning": meaning + (" It was contacted during the recording." if observed and {"sample", "dump"} & set(where) else "")})
+    for p, where in pids.items():
+        if len(where) > 1:
+            out.append({"kind": "same_pid", "value": str(p), "seen": [{"where": a, "ref": b} for a, b in where.items()],
+                        "meaning": "The same process number. Windows reuses numbers, so check that the recordings are from one run."})
+    struct = (static or {}).get("structure") or {}
+    ts, raw = struct.get("timestamp_utc"), struct.get("timestamp_raw")
+    name = ((static or {}).get("filename") or "").lower()
+    for e in items:
+        if e["kind"] != "dump" or not name:
+            continue
+        for m in e["findings"]["modules"]:
+            if ntpath.basename(m["path"]).lower() == name:
+                same = raw is not None and raw == m["timestamp"]
+                out.append({"kind": "same_program", "value": ntpath.basename(m["path"]),
+                            "seen": [{"where": "sample", "ref": f"build time {ts or 'unknown'}"}, {"where": "dump", "ref": f"{e['name']}: module at {m['base']}"}],
+                            "meaning": "Same name and same build time as the loaded module." if same else "Same name, but the build time is different or unknown: it may be another version."})
+    order = {"same_program": 0, "same_url": 1, "same_host": 2, "same_pid": 3}
+    out.sort(key=lambda x: (order[x["kind"]], -len(x["seen"]), x["value"]))
+    return out[:200]
+
