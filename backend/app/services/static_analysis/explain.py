@@ -62,8 +62,8 @@ def explain(st: dict) -> dict:
         en.append("It carries a digital signature" + (" that checks out." if sig.get("verified") else ", but this tool could not confirm it."))
         ar.append("عليه توقيع رقمي" + (" سليم." if sig.get("verified") else "، لكن الأداة لم تتمكن من تأكيده."))
     elif st.get("detected_type") != "elf":
-        en.append("It has no digital signature, so there is no named publisher to check.")
-        ar.append("لا يحمل توقيعًا رقميًا، فلا يوجد ناشر معروف يمكن التحقق منه.")
+        en.append("The file holds no digital signature, so there is no named publisher to check. (Windows keeps the signature of many of its own files in a separate catalog, which is not read here.)")
+        ar.append("الملف مفيهوش توقيع رقمي جواه، فمفيش ناشر معروف نتأكد منه. (ويندوز بيحفظ توقيع كتير من ملفاته في كتالوج منفصل، والبرنامج مش بيقراه.)")
 
     iocs = st.get("iocs") or {}
     n_urls, n_ips = len(iocs.get("urls") or []), len(iocs.get("ipv4") or [])

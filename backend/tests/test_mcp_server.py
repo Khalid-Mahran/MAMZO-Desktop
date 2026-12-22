@@ -226,9 +226,13 @@ def test_links_and_relative_paths_are_refused(monkeypatch, tmp_path):
     with pytest.raises(ToolError):
         with mcp_server._open_checked(allowed / "hard.exe"):
             pass
-    os.symlink(secret, allowed / "soft.exe")
-    with pytest.raises(ToolError):
-        with mcp_server._open_checked(allowed / "soft.exe"):  # not resolved first, as in a swap right after the check
-            pass
+    try:
+        os.symlink(secret, allowed / "soft.exe")
+    except OSError:  # Windows lets only administrators make one
+        pass
+    else:
+        with pytest.raises(ToolError):
+            with mcp_server._open_checked(allowed / "soft.exe"):  # not resolved first, as in a swap right after the check
+                pass
     with pytest.raises(ToolError):
         mcp_server.resolve_sample("rel/x.exe")
