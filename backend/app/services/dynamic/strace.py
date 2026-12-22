@@ -38,6 +38,7 @@ def _clip(s, n=300) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+_MEMFD = "\0memfd:"  # no path can hold a zero byte, so no file name can pretend to be one
 _SPAWN = ("fork", "vfork", "clone", "clone3")
 
 
@@ -63,6 +64,8 @@ def parse(text: str) -> dict:
     root = None
 
     def add(n, t, pid, cat, act, target, detail="", err=None):
+        if target.startswith(_MEMFD):
+            target = "memory:" + target[len(_MEMFD):]
         ev = {"ref": n, "time": t, "pid": pid, "cat": cat, "act": act, "target": _clip(target), "detail": _clip(detail, 200), "failed": err}
         if events and all(events[-1][k] == ev[k] for k in ("pid", "cat", "act", "target", "failed")):
             events[-1]["times"] = events[-1].get("times", 1) + 1
@@ -183,7 +186,7 @@ def parse(text: str) -> dict:
             where = fd and _file(fds, pid, up, fd[1])
             if where:
                 path = where[0]
-            add(n, t, pid, "process", "run a program that exists only in memory" if path.startswith("memory:") else "run a file it wrote" if own else "run", path, line_args, err)
+            add(n, t, pid, "process", "run a program that exists only in memory" if path.startswith(_MEMFD) else "run a file it wrote" if own else "run", path, line_args, err)
         elif call in ("fork", "vfork", "clone", "clone3") and ret and ret.isdecimal() and "CLONE_THREAD" not in args:
             add(n, t, pid, "process", "start a child process", ret)
         elif call in ("connect", "sendto", "sendmsg", "sendmmsg", "bind"):
@@ -200,7 +203,7 @@ def parse(text: str) -> dict:
         elif call == "memfd_create":
             add(n, t, pid, "memory", "create a file that exists only in memory", path, err=err)
             if num and len(fds) < 20000:
-                fds[(pid, num)] = ("memory:" + path, True)
+                fds[(pid, num)] = (_MEMFD + path, True)
         elif call in ("nanosleep", "clock_nanosleep") and "TIMER_ABSTIME" not in args:  # an absolute time is not a length
             s = re.search(r"tv_sec=(\d{1,12})\b", args)
             if s and int(s[1]) >= 1:

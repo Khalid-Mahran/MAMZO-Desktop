@@ -20,7 +20,8 @@ VERDICT_MALICIOUS = 0.90
 VERDICT_SUSPICIOUS = 0.50
 
 CAUTION = ("Hidden data inside pixels or sound (steganography) and programs that are compressed or encrypted inside the file cannot be "
-           "seen by a static scan. The percentage is the EMBER2024 model score of the program that was found; it is not a probability and not proof.")
+           "seen by a static scan.")
+_SCORE_NOTE = " The percentage is the EMBER2024 model score of the program that was found; it is not a probability and not proof."
 
 
 def _u16(d, o, be=False):
@@ -83,6 +84,8 @@ def identify(data) -> dict:
             return {"format": f, "kind": k, "description": d}
     if bytes(data[4:8]) == b"ftyp":
         return {"format": "MP4", "kind": "media", "description": "MP4/MOV media"}
+    if h[:4] in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe") or (h[:4] == b"\xca\xfe\xba\xbe" and int.from_bytes(data[4:8], "big") < 40):  # a Java class has its version there, 45 or more
+        return {"format": "MACHO", "kind": "program", "description": "macOS program (Mach-O)"}
     if h[:2] == b"#!":
         return {"format": "SCRIPT", "kind": "text", "description": "Script with a shebang line"}
     if _looks_like_text(data):
@@ -361,7 +364,7 @@ def _verdict(execs: list, ident: dict, name: str = "") -> dict:
         light = light_for(p)
         label = {"red": "Likely malicious", "amber": "Suspicious", "green": "No strong sign (this does not mean safe)"}[light]
         where = "The file itself" if top["whole_file"] else f"The program hidden at byte {top['offset']}"
-        return {"light": light, "label": label, "percent": percent_of(p), "basis": f"{where} scored {p:.3f} with the EMBER2024 model.", "caution": CAUTION}
+        return {"light": light, "label": label, "percent": percent_of(p), "basis": f"{where} scored {p:.3f} with the EMBER2024 model.", "caution": CAUTION + _SCORE_NOTE}
     pes = [e for e in execs if e["format"] == "PE"]
     if pes:
         reason = (pes[0].get("ml") or {}).get("reason", "not scored")
@@ -375,6 +378,8 @@ def _verdict(execs: list, ident: dict, name: str = "") -> dict:
     if ident["format"] == "SCRIPT" or _SCRIPT_NAME.search(name):
         return {"light": "grey", "label": "No verdict", "percent": None,
                 "basis": "This is a script or another file that can run commands. The model only scores Windows (PE) programs, so read it before you run it.", "caution": CAUTION}
+    if ident["kind"] == "program":
+        return {"light": "grey", "label": "Not checked: a macOS program", "percent": None, "basis": "MAMZO reads Windows and Linux programs only.", "caution": CAUTION}
     if ident["kind"] not in ("image", "media") and not (ident["kind"] == "text" and _PLAIN_NAME.search(name)):
         return {"light": "grey", "label": "Not checked: no program found", "percent": None,
                 "basis": f"No program was found inside ({ident['description']}). Files like this can hold macros, scripts or links that start something, and those are not checked here.", "caution": CAUTION}

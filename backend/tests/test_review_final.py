@@ -41,7 +41,7 @@ def test_the_common_drop_folders_can_run_programs_in_the_box():
 
 
 def test_host_names_without_http_are_listed():
-    yes = ["updates.badhost-test.net", "evil-domain.ru", "c2.panel.evil.io", "abcdefgh.onion"]
+    yes = ["www.evil-site.ru", "dev.c2-panel.ru", "updates.badhost-test.net", "evil-domain.ru", "c2.panel.evil.io", "abcdefgh.onion"]
     no = ["java.net", "system.net", "a.pl", "java.io", "foo.dll", "www.microsoft.com", "numpy.org", "de.org", "1.2.3.com", "Foo.Bar.com", "config.in", "hello world.com"]
     got = strings_iocs.find_iocs({"ascii": yes + no, "utf16": []})["hosts"]
     assert got == yes
@@ -92,3 +92,30 @@ def test_the_closed_recorder_still_finds_the_start_and_shell_addresses_are_liste
     assert got["events"][0]["act"] == "start the sample" and got["how"] == "ran in the sandbox"
     assert [e["act"] for e in got["events"] if e["target"] == "/dev/shm/upd"][-1] == "run a file it wrote"
     assert "http://hidden.evil-domain.test/a" in [x["value"] for x in got["indicators"]]
+
+
+def test_a_file_name_cannot_pretend_to_be_memory():
+    text = '7 openat(AT_FDCWD, "memory:x", O_WRONLY|O_CREAT, 0700) = 3\n7 execve("memory:x", ["x"], 0x1 /* 1 vars */) = 0\n'
+    assert strace.parse(text)["events"][-1]["act"] == "run a file it wrote"
+
+
+def test_only_files_that_were_not_read_are_counted(monkeypatch):
+    from app.services.static_analysis import ecosystem
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for i in range(70):
+            z.writestr(f"{i}.txt", "x" * 100)
+    monkeypatch.setattr(ecosystem, "MAX_TOTAL_BYTES", 1000)
+    st = pipeline.analyze("1", "a.zip", "zip", buf.getvalue())
+    assert st["graph"]["unread"] == 60 and explain.not_read(st)[0].startswith("60 file(s)")
+    st["graph"].update(unread=0, truncated=[{"reason": "node_cap", "detail": "indicator"}])
+    assert explain.not_read(st) is None
+
+
+def test_a_mac_program_is_named():
+    from app.services.static_analysis import inspector
+
+    got = inspector.inspect("ls", b"\xcf\xfa\xed\xfe" + b"\0" * 200)
+    assert got["file_type"]["format"] == "MACHO" and got["verdict"]["light"] == "grey" and "percentage" not in got["verdict"]["caution"]
+    assert inspector.inspect("A.class", b"\xca\xfe\xba\xbe\0\0\0\x41" + b"\0" * 200)["file_type"]["format"] != "MACHO"

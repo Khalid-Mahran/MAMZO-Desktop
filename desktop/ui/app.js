@@ -190,8 +190,8 @@ function batchRow(r) {
     `${hits.strong} / ${hits.weak}`, pk || "none", sigShort(sg), d.risk.model_score_100 == null ? "no verdict" : `${(d.risk.verdict || {}).label || ""} ${d.risk.model_score_100}%`.trim(), notRead(d)];
 }
 function notRead(d) {
-  const n = ((d.graph || {}).truncated || []).length;
-  return (d.archive || {}).parse_error ? "NOT checked: the ZIP is damaged" : n ? `NOT fully checked: ${n} file(s) or part(s) inside. Open it for the reason.` : "";
+  const n = (d.graph || {}).unread || 0;
+  return (d.archive || {}).parse_error ? "NOT checked: the ZIP is damaged" : n ? `NOT fully checked: ${n} file(s) inside. Open it for the reason.` : "";
 }
 
 function drawBatch(rows) {
@@ -345,7 +345,8 @@ function Unread() {
   if (bad) say.push("This ZIP is damaged and could not be opened. Nothing in it was checked.");
   if (count("wrong_password")) say.push(`Wrong password: ${count("wrong_password")} file(s) could not be opened and were NOT checked. Type the right password above and choose the ZIP again.`);
   if (count("encrypted_member")) say.push(`${count("encrypted_member")} file(s) need a password and were NOT checked. Type it above (often "infected") and choose the ZIP again.`);
-  const rest = cut.length - count("wrong_password") - count("encrypted_member");
+  if (count("aes_encryption_not_supported")) say.push(`${count("aes_encryption_not_supported")} file(s) use AES encryption, which is not supported, and were NOT checked.`);
+  const rest = ((DATA.graph || {}).unread || 0) - ((DATA.graph || {}).unread_locked || 0) - count("aes_encryption_not_supported");
   if (rest > 0) say.push(`${rest} part(s) were skipped or cut. The Graph tab lists them.`);
   return say.map((x) => h("div", { class: "status err" }, x));
 }

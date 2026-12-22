@@ -61,6 +61,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
     evidence: list[dict] = []
     imports_by_node: dict[str, list[str]] = {}
     truncated: list[dict] = []
+    unread = unread_locked = 0
     budget = {"bytes": 0}
 
     def add_edge(src: str, dst: str, typ: str) -> None:
@@ -70,7 +71,10 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             edges.append({"source": src, "target": dst, "type": typ})
             adj.setdefault(src, []).append(dst)
 
-    def note(reason: str, detail: str) -> None:
+    def note(reason: str, detail: str, files: int = 1) -> None:
+        nonlocal unread, unread_locked
+        unread += files  # counted without a limit; only the list is cut
+        unread_locked += files if reason in ("encrypted_member", "wrong_password") else 0
         if len(truncated) < 50:
             truncated.append({"reason": reason, "detail": detail[:200]})
 
@@ -97,7 +101,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             bid = f"{kind}:{b[:200]}"
             if bid not in nodes:
                 if len(nodes) >= max_nodes:
-                    note("node_cap", f"max_nodes={max_nodes} reached; indicator {b[:60]} not added")
+                    note("node_cap", f"max_nodes={max_nodes} reached; indicator {b[:60]} not added", 0)
                     continue
                 nodes[bid] = {"id": bid, "label": b[:200], "kind": kind, "depth": None, "size_bytes": None, "summary": None}
             add_edge(node_id, bid, "NETWORK_BEACON_TO")
@@ -131,7 +135,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             note("unreadable_zip", nodes[parent_id]["label"])
             continue
         with z:
-            for info in infos:
+            for place, info in enumerate(infos):
                 deadline.check()
                 if info.is_dir():
                     continue
@@ -147,7 +151,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                     note("member_too_large", label)
                     continue
                 if budget["bytes"] + info.file_size > MAX_TOTAL_BYTES:
-                    note("total_size_budget", f"stopped at {label}")
+                    note("total_size_budget", f"stopped at {label}; {len(infos) - place} not read", len(infos) - place)
                     break
                 try:
                     with z.open(info, pwd=password if encrypted else None) as fh:
@@ -218,6 +222,8 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
             "limits": {"max_depth": max_depth, "max_nodes": max_nodes, "max_member_bytes": MAX_MEMBER_BYTES,
                        "max_total_bytes": MAX_TOTAL_BYTES},
             "truncated": truncated,
+            "unread": unread,
+            "unread_locked": unread_locked,
             "risk_propagation": "not implemented: no per-node risk score yet",
         },
         "evidence": evidence,

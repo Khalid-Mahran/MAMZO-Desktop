@@ -54,12 +54,15 @@ def not_read(st: dict) -> tuple | None:
     """(English, Arabic) when a part of an archive was not read. A quiet result would look like a clean one."""
     if (st.get("archive") or {}).get("parse_error"):
         return "This ZIP is damaged and could not be opened. NOTHING in it was checked.", "ملف ZIP تالف ولم يمكن فتحه، ولم يُفحص أي شيء بداخله."
-    cut = [t.get("reason") for t in (st.get("graph") or {}).get("truncated") or []]
-    locked = sum(x in ("encrypted_member", "wrong_password") for x in cut)
+    g = st.get("graph") or {}
+    total, locked = g.get("unread") or 0, g.get("unread_locked") or 0
+    aes = sum(t.get("reason") == "aes_encryption_not_supported" for t in g.get("truncated") or [])
     if locked:
         return f"{locked} file(s) inside need the right password and were NOT checked.", f"يوجد {locked} ملف بداخله يحتاج كلمة المرور الصحيحة، ولم يُفحص."
-    if cut:
-        return f"{len(cut)} part(s) inside were skipped or cut and were NOT fully checked.", f"يوجد {len(cut)} جزء بداخله تم تخطيه أو قصه، ولم يُفحص بالكامل."
+    if aes:
+        return f"{aes} file(s) inside use AES encryption, which is not supported, and were NOT checked.", f"يوجد {aes} ملف بداخله بتشفير AES غير مدعوم، ولم يُفحص."
+    if total:
+        return f"{total} file(s) inside were skipped or cut and were NOT fully checked.", f"يوجد {total} ملف بداخله تم تخطيه أو قصه، ولم يُفحص بالكامل."
     return None
 
 

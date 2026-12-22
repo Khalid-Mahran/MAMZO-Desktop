@@ -9,6 +9,7 @@ trace  : a Linux program really runs, under strace, in this container. The guest
          no network card and no privileges.
 """
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -200,16 +201,28 @@ def trace(job, data):
                 return
             if not part:
                 return
-            if not size:
-                os.unlink(log)  # strace holds it open; nobody else can open it any more
             record.append(part)
             size += len(part)
 
+    # The name of the pipe must be gone before the first instruction of the sample. A lease on the sample's file makes its start
+    # wait: strace opens the pipe first and then starts the sample, which stops at the lease until we have removed the name.
+    signal.signal(signal.SIGIO, signal.SIG_IGN)
+    gate = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.fcntl(gate, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+    except OSError:
+        return {"error": "The recording cannot be protected on this system, so the sample was not started."}
     env = {"PATH": "/usr/bin:/bin", "HOME": "/work", "USER": "user", "LANG": "C"}
     oom(b"1000")  # the program inherits it: when memory runs out the kernel ends the program, not this script
     proc = subprocess.Popen(["strace", "-f", "-ttt", "-s", "256", "-e", "trace=!clock_gettime,gettimeofday,futex,rt_sigprocmask", "-o", log, path], cwd="/work", env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     oom(b"0")
+    wait = time.monotonic() + 15
+    while fcntl.fcntl(gate, fcntl.F_GETLEASE) == fcntl.F_WRLCK and proc.poll() is None and time.monotonic() < wait:
+        time.sleep(0.002)
+    os.unlink(log)  # strace holds it open; nobody else can open it any more
+    fcntl.fcntl(gate, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+    os.close(gate)
     signal.alarm(job["seconds"] + 35)
     os.set_blocking(proc.stdout.fileno(), False)
     end, seen, odd, out, looks = time.monotonic() + job["seconds"], {}, {}, b"", 0

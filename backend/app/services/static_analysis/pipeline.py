@@ -108,7 +108,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 def _add_members(result: dict, evidence: list) -> None:

@@ -184,7 +184,7 @@ def _hashed(s: str) -> list:
 
 
 _PLAIN_HOST = re.compile(r"^(?=.{6,100}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+(?:(com|net|org|info|biz|ru|cn|top|xyz|site|online|club|onion)|[a-z]*(?:io|co|me|su|cc|pw|tk|ws|in|br|de|uk|fr|nl|pl|ir|kr|jp|ua|eu|us|eg|to))$")
-_CODE_WORDS = re.compile(r"^(?:system|java|javax|sun|asp|vb|ado|dev|www|local|test|this|self|window|document)\.|^(?:[a-z]{1,2})\.[a-z]+$")
+_CODE_WORDS = re.compile(r"^(?:system|java|javax|sun|asp|vb|ado|this|self|window|document)\.|^(?:[a-z]{1,2})\.[a-z]+$")
 
 
 def plain_host(s: str) -> bool:

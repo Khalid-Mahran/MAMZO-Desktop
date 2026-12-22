@@ -173,6 +173,8 @@ class Graph(BaseModel):
     edges: list[GraphEdge]
     limits: dict
     truncated: list[dict]
+    unread: int = 0
+    unread_locked: int = 0
     risk_propagation: str
 
 
