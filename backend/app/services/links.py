@@ -367,6 +367,8 @@ def look(url: str) -> dict:
                 add(f["level"], f"At the end: {f['text']}")
     if r:
         page = {"type": r["type"], "size": len(r["body"])}
+        if r["status"] >= 400:
+            add("info", f"The site answered with an error ({r['status']}), so the real page was not seen. Some sites refuse checks like this one.")
         if r["cert"]:
             who = dict(x[0] for x in r["cert"].get("issuer", ()) if x)
             start = datetime.date.fromtimestamp(ssl.cert_time_to_seconds(r["cert"]["notBefore"]))

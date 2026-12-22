@@ -135,6 +135,10 @@ def test_what_stands_behind_a_link(site, path, step, words):
     assert r["step"] == step and words in said(r), r["findings"]
 
 
+def test_an_error_page_is_named(site):
+    assert "error (404)" in said(links.judge("http://shop.example/none", True))
+
+
 def test_a_young_name_with_a_sign_in_page(site, monkeypatch):
     import datetime
 
