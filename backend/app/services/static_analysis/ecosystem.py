@@ -38,11 +38,9 @@ def _summary(res: dict) -> dict:
     }
 
 
-def _would_cycle(edges: list, source: str, target: str) -> bool:
+def _would_cycle(adj: dict, source: str, target: str) -> bool:
     """True if adding source->target closes a loop (path target -> ... -> source exists)."""
-    adj: dict[str, list[str]] = {}
-    for e in edges:
-        adj.setdefault(e["source"], []).append(e["target"])
+    deadline.check()
     stack, seen = [target], set()
     while stack:
         cur = stack.pop()
@@ -59,6 +57,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
     nodes: dict[str, dict] = {}
     edges: list[dict] = []
     edge_keys: set = set()
+    adj: dict[str, list[str]] = {}
     evidence: list[dict] = []
     imports_by_node: dict[str, list[str]] = {}
     truncated: list[dict] = []
@@ -69,6 +68,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
         if key not in edge_keys:
             edge_keys.add(key)
             edges.append({"source": src, "target": dst, "type": typ})
+            adj.setdefault(src, []).append(dst)
 
     def note(reason: str, detail: str) -> None:
         if len(truncated) < 50:
@@ -196,7 +196,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
     for importer, dlls in imports_by_node.items():
         for dll in set(dlls):
             target = by_base.get(dll)
-            if target and target != importer and not _would_cycle(edges, target, importer):
+            if target and target != importer and not _would_cycle(adj, target, importer):
                 add_edge(target, importer, "LOADED_BY")
 
     # Per-file rule result, using the same named rules as the report. A level is only given to PE files that were

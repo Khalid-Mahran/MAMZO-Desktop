@@ -14,7 +14,7 @@ from app.api.analysis import _result_for
 from app.core.database import get_db
 from app.models.investigation import Investigation
 from app.services import behavior, evidence
-from app.services.analysis_runner import _open_sample
+from app.services.analysis_runner import _open_sample, still_there, write_private
 from app.services.dynamic import findings, sandbox
 from app.services.evidence import EvidenceError, correlate, store
 from app.services.static_analysis import codemap, deadline, elf_parse, reference, yara_scan
@@ -23,6 +23,16 @@ from app.services.static_analysis.pipeline import SCHEMA_VERSION, _redact_tree
 from app.services.validation import ValidationError, sanitize_filename
 
 router = APIRouter()
+
+
+def _keep(db, item, result, found: dict) -> None:
+    try:
+        correlate.correlate(result, [found])  # what cannot be shown must not be stored: it could not be removed again
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise EvidenceError("This file holds values that could not be read.")
+    store.add(item, found)
+    if not still_there(db, item):
+        raise HTTPException(status_code=404, detail="This analysis was deleted")
 
 
 def _view(item, result) -> dict:
@@ -57,7 +67,7 @@ def add_evidence(analysis_id: uuid.UUID, file: UploadFile = File(...), process: 
                 f.flush()
                 with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
                     found = evidence.analyze(name, mm, opts, sample=data)
-        store.add(item, found)
+        _keep(db, item, result, found)
     except ValidationError as err:
         raise HTTPException(status_code=err.status_code, detail=err.detail)
     except EvidenceError as err:
@@ -108,11 +118,8 @@ def _code(item) -> dict:
             if data is None:
                 return {"supported": False, "reason": "Open one program of the archive as its own file to map its code."}
             got = _redact_tree(codemap.build(data, item.detected_type))
-        tmp = _code_path(item).with_name(_code_path(item).name + "." + uuid.uuid4().hex[:8])
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            json.dump({"schema": SCHEMA_VERSION, "map": got}, out)
-        store.replace(tmp, _code_path(item))
+        with contextlib.suppress(OSError):  # only a copy to save time: a full disk must not hide the result
+            write_private(_code_path(item), {"schema": SCHEMA_VERSION, "map": got})
     return got
 
 
@@ -167,7 +174,7 @@ def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), c
                 raise sandbox.SandboxError("The sandbox runs Linux programs for Intel and AMD processors only. This one is made for another processor.")
             found = findings.from_guest(mode, sandbox.run(mode, item.filename, bytes(data), seconds, isolated_vm))
             findings.mark_hidden(found, data)
-        store.add(item, {"kind": "sandbox", "kind_label": evidence.KINDS["sandbox"], "name": "sandbox", "sha256": item.sha256, "size_bytes": item.size_bytes, "findings": found})
+        _keep(db, item, result, {"kind": "sandbox", "kind_label": evidence.KINDS["sandbox"], "name": "sandbox", "sha256": item.sha256, "size_bytes": item.size_bytes, "findings": found})
     except sandbox.SandboxError as err:
         raise HTTPException(status_code=409, detail=str(err))
     except EvidenceError as err:

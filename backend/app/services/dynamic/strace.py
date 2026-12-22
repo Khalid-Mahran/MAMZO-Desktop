@@ -7,7 +7,7 @@ from app.services.static_analysis.sanitize import scrub
 MAX_EVENTS = 1500  # of ordinary events, and as many again of those that matter: noise must not push them out
 KEEP = {"persist", "network", "inject", "process", "evasion", "privilege", "memory", "input", "mutex"}
 AUTOSTART = re.compile(r"(?i)/etc/cron|/var/spool/cron|crontab|systemd/(?:system|user)/|/etc/rc\.local|/etc/ld\.so\.preload|\.bashrc|\.profile|/autostart/|\\currentversion\\run|\\start menu\\programs\\startup\\")
-_JOB = re.compile(r"(?m)^\s*(?:@(?:reboot|hourly|daily|weekly)|(?=[^\n/A-Za-z]*\*)(?:[\d*/,-]+\s+){4}[\d*/,-]+)\s+(?:root\s+)?/[A-Za-z]")  # in any other file: with a star and a full path, or numbers in a table would match
+_JOB = re.compile(r"(?m)^[ \t]*(?:@(?:reboot|hourly|daily|weekly)|(?=[^\n/A-Za-z]*\*)(?:[\d*/,-]+\s+){4}[\d*/,-]+)\s+(?:root\s+)?/[A-Za-z]")  # in any other file: with a star and a full path, or numbers in a table would match
 _CRONFILE = re.compile(r"/etc/cron|/var/spool/cron|crontab")
 _NEWFD = {"socket", "accept", "accept4", "eventfd", "eventfd2", "epoll_create", "epoll_create1", "memfd_create", "inotify_init", "inotify_init1", "timerfd_create", "signalfd", "signalfd4", "pidfd_open", "userfaultfd"}
 _HEAD = re.compile(r"^\s*(?:\[pid\s+(\d+)\]\s+|(\d+)\s+)?(?:(\d{9,}\.\d+|\d{1,2}:\d{2}:\d{2}(?:\.\d+)?|\d+\.\d+)\s+)?(.*)$")
@@ -17,7 +17,7 @@ _STR = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _FAMILY = re.compile(r"sin6?_port=htons\((\d+)\)")
 _ADDR = re.compile(r'inet_addr\("([\d.]+)"\)|inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"')
 _NOISE = re.compile(r"^/(?:etc/ld\.so|lib|usr/lib|usr/share/(?:locale|zoneinfo)|usr/local/lib|proc/self/maps$|dev/(?:null|urandom|tty)$|etc/localtime$|etc/nsswitch\.conf$|sys/devices/system/cpu)")
-_CRON = re.compile(r"(?m)^\s*(?:@(?:reboot|hourly|daily|weekly)|[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+)\s+(?:root\s+)?[/A-Za-z]")
+_CRON = re.compile(r"(?m)^[ \t]*(?:@(?:reboot|hourly|daily|weekly)|[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+)\s+(?:root\s+)?[/A-Za-z]")
 
 
 def looks_like(head: bytes) -> bool:
@@ -71,7 +71,7 @@ def parse(text: str) -> dict:
 
     for n, line in enumerate(text.splitlines(), 1):
         total = n
-        if n % 5000 == 0:
+        if n % 100 == 0:
             deadline.check()
         h = _HEAD.match(line[:6000])
         pid, t, rest = h[1] or h[2] or "", h[3], h[4]
@@ -181,7 +181,7 @@ def parse(text: str) -> dict:
         elif call == "memfd_create":
             add(n, t, pid, "memory", "create a file that exists only in memory", path, err=err)
         elif call in ("nanosleep", "clock_nanosleep") and "TIMER_ABSTIME" not in args:  # an absolute time is not a length
-            s = re.search(r"tv_sec=(\d+)", args)
+            s = re.search(r"tv_sec=(\d{1,12})\b", args)
             if s and int(s[1]) >= 1:
                 add(n, t, pid, "time", "sleep", f"{int(s[1])} s")
         elif call in ("uname", "sysinfo"):

@@ -102,7 +102,10 @@ def parse(buf, opts: dict) -> dict:
     text = io.TextIOWrapper(io.BufferedReader(_Bytes(buf), 1 << 20), encoding=_decode(bytes(buf[:4])), errors="replace", newline="")
     line = text.readline()
     delim = _delim(line)
-    cols = [c.strip().lower() for c in next(csv.reader([line], delimiter=delim))]
+    try:
+        cols = [c.strip().lower() for c in next(csv.reader([line], delimiter=delim))]
+    except csv.Error:
+        raise EvidenceError("The first line of the CSV is damaged.")
     if not NEED <= set(cols):
         raise EvidenceError("The first line of the CSV is damaged: a column name is missing.")
     ix = {c: i for i, c in enumerate(cols)}
@@ -119,7 +122,7 @@ def parse(buf, opts: dict) -> dict:
             if len(row) < len(cols):
                 bad += 1
                 continue
-            name, rpid = row[ix["process name"]], row[ix["pid"]].replace(",", "").strip()
+            name, rpid = row[ix["process name"]], row[ix["pid"]].replace(",", "").strip()[:20]
             if len(procs) < MAX_NAMES or (name, rpid) in procs:
                 procs[(name, rpid)] += 1
             ticks = _seconds(row[ix[tcol]]) if tcol and tcol != "relative time" else None

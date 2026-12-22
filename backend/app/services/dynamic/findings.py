@@ -6,6 +6,7 @@ import re
 import socket
 
 from app.services.dynamic import emulation, strace
+from app.services.static_analysis import deadline
 from app.services.static_analysis.pipeline import _redact_tree
 from app.services.static_analysis.strings_iocs import _boring_ip, _boring_url, _trim, _valid_ip
 
@@ -84,13 +85,18 @@ def _alone(low: bytes, value: str) -> bool | None:
 
 def mark_hidden(found: dict, sample) -> None:
     """in_file: is the value written in the sample as plain text (ASCII or UTF-16)? None when the sample is not at hand."""
-    low = None if sample is None else bytes(sample).lower()  # host names are the same in any case
+    if sample is not None and len(sample) > 64 << 20:
+        sample = None  # too large to search for every value: "not known" is honest, and the memory stays free
+    sample = None if sample is None else bytes(sample)
+    low = None if sample is None else sample.lower()  # host names are the same in any case
     rows = found.get("indicators", []) + found.get("urls", []) + found.get("ips", [])
-    if sample is not None and len(sample) > 20 << 20:
-        for x in rows[100:]:
+    most = 400 if sample is None or len(sample) < 8 << 20 else 80
+    if len(rows) > most:
+        for x in rows[most:]:
             x["in_file"] = None  # searching a large file for hundreds of values takes minutes
-        rows = rows[:100]
+        rows = rows[:most]
     for x in rows:
+        deadline.check()
         v = x["value"]
         if sample is None:
             x["in_file"] = None
@@ -203,4 +209,4 @@ def parse_file(kind: str, buf) -> dict:
         raise EvidenceError("The JSON file is damaged.")
     if not emulation.looks_like(rep):
         raise EvidenceError("This JSON is not a Speakeasy report.")
-    return from_speakeasy(rep)
+    return from_speakeasy(_plain(rep))

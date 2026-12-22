@@ -112,6 +112,14 @@ class Db:
     def get(self, model, key):
         return getattr(self, "item", None)
 
+    def query(self, *a):
+        return self
+
+    filter = query
+
+    def first(self):
+        return (1,)
+
 
 def sample_item(tmp_path, data: bytes, status="queued"):
     p = tmp_path / "sample"

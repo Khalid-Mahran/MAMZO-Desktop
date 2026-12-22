@@ -8,7 +8,10 @@ import json
 import logging
 import mmap
 import os
+import re
 import threading
+import time
+import uuid
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -66,11 +69,56 @@ def _read_cached(item: Investigation):
 def _write_cached(item: Investigation, result: dict) -> None:
     """Write next to the sample, then rename: a crash can never leave a half-written result behind."""
     path = _result_path(item)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as out:
-        json.dump(result, out, ensure_ascii=False)
-    os.replace(tmp, path)
+    write_private(path, result)
+
+
+def write_private(path: Path, data) -> None:
+    """JSON with mode 0600 through a temporary file of its own name: two MAMZO programs can write at the same time."""
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(data, out, ensure_ascii=False)
+        for i in range(20):  # Windows refuses while another request is reading the file
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if i == 19:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def busy(item: Investigation) -> bool:
+    with _guard:
+        return str(item.id) in _running or item.status == "running"
+
+
+def still_there(db: Session, item: Investigation) -> bool:
+    """False when the analysis was deleted while work on it was going on: then nothing of it may stay behind."""
+    if db.query(Investigation.id).filter(Investigation.id == item.id).first() is not None:
+        return True
+    history.remove_files(item.stored_path)
+    return False
+
+
+def clean_up(db: Session) -> None:
+    """At the start: a program that was killed can leave analyses marked as running, and files nobody can reach."""
+    db.query(Investigation).filter(Investigation.status == "running").update({"status": "queued"})
+    db.commit()
+    known = {Path(p).name for (p,) in db.query(Investigation.stored_path)}
+    folder = Path(settings.quarantine_dir)
+    old = time.time() - 3600  # another MAMZO may be copying a file right now
+    for f in folder.iterdir() if folder.is_dir() else []:
+        if re.fullmatch(r"[0-9a-f]{32}(?:\..*)?", f.name) and f.name[:32] not in known:
+            try:
+                if f.is_file() and not f.is_symlink() and f.stat().st_mtime < old:
+                    f.unlink()
+            except OSError:
+                pass
 
 
 def get_or_run(db: Session, item: Investigation) -> dict:
@@ -131,7 +179,15 @@ def _run(db: Session, item: Investigation) -> dict:
         with _open_sample(item.stored_path) as data:
             result = _analyze_limited(item, data)
         _write_cached(item, result)
+        if not still_there(db, item):
+            db.expunge(item)
+            raise AnalysisError(404, "This analysis was deleted")
+    except AnalysisError:
+        raise
     except FileNotFoundError:
+        if not still_there(db, item):
+            db.expunge(item)
+            raise AnalysisError(404, "This analysis was deleted")
         item.status = "failed"
         db.commit()
         raise AnalysisError(404, "Sample file not found in quarantine")
@@ -154,22 +210,7 @@ def _run(db: Session, item: Investigation) -> dict:
     item.status = "completed"
     db.commit()
     try:
-        history.save(db, item.id, history.build(result, _imphash(item)))
+        history.save(db, item.id, history.build(result, (result.get("pe_extra") or {}).get("imphash")))
     except Exception:
         db.rollback()  # history is a bonus: never fail the analysis because of it
     return result
-
-
-def _imphash(item: Investigation):
-    if item.detected_type != "pe":
-        return None
-    try:
-        import pefile
-
-        pe = pefile.PE(item.stored_path, fast_load=False)
-        try:
-            return pe.get_imphash() or None
-        finally:
-            pe.close()
-    except Exception:
-        return None

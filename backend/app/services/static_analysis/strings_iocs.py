@@ -151,10 +151,10 @@ _NOT_MAIL = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js|dll|exe|sys|so|p
 
 def _hashed(s: str) -> list:
     """REDACTED_URL is slow on long runs of word characters, so it only sees the surroundings of each hashed secret."""
-    out, at = [], s.find("redacted:")
+    out, at = [], s.find("\u27e6redacted:")  # the bracket cannot come from the sample: scrub() takes it out
     while at >= 0 and len(out) < 50:
         out += [h for h in REDACTED_URL.findall(s[max(0, at - 250):at + 40]) if h not in out]
-        at = s.find("redacted:", at + 9)
+        at = s.find("\u27e6redacted:", at + 9)
     return out
 
 
@@ -163,7 +163,7 @@ def find_iocs(strings: dict) -> dict:
     urls, ips, emails, regs, paths = [], [], [], [], []
     hooks, browser, marks = [], [], set()
     for i, s in enumerate(text):
-        if i % 2000 == 0:
+        if i % 2000 == 0 or len(s) > 2000:
             deadline.check()
         if "redacted:" in s:  # the pattern is slow on long runs of word characters, so only run it where a hashed secret can be
             hooks += [h if h.lower().startswith("http") else "https://" + h for h in _hashed(s) if re.search(r"discord|slack|bot\d", h, re.I)]  # a bare hashed token is not an endpoint

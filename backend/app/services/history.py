@@ -6,6 +6,7 @@ proof that two files belong to the same attack, and no probability is computed.
 """
 import json
 import uuid
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
@@ -49,15 +50,16 @@ def save(db: Session, analysis_id: uuid.UUID, fp: dict) -> None:
     db.commit()
 
 
+def remove_files(stored_path: str) -> None:
+    for end in ("", ".static.json", ".code.json", ".evidence.json", ".evidence.json.lock"):
+        Path(stored_path + end).unlink(missing_ok=True)
+
+
 def delete(db: Session, item: Investigation) -> None:
     """Remove one analysis with everything that belongs to it: the sample, the stored results, both database rows."""
-    from pathlib import Path
-
     from app.services import zip_password
 
-    path = Path(item.stored_path)
-    for f in [path, *path.parent.glob(path.name + ".*")]:
-        f.unlink(missing_ok=True)
+    remove_files(item.stored_path)
     zip_password.forget(item.id)
     db.query(Fingerprint).filter(Fingerprint.analysis_id == item.id).delete()
     db.delete(item)

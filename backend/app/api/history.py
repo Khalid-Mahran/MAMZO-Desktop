@@ -1,6 +1,5 @@
 """History, similarity and comparison (local database only)."""
 import uuid
-from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -8,15 +7,9 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.fingerprint import Fingerprint
 from app.models.investigation import Investigation
-from app.services import app_settings, history
+from app.services import analysis_runner, app_settings, history
 
 router = APIRouter()
-
-
-def _busy(item: Investigation) -> bool:
-    """Being analyzed now. One that has been "running" for an hour was left behind when the program was closed."""
-    made = item.created_at if item.created_at.tzinfo else item.created_at.replace(tzinfo=timezone.utc)
-    return item.status == "running" and datetime.now(timezone.utc) - made < timedelta(hours=1)
 
 
 @router.get("/history")
@@ -31,7 +24,7 @@ def delete_analysis(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
     item = db.get(Investigation, analysis_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
-    if _busy(item):
+    if analysis_runner.busy(item):
         raise HTTPException(status_code=409, detail="This analysis is still running")
     history.delete(db, item)
     return {"deleted": 1}
@@ -42,7 +35,7 @@ def delete_all(db: Session = Depends(get_db)):
     """Every finished analysis with its sample, results and evidence."""
     n = busy = 0
     for item in db.query(Investigation).all():
-        if _busy(item):
+        if analysis_runner.busy(item):
             busy += 1
             continue
         history.delete(db, item)

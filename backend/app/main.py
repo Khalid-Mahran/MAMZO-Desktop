@@ -5,6 +5,7 @@ import time
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import OperationalError
 
 from app.api import aiconnect, analysis, evidence, files, health, history, inspectfile, intel, modelinfo
 
@@ -116,6 +117,18 @@ if os.environ.get("MAMZO_SETTINGS"):  # desktop app: the API also needs the secr
             return response
 
     app.add_middleware(SessionToken)
+
+
+@app.exception_handler(OSError)
+@app.exception_handler(OperationalError)
+async def storage_problem(request, exc):
+    import logging
+
+    from starlette.responses import JSONResponse
+
+    logging.getLogger("mamzo").error("storage problem: %s", type(exc).__name__, exc_info=exc)
+    return JSONResponse({"detail": "MAMZO could not read or write its data folder. Check that the disk is not full and that the folder can be written."}, status_code=507)
+
 
 app.include_router(health.router, prefix="/api", tags=["system"])
 app.include_router(files.router, prefix="/api", tags=["files"])

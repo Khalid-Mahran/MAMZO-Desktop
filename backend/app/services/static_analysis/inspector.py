@@ -122,6 +122,9 @@ def _png_end(d):
     return None
 
 
+_JPEG_MARKER = re.compile(rb"\xff[\x01-\xcf\xd8-\xfe]")
+
+
 def _jpeg_end(d):
     n, pos = len(d), 2
     for _ in range(200000):
@@ -139,19 +142,10 @@ def _jpeg_end(d):
             return None
         pos += 2 + _u16(d, pos + 2, True)
         if marker == 0xDA:  # entropy-coded scan data: runs to the next real marker
-            p = pos
-            while True:
-                i = d.find(b"\xff", p)
-                if i < 0 or i + 1 >= n:
-                    return None
-                nxt = d[i + 1]
-                if nxt == 0x00 or 0xD0 <= nxt <= 0xD7:
-                    p = i + 2
-                elif nxt == 0xFF:
-                    p = i + 1
-                else:
-                    pos = i
-                    break
+            m = _JPEG_MARKER.search(d, pos)
+            if m is None:
+                return None
+            pos = m.start()
     return None
 
 

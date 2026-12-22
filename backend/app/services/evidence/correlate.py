@@ -51,7 +51,7 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
             for r in f["remote_endpoints"]:
                 put(net, _split(r["remote"])[0], w, f"{tag}: record {r['first_record']}" + (", only attempts" if r.get("only_attempts") else ""))
             for p in f["pids"]:
-                pids.setdefault(int(p) if p.isdecimal() else p, {})[w] = f"{tag}: {f['pids'][p]} events"
+                pids.setdefault(int(p) if p.isdecimal() and len(p) < 11 else p, {})[w] = f"{tag}: {f['pids'][p]} events"
         elif w == "dump":
             for r in f["urls"]:
                 put(net, _host(r["value"]), w, f"{tag}: address {r['address']}")

@@ -131,7 +131,21 @@ def start_server():
     from app.core.init_db import init_db
     from app.main import app
 
-    init_db()
+    from sqlalchemy.exc import DatabaseError
+
+    try:
+        init_db()
+    except DatabaseError as err:  # the file is damaged: keep it aside and start with an empty one instead of not starting
+        import logging
+
+        from app.core.database import engine
+
+        engine.dispose()
+        bad = DATA / f"mamzo.db.damaged-{time.strftime('%Y%m%d-%H%M%S')}"
+        os.replace(DATA / "mamzo.db", bad)
+        logging.getLogger("mamzo").error("the database was damaged (%s); it is kept as %s", type(err.orig or err).__name__, bad.name)
+        say(f"The history file was damaged. It is kept as {bad}, and a new one was started.")
+        init_db()
 
     @app.get("/api/quit")
     def can_quit():

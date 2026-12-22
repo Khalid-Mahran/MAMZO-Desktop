@@ -16,6 +16,8 @@ def load() -> dict:
     if p and p.exists():
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError
             return {**_DEFAULTS, **{k: data[k] for k in _DEFAULTS if isinstance(data.get(k), bool)}}
         except (OSError, ValueError):
             pass
@@ -27,7 +29,9 @@ def save(values: dict) -> dict:
     cur.update({k: bool(v) for k, v in values.items() if k in _DEFAULTS})
     p = _path()
     if p:
-        p.write_text(json.dumps(cur), encoding="utf-8")
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cur), encoding="utf-8")
+        os.replace(tmp, p)
     return cur
 
 

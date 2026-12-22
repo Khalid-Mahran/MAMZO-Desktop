@@ -42,7 +42,8 @@ def _load() -> dict:
     if p is None:
         return dict(_memory_only)
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -69,7 +70,7 @@ def _entry(service: str) -> dict | None:
     raw = _load().get(service)
     if isinstance(raw, str):
         raw = {"key": raw}
-    if not isinstance(raw, dict) or not raw.get("key"):
+    if not isinstance(raw, dict) or not raw.get("key") or not isinstance(raw["key"], str):
         return None
     return {"key": raw["key"], "name": str(raw.get("name") or "")[:40], "enabled": raw.get("enabled") is not False}
 
