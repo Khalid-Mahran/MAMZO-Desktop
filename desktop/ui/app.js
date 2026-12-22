@@ -195,13 +195,13 @@ function drawBatch(rows) {
     h("div", { class: "note" }, "Hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
 }
 
-const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Evidence", "Report"];
+const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Behavior", "Evidence", "Report"];
 
 function render() {
   const nav = $("tabs");
   nav.replaceChildren(...TABS.map((t) => h("button", { class: t === ACTIVE ? "on" : "", onclick: () => { ACTIVE = t; render(); } }, t)));
   const p = $("panel");
-  p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Evidence, Report }[ACTIVE]());
+  p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Behavior, Evidence, Report }[ACTIVE]());
 }
 
 // A lookup counts only when every engine count is a real number (a missing field must not read as "nothing flagged").
@@ -214,10 +214,10 @@ function table(head, rows) {
 }
 
 function Disassembly() {
-  const root = DATA.detected_type === "pe";
-  const members = (DATA.graph.nodes || []).filter((n) => n.kind === "pe" && n.depth === 1 && n.label.includes("!"))
+  const root = DATA.detected_type === "pe" || DATA.detected_type === "elf";
+  const members = (DATA.graph.nodes || []).filter((n) => (n.kind === "pe" || n.kind === "elf") && n.depth === 1 && n.label.includes("!"))
     .map((n) => n.label.slice(n.label.indexOf("!") + 1));
-  if (!root && !members.length) return [h("div", { class: "note" }, "No PE file to disassemble in this sample.")];
+  if (!root && !members.length) return [h("div", { class: "note" }, "No program to disassemble in this sample.")];
   const picker = root ? [] : [h("div", { class: "note" }, "Choose a PE inside the archive:"),
     h("nav", { class: "tabs" }, members.map((m) => h("button", { class: m === DIS_MEMBER ? "on" : "", onclick: () => { DIS_MEMBER = m; render(); } }, m)))];
   if (!root && !DIS_MEMBER) return picker;
@@ -234,13 +234,17 @@ function Disassembly() {
   if (!d) return [...picker, h("div", { class: "note" }, "Disassembling…")];
   if (d.error) return [...picker, h("div", { class: "note" }, `Not available: ${d.error}`)];
   if (!d.supported) return [...picker, h("div", { class: "note" }, d.reason)];
-  return [...picker,
+  return [...picker, ...(root ? CodeMap() : []), h("h3", {}, "Entry point"),
     h("div", { class: "note" }, `${d.arch}, entry RVA ${d.entry_rva}, image base ${d.image_base}. ${d.note}${d.truncated ? " Listing truncated." : ""}`),
     d.calls.length ? kv([["Imported calls near entry", d.calls.join(", ")]]) : null,
     table(["Address", "Bytes", "Instruction", "Note"], d.instructions.map((i) => [i.address, i.bytes, `${i.mnemonic} ${i.operands}`.trim(), i.note || ""]))].filter(Boolean);
 }
 
 function Similar() {
+  return [...CompareOriginal(), h("h3", {}, "Earlier analyses on this computer"), ...SimilarList()];
+}
+
+function SimilarList() {
   const id = SESSIONS[CUR].id;
   if (SIM === null) {
     SIM = false;
@@ -369,7 +373,8 @@ function Structure() {
       h("h3", {}, "Indicators"), a.indicators.length ? table(["Type", "Detail"], a.indicators.map((i) => [i.type, i.detail])) : h("div", {}, "none"),
       h("h3", {}, "Members"), table(["Name", "Size", "Encrypted"], a.entries.map((e) => [e.name, fmtBytes(e.size), String(e.encrypted)]))];
   }
-  if (!s) return [h("div", {}, "No PE structure available for this file.")];
+  if (DATA.elf) return Elf(DATA.elf);
+  if (!s) return [h("div", {}, "No program structure available for this file.")];
   if (s.parse_error) return [h("div", { class: "status err" }, "PE parse error: " + s.parse_error)];
   return [h("h3", {}, "PE header"),
     kv([["Bits", String(s.bits)], ["Machine", s.machine], ["DLL", String(s.is_dll)], ["Subsystem", s.subsystem], ["Entry point RVA", s.entry_point_rva],
@@ -423,16 +428,17 @@ function Imports() {
 }
 
 function Strings() {
-  const i = DATA.iocs;
+  const i = DATA.iocs, sid = SESSIONS[CUR].id;
   const list = (name, arr) => [h("h3", {}, `${name} (${arr.length})`), arr.length ? h("pre", {}, arr.join("\n")) : h("div", {}, "none")];
-  return [...list("URLs", i.urls), ...list("IPv4", i.ipv4), ...list("Emails", i.emails), ...list("Registry keys", i.registry_keys), ...list("File paths", i.file_paths),
+  return [h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => saveCsv(sid) }, "Save all indicators (CSV)"), h("span", { class: "note" }, "Also holds what the evidence and the sandbox found.")),
+    ...list("URLs", i.urls), ...list("IPv4", i.ipv4), ...list("Emails", i.emails), ...list("Registry keys", i.registry_keys), ...list("File paths", i.file_paths),
     ...list("Chat webhook / bot endpoints (secret part hashed)", i.exfil_endpoints || []), ...list("URLs ending in a script or blob name", i.gateway_urls || []),
     ...list("Browser / chat-app data paths", i.browser_data_paths || []), ...list("Strings seen in stealer or ransomware code (also in AV, backup and browser software)", i.family_markers || []),
     h("h3", {}, `ASCII strings (${DATA.strings.ascii.length}${DATA.strings.truncated ? ", truncated" : ""})`), h("pre", {}, DATA.strings.ascii.slice(0, 400).join("\n")),
     h("h3", {}, `UTF-16 strings (${DATA.strings.utf16.length})`), h("pre", {}, DATA.strings.utf16.slice(0, 200).join("\n"))];
 }
 
-const KIND_COLOR = { pe: "#3b9cff", zip: "#7c8cff", file: "#8a96ad", url: "#c77dff", ip: "#c77dff" };
+const KIND_COLOR = { pe: "#3b9cff", elf: "#3b9cff", zip: "#7c8cff", file: "#8a96ad", url: "#c77dff", ip: "#c77dff" };
 const LEVEL_COLOR = { high: "#c77dff", medium: "#8a96ad", low: "#5f6b82" };  // neutral: these are rule labels, not a risk rating
 const LEVEL_TEXT = {
   high: "Strong rule matched (a confidence label, not a verdict).",
@@ -625,7 +631,7 @@ function saver(name, text) {
 }
 
 function Yara() {
-  const out = [h("div", { class: "note" }, DATA.yara.note)];
+  const out = [...YaraScan(), h("div", { class: "note" }, DATA.yara.note)];
   if (!DATA.yara.rules.length) out.push(h("div", {}, "No rule generated: no usable strings or imports."));
   DATA.yara.rules.forEach((r) => out.push(h("h3", {}, r.artifact), h("div", { class: "row" }, saver(`${r.sha256.slice(0, 12)}.yar`, r.rule)), h("pre", {}, r.rule)));
   return out;
@@ -1099,18 +1105,18 @@ refreshNet();
 setInterval(refreshNet, 30000);
 
 // ---- Evidence: a packet capture, Procmon CSV, process dump or findings text that was recorded elsewhere ----
-const EV_WHERE = { sample: "the sample", pcap: "capture", trace: "trace", dump: "memory", memtext: "findings text" };
+const EV_WHERE = { sandbox: "sandbox", strace: "strace", speakeasy: "emulator", sample: "the sample", pcap: "capture", trace: "trace", dump: "memory", memtext: "findings text" };
 
-async function evidenceCall(mine, method, path, fd) {
+async function evidenceCall(mine, method, path, fd, url) {
   if (mine.EVBUSY) return;
   mine.EVBUSY = true;
-  mine.EVMSG = method === "POST" ? "Reading the file… a large dump can take a minute." : "";
-  const redraw = () => { if (SESSIONS[CUR] === mine && ACTIVE === "Evidence") rerenderKeepScroll(); };
+  mine.EVMSG = method === "POST" ? (url ? "The sample is in the sandbox…" : "Reading the file… a large dump can take a minute.") : "";
+  const redraw = () => { if (SESSIONS[CUR] === mine && (ACTIVE === "Evidence" || ACTIVE === "Behavior")) rerenderKeepScroll(); };
   redraw();
   try {
-    const r = await fetch(`/api/analysis/${mine.id}/evidence${path}`, { method, body: fd });
+    const r = await fetch(url || `/api/analysis/${mine.id}/evidence${path}`, { method, body: fd });
     if (!r.ok) { const d = await detail(r); mine.EVMSG = typeof d === "string" ? d : "Check the values in the boxes."; mine.EVERR = true; } else {
-      mine.EV = await r.json(); mine.EVMSG = ""; mine.EVERR = false;
+      mine.EV = await r.json(); mine.EVMSG = ""; mine.EVERR = false; mine.BEH = null;
       if (method !== "GET") {  // the report has a section for this
         const m = await fetch(`/api/reports/${mine.id}?format=markdown`);
         if (m.ok) { mine.REPORT_MD = await m.text(); if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD; }
@@ -1126,7 +1132,7 @@ async function evidenceCall(mine, method, path, fd) {
         const r = await fetch(`/api/analysis/${mine.id}/evidence`);
         const j = r.ok ? await r.json() : null;
         if (j && JSON.stringify(j.items.map((e) => e.id)) !== had) {
-          mine.EV = j; done = true;
+          mine.EV = j; mine.BEH = null; done = true;
           const m = await fetch(`/api/reports/${mine.id}?format=markdown`);
           if (m.ok) { mine.REPORT_MD = await m.text(); if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD; }
         }
@@ -1194,7 +1200,7 @@ function Evidence() {
   });
   const ev = mine.EV || { items: [], links: [] };
   return [
-    h("div", { class: "note" }, "Add what was recorded while this sample ran in an isolated VM: a packet capture (.pcap, .pcapng), a Procmon CSV, a process dump (.dmp), or MalConfScan text. MAMZO reads the recording. It does not run the sample, keeps only the findings and never the recording, and the verdict light does not change."),
+    h("div", { class: "note" }, "Add what was recorded while this sample ran in an isolated VM: a packet capture (.pcap, .pcapng), a Procmon CSV, a process dump (.dmp), MalConfScan text, strace output or a Speakeasy JSON report. MAMZO reads the recording and keeps only the findings. The verdict light does not change. To run the sample here instead, use the Behavior tab."),
     h("div", { class: "evform" }, box("process", "Process name (trace)", DATA.filename), box("pid", "PID (trace, dump)", "2948"), box("date", "Date (trace)", "2026-12-09"), box("utc_offset", "UTC offset (trace)", "2"), box("marker", "Text to find (dump)", "optional")),
     h("div", { class: "row" }, h("button", { onclick: () => pick.click(), ...(mine.EVBUSY ? { disabled: "" } : {}) }, "Add evidence file"), pick, h("span", { class: "note" }, "Fill the boxes first. To change them, add the same file again.")),
     ...(mine.EVMSG ? [h("div", { class: "status" + (mine.EVERR ? " err" : "") }, mine.EVMSG)] : []),
@@ -1202,6 +1208,152 @@ function Evidence() {
       : ev.items.length ? [h("h3", {}, "Links between sources"), h("div", { class: "note" }, "No value appears in more than one source. That does not mean the recordings are unrelated.")] : []),
     ...ev.items.flatMap((e) => [h("details", { class: "ev", open: "" }, h("summary", {}, `${e.kind_label}: ${e.name}`),
       h("div", { class: "row" }, h("span", { class: "mono" }, `SHA-256 ${e.sha256}`), h("button", { class: "ghost", onclick: () => evidenceCall(mine, "DELETE", "/" + e.id) }, "Remove")),
-      ...{ pcap: evPcap, trace: evTrace, dump: evDump, memtext: evText }[e.kind](e.findings), ...evNotes(e.findings))]),
+      ...{ pcap: evPcap, trace: evTrace, dump: evDump, memtext: evText, sandbox: evRun, strace: evRun, speakeasy: evRun }[e.kind](e.findings), ...evNotes(e.findings))]),
   ];
+}
+
+// ---- Behavior: the sandbox, ATT&CK with its level of support, what to do, and one time line ----
+const LEVEL_WORD = { seen: "seen", can: "can", hint: "hint" };
+let BOX = null;  // state of the sandbox, shared by all tabs
+
+async function boxStatus() {
+  try { BOX = await (await fetch("/api/sandbox")).json(); } catch { BOX = { message: "The sandbox state could not be read." }; }
+  if (ACTIVE === "Behavior" && CUR >= 0) rerenderKeepScroll();
+  if (BOX && BOX.build === "running") setTimeout(boxStatus, 4000);
+}
+
+function evRun(f) {
+  const step = f.how === "emulated";
+  return [kv([["How", `${f.how} (${f.engine})`], ...(f.arch ? [["Processor", f.arch]] : []), ...(f.instructions == null ? [] : [["Instructions", String(f.instructions)]]), ...(f.exit_code == null ? [] : [["Exit code", String(f.exit_code)]]), ["Events", String(f.events.length)]]),
+    ...(f.events.length ? [h("h3", {}, "What it did, in order"), table([step ? "Step" : "Line", "Action", "Target", "Detail"], f.events.slice(0, 300).map((e) => [String(e.ref), e.act + (e.times > 1 ? ` (${e.times} times)` : ""), e.target, [e.detail, e.failed ? `failed: ${e.failed}` : ""].filter(Boolean).join(", ")]))] : []),
+    ...(f.indicators.length ? [h("h3", {}, "Addresses and names"), table(["Value", "Type", "Seen", "Written in the file"], f.indicators.map((x) => [x.value, x.type, x.seen === "used" ? "used by the program" : "text in memory", x.in_file == null ? "not known" : x.in_file ? "yes" : "NO"]))] : []),
+    ...(f.odd_memory.length ? [h("h3", {}, "Unusual memory"), table(["Region", "Rights", "From", "Holds a program"], f.odd_memory.map((x) => [x.region, x.rights, x.from, x.program_header ? "yes" : ""]))] : []),
+    ...(f.files_left.length ? [h("h3", {}, "Files it left"), table(["File", "Size", "SHA-256"], f.files_left.map((x) => [x.path, fmtBytes(x.size), x.sha256]))] : []),
+    ...(f.output ? [h("h3", {}, "What it printed"), h("pre", {}, f.output)] : [])];
+}
+
+function SandboxPanel(mine) {
+  const t = DATA.detected_type, win = t === "pe";
+  if (!BOX) { BOX = {}; boxStatus(); }
+  const busy = !!mine.EVBUSY;
+  const out = [h("h3", {}, "Run it in the sandbox")];
+  if (t !== "pe" && t !== "elf") return [...out, h("div", { class: "note" }, "Only a single Windows or Linux program can run. Take it out of the archive and open it as its own file.")];
+  out.push(h("div", { class: "note" }, (win ? "The Windows program runs on a simulated processor with a simulated Windows (Speakeasy), inside a Docker container." : "The Linux program really runs, under strace, inside a Docker container.")
+    + " The container has no network, no folder of this computer, no privileges, 1 GB of memory, and is deleted afterwards. A program can notice a sandbox and stay quiet."));
+  const s = BOX;
+  if (!s.ready) {
+    out.push(h("div", { class: "row" }, h("span", {}, s.message || "Checking Docker…"), h("button", { class: "ghost", onclick: boxStatus }, "Check again"),
+      ...(s.running && s.build !== "running" ? [h("button", { onclick: async () => { try { const r = await fetch("/api/sandbox/prepare", { method: "POST" }); if (!r.ok) status(await detail(r), true); } catch { status("Request failed", true); } boxStatus(); } }, "Prepare the sandbox (downloads about 200 MB once)")] : [])));
+    if (s.build === "running") out.push(h("div", { class: "status" }, "Preparing the sandbox. This needs the internet once and takes a few minutes…"));
+    if (s.build === "failed") out.push(h("div", { class: "status err" }, "Preparing failed."), h("pre", {}, s.log || ""));
+    return out;
+  }
+  mine.BOXSEC = mine.BOXSEC || "30";
+  const sel = h("select", { onchange: (e) => { mine.BOXSEC = e.target.value; } }, ["15", "30", "60", "120"].map((x) => h("option", { value: x, ...(x === mine.BOXSEC ? { selected: "" } : {}) }, `${x} seconds`)));
+  const needVm = !win && !s.own_vm;
+  const vm = h("input", { type: "checkbox" });
+  out.push(h("div", { class: "row" }, h("button", { ...(busy ? { disabled: "" } : {}), onclick: () => {
+    if (needVm && !vm.checked) { mine.EVMSG = "On a Linux computer the container shares the kernel of this machine. Tick the box only if this computer is an isolated VM."; mine.EVERR = true; return rerenderKeepScroll(); }
+    const fd = new FormData();
+    fd.append("seconds", mine.BOXSEC); fd.append("confirm", "true"); fd.append("isolated_vm", vm.checked ? "true" : "false");
+    evidenceCall(mine, "POST", "", fd, `/api/analysis/${mine.id}/sandbox`);
+  } }, win ? "Run in the emulator" : "Run in the container"), "for at most", sel, ...(needVm ? [h("label", { class: "sw" }, vm, "This computer is an isolated VM with a snapshot")] : [])));
+  return out;
+}
+
+function Behavior() {
+  const mine = SESSIONS[CUR];
+  if (!mine.EV && !mine.EVBUSY && !mine.EVERR) setTimeout(() => evidenceCall(mine, "GET", ""), 0);
+  const top = [...SandboxPanel(mine), ...(mine.EVMSG ? [h("div", { class: "status" + (mine.EVERR ? " err" : "") }, mine.EVMSG)] : [])];
+  if (!mine.BEH) {
+    mine.BEH = "loading";
+    fetch(`/api/analysis/${mine.id}/behavior`).then(async (r) => { mine.BEH = r.ok ? await r.json() : { error: await detail(r) }; }).catch(() => { mine.BEH = { error: "Request failed" }; })
+      .finally(() => { if (SESSIONS[CUR] === mine && ACTIVE === "Behavior") rerenderKeepScroll(); });
+  }
+  const b = mine.BEH;
+  if (b === "loading") return [...top, h("div", { class: "note" }, "Reading the code and putting the findings together…")];
+  if (b.error) return [...top, h("div", { class: "note" }, b.error)];
+  const run = ((mine.EV || {}).items || []).filter((e) => ["sandbox", "strace", "speakeasy"].includes(e.kind));
+  return [...top,
+    h("h3", {}, `ATT&CK techniques: ${b.counts.seen} seen, ${b.counts.can} can, ${b.counts.hint} hint`),
+    b.techniques.length ? table(["Level", "Technique", "Why"], b.techniques.map((t) => [h("span", { class: "tag lv-" + t.level }, LEVEL_WORD[t.level]), `${t.id}\n${t.name}`, t.evidence.slice(0, 4).map((e) => `${LEVEL_WORD[e.level]}, ${e.source}: ${e.text}`).join("\n")])) : h("div", {}, "none"),
+    h("div", { class: "note" }, b.meaning + (b.dynamic ? "" : " Nothing was run or recorded yet, so nothing can be \"seen\".")),
+    ...(b.hidden.length ? [h("h3", {}, "Not written in the file"), table(["Value", "Where", "Reference"], b.hidden.map((x) => [x.value, x.where, x.ref])), h("div", { class: "note" }, "A scan of the file alone would miss these. Text that is only in memory can also come from a library.")] : []),
+    ...(b.actions.now.length ? [h("h3", {}, "Do now"), h("ul", {}, b.actions.now.map((x) => h("li", {}, x)))] : []),
+    ...(b.actions.watch.length ? [h("h3", {}, "Watch for"), h("ul", {}, b.actions.watch.map((x) => h("li", {}, x)))] : []),
+    ...run.flatMap((e) => [h("details", { class: "ev", open: "" }, h("summary", {}, `${e.kind_label}`), ...evRun(e.findings), ...evNotes(e.findings))]),
+    ...(b.timeline.length ? [h("h3", {}, `Time line, UTC (${b.timeline_total})`), table(["Time", "Source", "What", "Target", "Reference"], b.timeline.slice(0, 300).map((r) => [r.time.replace("T", " "), r.source, r.what + (r.times > 1 ? ` (${r.times} times)` : ""), r.target, r.ref])),
+      h("div", { class: "note" }, "Clocks of different machines can differ. A Procmon file is in this line only when its date and time zone were given.")] : []),
+  ];
+}
+
+function CodeMap() {
+  const mine = SESSIONS[CUR];
+  if (!mine.CODE) {
+    mine.CODE = "loading";
+    fetch(`/api/analysis/${mine.id}/code`).then(async (r) => { mine.CODE = r.ok ? await r.json() : { supported: false, reason: await detail(r) }; }).catch(() => { mine.CODE = { supported: false, reason: "Request failed" }; })
+      .finally(() => { if (SESSIONS[CUR] === mine && ACTIVE === "Disassembly") rerenderKeepScroll(); });
+  }
+  const c = mine.CODE;
+  if (c === "loading") return [h("div", { class: "note" }, "Reading the code…")];
+  if (!c.supported) return [h("h3", {}, "Code map"), h("div", { class: "note" }, c.reason)];
+  return [h("h3", {}, "Code map"), kv([["Instructions read", String(c.instructions)], ["Functions found", String(c.functions)]]),
+    ...(c.read_first.length ? [h("h3", {}, "Read these functions first"), table(["Function at", "It uses"], c.read_first.map((r) => [r.address, r.uses.join(", ")]))] : []),
+    ...(c.call_sites.length ? [h("h3", {}, "Where interesting functions are called"), table(["Function", "Calls", "Places (inside function)", "Why it matters"], c.call_sites.map((s) => [s.function, String(s.calls), s.places.map((p) => p.address + (p.inside ? ` (${p.inside})` : "")).join(", "), s.note]))] : []),
+    ...(c.decode_loops.length ? [h("h3", {}, "Loops that may decode data"), table(["Loop at", "XOR at", "Key"], c.decode_loops.map((l) => [l.address, l.xor_at, l.key]))] : []),
+    ...(c.stack_text.length ? [h("h3", {}, "Text built piece by piece in memory"), table(["At", "Text"], c.stack_text.map((x) => [x.address, x.text]))] : []),
+    ...(c.tricks.length ? [h("h3", {}, "Instructions used to notice an analyst"), table(["At", "Instruction"], c.tricks.map((x) => [x.address, x.instruction]))] : []),
+    h("div", { class: "note" }, c.note)];
+}
+
+function Elf(e) {
+  if (e.parse_error) return [h("div", { class: "status err" }, "ELF parse error: " + e.parse_error)];
+  return [h("h3", {}, "ELF header"), kv([["Bits", String(e.bits)], ["Machine", e.machine], ["Type", e.type], ["Entry point", e.entry_point], ["Linked", e.linked], ["Interpreter", e.interpreter || "none"], ["Symbols removed", e.stripped ? "yes" : "no"], ["Libraries", e.libraries]]),
+    ...(e.anomalies.length ? [h("h3", {}, "Header anomalies"), table(["Type", "Detail"], e.anomalies.map((a) => [a.type, a.detail]))] : []),
+    h("h3", {}, "Loaded parts"), table(["Address", "In the file", "In memory", "Rights", "Entropy"], e.segments.map((s) => [s.address, fmtBytes(s.file_size), fmtBytes(s.memory_size), s.rights, s.entropy == null ? "" : String(s.entropy)])),
+    ...(e.sections.length ? [h("h3", {}, "Sections"), table(["Name", "Address", "Size", "Entropy", "Flags"], e.sections.map((s) => [s.name, s.address, fmtBytes(s.size), s.entropy == null ? "" : String(s.entropy), (s.executable ? "X " : "") + (s.writable ? "W" : "")]))] : [])];
+}
+
+// A picker for one file and a request with it. `keep` is where the answer is stored in the tab.
+function askWithFile(label, field, url, keep, tab, cls) {
+  const mine = SESSIONS[CUR];
+  const inp = h("input", { type: "file", hidden: "" });
+  inp.addEventListener("change", () => { if (inp.files.length) { const fd = new FormData(); fd.append(field, inp.files[0]); askApi(mine, url, fd, keep, tab); } });
+  return [h("button", { ...(cls ? { class: cls } : {}), onclick: () => inp.click() }, label), inp];
+}
+async function askApi(mine, url, fd, keep, tab) {
+  mine[keep] = "loading";
+  const redraw = () => { if (SESSIONS[CUR] === mine && ACTIVE === tab) rerenderKeepScroll(); };
+  redraw();
+  try { const r = await fetch(url, { method: "POST", body: fd }); mine[keep] = r.ok ? await r.json() : { error: String(await detail(r)) }; } catch { mine[keep] = { error: "Request failed" }; }
+  redraw();
+}
+
+function YaraScan() {
+  const mine = SESSIONS[CUR], y = mine.YS, url = `/api/analysis/${mine.id}/yara/scan`;
+  return [h("h3", {}, "Scan this file with YARA rules"),
+    h("div", { class: "row" }, h("button", { onclick: () => askApi(mine, url, new FormData(), "YS", "YARA") }, "Use MAMZO's rules"), ...askWithFile("Use my rule file…", "rules", url, "YS", "YARA", "ghost")),
+    ...(!y ? [] : y === "loading" ? [h("div", { class: "note" }, "Scanning…")] : y.error ? [h("div", { class: "status err" }, y.error)]
+      : [h("div", {}, `${y.matches.length} of ${y.rules} rules match (${y.source}).`), ...(y.matches.length ? [table(["Rule", "Tags", "Found at"], y.matches.map((m) => [m.rule + (m.description ? "\n" + m.description : ""), m.tags.join(", "), m.places.map((p) => `${p.offset} ${p.name}: ${p.text}`).join("\n")]))] : []), h("div", { class: "note" }, y.note)]),
+    h("h3", {}, "Draft rule made from this file")];
+}
+
+function CompareOriginal() {
+  const mine = SESSIONS[CUR], c = mine.ORIG;
+  return [h("h3", {}, "Compare with a trusted original"), h("div", { class: "note" }, "For a known installer or library that may have been altered: choose the same version from the maker's own site. It is read in memory and not kept."),
+    h("div", { class: "row" }, ...askWithFile("Choose the original…", "file", `/api/analysis/${mine.id}/compare-original`, "ORIG", "Similar")),
+    ...(!c ? [] : c === "loading" ? [h("div", { class: "note" }, "Comparing…")] : c.error ? [h("div", { class: "status err" }, c.error)]
+      : [h("div", {}, c.summary), ...(c.changes.length ? [table(["", "What", "Detail"], c.changes.map((x) => [x.notable ? "look" : "", x.what, x.detail]))] : []), kv([["Original SHA-256", c.trusted_sha256]])])];
+}
+
+async function saveCsv(id) {
+  try {
+    const r = await fetch(`/api/analysis/${id}/iocs.csv`);
+    if (!r.ok) return status(`Could not make the CSV: ${await detail(r)}`, true);
+    const text = await r.text(), name = `mamzo_iocs_${id.slice(0, 8)}.csv`;
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_text) { await window.pywebview.api.save_text(name, text); return; }
+    const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } catch { status("Could not make the CSV: request did not complete.", true); }
 }

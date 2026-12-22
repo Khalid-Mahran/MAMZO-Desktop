@@ -10,13 +10,13 @@
 <header>
   <img src="logo.png" alt="" class="logo">
   <div class="brand"><b>MAMZO</b><span>Multi-Artifact Malware Zone Observer</span></div>
-  <div class="safe">Static analysis only. Samples are never executed.</div>
+  <div class="safe">Files are only read. A sample runs only when you start the sandbox.</div>
   <div id="net" class="net" title="Only used for the optional VirusTotal lookup"><span class="dot"></span><span id="netlabel">checking…</span></div>
 </header>
 <main>
   <section id="drop" class="drop" tabindex="0">
     <div class="drop-title">Drop one or more files to analyze</div>
-    <div class="drop-sub">PE (.exe, .dll) or ZIP, up to 5 GB. Each file opens in its own tab; several files give a results table. Nested ZIPs are opened in memory only (members over 50 MB are skipped).</div>
+    <div class="drop-sub">Windows program (.exe, .dll), Linux program (ELF) or ZIP, up to 5 GB. Each file opens in its own tab; several files give a results table. Nested ZIPs are opened in memory only (members over 50 MB are skipped).</div>
     <button id="pick" type="button">Choose files</button>
     <button id="inspectbtn" type="button" class="ghost" title="Any file: picture, PDF, document, archive. Looks for a program hidden inside it.">Inspect any file</button>
     <input id="file" type="file" multiple hidden>

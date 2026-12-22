@@ -67,7 +67,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     doc.add_heading("Static Analysis Report", 0)
     p = doc.add_paragraph()
     r = p.add_run("Static analysis only: the sample was never executed. Findings are indicators, not a verdict." if "9a_recorded_evidence" not in rep["sections"]
-                  else "MAMZO did not execute the sample. Section 9a comes from evidence that was recorded elsewhere. Findings are indicators, not a verdict.")
+                  else "The static part read the file without running it. Section 9a comes from recordings of the running program. Findings are indicators, not a verdict.")
     r.italic = True
     r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
 
@@ -87,6 +87,13 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
         if a.get("indicators"):
             doc.add_heading("Archive indicators", 2)
             _table(doc, ["Type", "Detail"], [[i["type"], i["detail"]] for i in a["indicators"]])
+    elif st.get("elf"):
+        el = st["elf"]
+        _kv(doc, [(k.replace("_", " "), ", ".join(v) if isinstance(v, list) else v) for k, v in el.items() if k not in ("sections", "segments", "anomalies")])
+        _table(doc, ["Section", "Size", "Entropy", "Flags"], [[s["name"], s["size"], s["entropy"], ("X " if s["executable"] else "") + ("W" if s["writable"] else "")] for s in el.get("sections", [])])
+        if el.get("anomalies"):
+            doc.add_heading("Odd things in the header", 2)
+            _table(doc, ["Type", "Detail"], [[a["type"], a["detail"]] for a in el["anomalies"]])
     elif struct.get("parse_error"):
         doc.add_paragraph(f"PE parse error: {clean(struct['parse_error'])}")
     elif struct:
@@ -199,6 +206,17 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
         doc.add_heading("Links between sources", 2)
         links = ev["links_between_sources"]
         _bullets(doc, links if isinstance(links, list) else [links])
+
+    bh = rep["sections"].get("9b_behavior_and_protection")
+    if bh:
+        doc.add_heading("9b. Behavior and protection", 1)
+        doc.add_paragraph(clean(bh["meaning"]))
+        tech = bh["techniques"]
+        _table(doc, ["Technique", "Support"], [[k, "\n".join(v)] for k, v in tech.items()] if isinstance(tech, dict) else [])
+        for key, title in (("not_written_in_the_file", "Used or in memory, but not written in the file"), ("do_now", "Do now"), ("watch_for", "Watch for"), ("time_line_utc", "Time line (UTC)"), ("order_of_steps", "Order of steps")):
+            if bh.get(key):
+                doc.add_heading(title, 2)
+                _bullets(doc, bh[key])
 
     ex = rep["sections"]["10_plain_explanation"]
     doc.add_heading("10. In plain words", 1)

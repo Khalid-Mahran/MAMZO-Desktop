@@ -22,7 +22,7 @@ class Investigation(Base):
     filename: Mapped[str] = mapped_column(String(255))  # sanitized, display only
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
-    detected_type: Mapped[str] = mapped_column(String(16))  # "pe" or "zip"
+    detected_type: Mapped[str] = mapped_column(String(16))  # "pe", "elf" or "zip"
     status: Mapped[str] = mapped_column(String(16), default="queued")
     stored_path: Mapped[str] = mapped_column(String(512))  # server-side path, never exposed by the API
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

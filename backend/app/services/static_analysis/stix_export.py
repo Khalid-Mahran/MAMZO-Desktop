@@ -35,7 +35,7 @@ def build(st: dict) -> dict:
         pat = " OR ".join(f"[file:hashes.'{k}' = '{v}']" for k, v in std.items())
         objs.append({"type": "indicator", "spec_version": "2.1", "id": _id("indicator", aid + "|file"), "created": ts, "modified": ts,
                      "name": "Analysed file", "pattern": pat, "pattern_type": "stix", "valid_from": ts,
-                     "description": "File analysed statically by MAMZO. The file was not executed. This is not a verdict that it is malware."})
+                     "description": "File analysed statically by MAMZO. This is not a verdict that it is malware."})
     for kind, values, tmpl in (("urls", iocs.get("urls"), "[url:value = '{}']"), ("ipv4", iocs.get("ipv4"), "[ipv4-addr:value = '{}']"),
                                ("emails", iocs.get("emails"), "[email-addr:value = '{}']")):
         for v in (values or [])[:200]:

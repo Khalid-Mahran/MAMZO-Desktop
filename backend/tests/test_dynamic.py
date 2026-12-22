@@ -1,0 +1,287 @@
+"""Sandbox, behaviour readers, code map, ELF, techniques, YARA scan, comparison. The recordings in ground_truth/ come from the harmless
+programs beside them. No test here runs a program; the one that needs Docker is skipped when the sandbox image is not on the computer."""
+import json
+import random
+import struct
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.test_evidence import client, dump, pcap, talk  # noqa: F401
+from tests.test_inspector import tiny_pe
+from app.services import behavior, evidence
+from app.services.dynamic import emulation, findings, sandbox, strace
+from app.services.static_analysis import codemap, elf_parse, pipeline, reference, yara_scan
+
+GT = Path(__file__).parent / "ground_truth"
+
+
+def rec(name):
+    return json.loads((GT / name).read_text())
+
+
+def acts(f):
+    return {(e["cat"], e["act"]) for e in f["events"]}
+
+
+def tiny_elf(code=b"\x31\xc0\xc3", needed=True, bits64=True) -> bytes:
+    """One loaded part, an optional DYNAMIC part with one library and the imports connect and execve."""
+    names = b"\0libc.so.6\0connect\0execve\0"
+    base, n = 0x400000, 2 if needed else 1
+    symtab = 64 + 56 * n
+    strtab = symtab + 72
+    syms = b"\0" * 24 + b"".join(struct.pack("<IBBHQQ", names.index(x), 0x12, 0, 0, 0, 0) for x in (b"connect", b"execve"))
+    dyn_at = strtab + len(names) + (-len(names) % 8)
+    dyn = b"".join(struct.pack("<qQ", *x) for x in ((1, 1), (5, base + strtab), (6, base + symtab), (10, len(names)), (0, 0)))
+    code_at = dyn_at + len(dyn)
+    total = code_at + len(code)
+    head = b"\x7fELF\2\1\1" + b"\0" * 9 + struct.pack("<HHIQQQIHHHHHH", 2, 62, 1, base + code_at, 64, 0, 0, 64, 56, n, 0, 0, 0)
+    ph = struct.pack("<IIQQQQQQ", 1, 5, 0, base, base, total, total, 4096)
+    if needed:
+        ph += struct.pack("<IIQQQQQQ", 2, 6, dyn_at, base + dyn_at, base + dyn_at, len(dyn), len(dyn), 8)
+    return head + ph + syms + names + b"\0" * (-len(names) % 8) + dyn + code
+
+
+# ---- recordings of the ground-truth programs ----
+def test_linux_ground_truth_every_planted_step_is_seen():
+    f = findings.from_guest("trace", rec("planted_linux.guest.json"))
+    assert {("file", "read"), ("persist", "write a scheduled-job line"), ("file", "make executable"), ("process", "start a child process"), ("process", "run"), ("memory", "ask for write+execute memory"),
+            ("network", "connect"), ("time", "sleep"), ("file", "delete")} <= acts(f)
+    findings.mark_hidden(f, b"nothing of it here")
+    assert [(x["value"], x["seen"], x["in_file"]) for x in f["indicators"]] == [("http://planted.example/in.php", "memory", False)]
+    b = behavior.build({"filename": "p"}, [{"kind": "sandbox", "name": "box", "findings": f}])
+    assert {t["id"] for t in b["techniques"] if t["level"] == "seen"} == {"T1053.003", "T1070.004", "T1087.001", "T1222.002"}
+    assert [t["id"] for t in b["techniques"] if t["level"] == "hint"] == ["T1140"]  # only in memory: not called seen
+
+
+def test_windows_ground_truth_every_planted_step_is_seen():
+    f = findings.from_speakeasy(rec("planted_windows.speakeasy.json"))
+    findings.mark_hidden(f, b"MZ")
+    b = behavior.build({"filename": "p.exe"}, [{"kind": "sandbox", "name": "box", "findings": f}])
+    assert {t["id"] for t in b["techniques"]} == {"T1622", "T1082", "T1033", "T1547.001", "T1071.001", "T1140"} and b["counts"]["seen"] == 6
+    assert ("mutex", "create a mutex") in acts(f) and ("memory", "ask for write+execute memory") in acts(f)
+    assert {h["value"] for h in b["hidden"]} == {"planted.example", "http://planted.example:8080/in.php"}
+    a = behavior.action_list(b)
+    assert a["now"][0] == "Block and search for: planted.example" and any("Autoruns" in x for x in a["now"])
+
+
+def test_plain_programs_stay_silent():
+    for f in (findings.from_speakeasy(rec("plain_windows.speakeasy.json")), findings.from_guest("trace", rec("plain_linux.guest.json"))):
+        b = behavior.build({"filename": "p"}, [{"kind": "sandbox", "name": "box", "findings": f}])
+        assert b["techniques"] == [] and b["hidden"] == [] and f["indicators"] == []
+
+
+# ---- strace ----
+def test_strace_unfinished_calls_failed_calls_and_other_time_styles():
+    t = ('[pid 7] 10:00:01 openat(AT_FDCWD, "/tmp/a", O_WRONLY|O_CREAT, 0644 <unfinished ...>\n[pid 8] 10:00:01 connect(3, {sa_family=AF_INET6, sin6_port=htons(443), inet_pton(AF_INET6, "2001:db8::5", &sin6_addr)}, 28) = -1 ENETUNREACH (x)\n'
+         '[pid 7] 10:00:02 <... openat resumed>) = 4\n[pid 7] 10:00:03 write(4, "*/5 * * * * root /tmp/x\\n", 24) = 24\n[pid 7] 10:00:03 unlink("/nope") = -1 ENOENT (No such file)\n[pid 7] 10:00:04 execve("/tmp/a", ["/tmp/a", "-d"], 0x1) = 0\n'
+         '[pid 7] 10:00:05 ptrace(PTRACE_TRACEME) = -1 EPERM (x)\n')
+    assert strace.looks_like(t.encode())
+    e = strace.parse(t)["events"]
+    assert [x["act"] for x in e] == ["connect", "create or open for writing", "write a scheduled-job line", "delete", "run a file it wrote", "ask to be traced (finds a debugger)"]
+    assert e[0]["target"] == "[2001:db8::5]:443" and e[0]["failed"] == "ENETUNREACH" and e[3]["failed"] == "ENOENT" and e[4]["detail"] == "/tmp/a -d"
+
+
+def test_ordinary_text_is_not_strace():
+    assert not strace.looks_like(b"hello\nworld\nthis is text\n" * 5) and not strace.looks_like(b'main("x")\nfoo(1)\nbar()\n')
+
+
+# ---- odd answers from the box ----
+def test_damaged_answers_of_the_emulator_never_crash():
+    rnd, base = random.Random(3), json.dumps(rec("planted_windows.speakeasy.json"))
+    junk = [None, 1, -1, "x", [], {}, [None], {"pos": 5}, True, 1e300, "0x", "\ud800"]
+
+    def spoil(o):
+        if isinstance(o, dict):
+            return {k: (rnd.choice(junk) if rnd.random() < .06 else spoil(v)) for k, v in o.items()}
+        if isinstance(o, list):
+            return [rnd.choice(junk) if rnd.random() < .06 else spoil(v) for v in o]
+        return o
+    for _ in range(150):
+        f = findings.from_speakeasy(spoil(json.loads(base)))
+        behavior.build({"filename": "a"}, [{"kind": "sandbox", "name": "b", "findings": f}])
+
+
+def test_strace_damage_never_crashes_and_long_lines_are_quick():
+    import base64
+    rnd, text = random.Random(4), base64.b64decode(rec("planted_linux.guest.json")["strace"])
+    for _ in range(200):
+        b = bytearray(text)
+        for _ in range(30):
+            b[rnd.randrange(len(b))] = rnd.randrange(256)
+        findings.from_strace(bytes(b).decode("latin-1"))
+    t = time.monotonic()
+    findings.from_strace('1 1.0 open("' + "\\" * 200000 + '", O_WRONLY) = 3\n' + "1 1.0 write(3, " + '"' * 100000 + "\n" + "(" * 300000)
+    assert time.monotonic() - t < 3
+
+
+# ---- sandbox launcher ----
+def test_container_command_has_every_wall(monkeypatch):
+    c = sandbox.command("box")
+    pairs = set(zip(c, c[1:]))
+    assert {("--network", "none"), ("--cap-drop", "ALL"), ("--security-opt", "no-new-privileges"), ("--user", "65534:65534"), ("--pull", "never"), ("--memory", "1g"), ("--memory-swap", "1g"), ("--pids-limit", "128"), ("--log-driver", "none")} <= pairs
+    assert "--read-only" in c and "--rm" in c and c[-1] == sandbox.image()
+    assert not {"-v", "--volume", "--mount", "--privileged", "--device", "-e", "--env", "--pid", "-p"} & set(c)
+
+
+def test_linux_run_needs_the_vm_confirmation(monkeypatch):
+    monkeypatch.setattr(sandbox, "status", lambda: {"ready": True, "own_vm": False, "message": ""})
+    monkeypatch.setattr(sandbox, "_call", lambda *a, **k: pytest.fail("must not start"))
+    with pytest.raises(sandbox.SandboxError, match="isolated VM"):
+        sandbox.run("trace", "a", b"x", 10)
+
+
+def test_guest_refuses_to_run_a_program_outside_the_container():
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "-I", str(Path(sandbox.HERE) / "guest.py")], input=b'{"mode": "trace", "name": "a", "seconds": 5}\n\x7fELF', capture_output=True, timeout=30)
+    if not Path("/.dockerenv").exists():
+        assert "Refused" in json.loads(r.stdout)["error"] or "error" in json.loads(r.stdout)
+        assert "strace" not in json.loads(r.stdout)
+
+
+class _Done:
+    def __init__(self, out, code=0):
+        self.stdout, self.stderr, self.returncode = out, b"", code
+
+
+def test_api_sandbox_run_is_explicit_and_changes_no_verdict(client, monkeypatch):  # noqa: F811
+    aid = client.post("/api/files/upload", files={"file": ("bad.exe", tiny_pe())}).json()["analysis_id"]
+    url = f"/api/analysis/{aid}/sandbox"
+    light = client.get(f"/api/reports/{aid}").json()["sections"]["11_verdict_light"]
+    seen = []
+    monkeypatch.setattr(sandbox, "status", lambda: {"ready": True, "own_vm": True, "message": "Ready.", "running": True})
+    out = {"speakeasy": rec("planted_windows.speakeasy.json"), "problem": None}
+
+    def call(args, timeout, data=None):
+        seen.append(args[0])
+        if args[0] == "run":
+            assert data.split(b"\n", 1)[1] == tiny_pe()  # the sample goes in as bytes, no folder is shared
+            return _Done(json.dumps(out).encode())
+        return _Done(b"")
+    monkeypatch.setattr(sandbox, "_call", call)
+    assert client.post(url).status_code == 400 and seen == []
+    r = client.post(url, data={"confirm": "true", "seconds": "10"})
+    assert r.status_code == 201 and seen == ["run", "rm"] and [i["kind"] for i in r.json()["items"]] == ["sandbox"]
+    assert len(client.post(url, data={"confirm": "true"}).json()["items"]) == 1  # a second run replaces the first
+    b = client.get(f"/api/analysis/{aid}/behavior").json()
+    assert b["counts"]["seen"] == 6 and b["dynamic"]
+    rep = client.get(f"/api/reports/{aid}").json()["sections"]
+    assert rep["11_verdict_light"] == light and "SEEN T1547.001 Registry Run Keys / Startup Folder" in rep["9b_behavior_and_protection"]["techniques"]
+    md = client.get(f"/api/reports/{aid}?format=markdown").text
+    assert "hxxp://planted.example" in md and "http://planted" not in md
+    assert client.get(f"/api/reports/{aid}?format=docx").status_code == 200
+    csv = client.get(f"/api/analysis/{aid}/iocs.csv").text
+    assert "host,planted.example,sandbox: used,no" in csv
+    for bad in (b"[]", b"{}", b"nonsense", b'{"speakeasy": 5}', b'{"error": "x"}', b'{"speakeasy": {"runs": [1, {"events": [3, {"event": "api", "args": 4}]}]}}'):
+        monkeypatch.setattr(sandbox, "_call", lambda a, t, data=None, bad=bad: _Done(bad))
+        assert client.post(url, data={"confirm": "true"}).status_code in (201, 409, 502)
+
+
+@pytest.mark.skipif(not sandbox.docker() or not sandbox.status()["ready"], reason="the sandbox image is not on this computer")
+def test_real_container_runs_the_windows_program_in_the_emulator():
+    out = sandbox.run("emulate", "tiny.exe", tiny_pe(), 10)
+    assert "speakeasy" in out
+
+
+# ---- ELF and code ----
+def test_elf_facts_and_imports_without_section_headers():
+    d = elf_parse.describe(tiny_elf())
+    assert d["machine"] == "x64" and d["libraries"] == ["libc.so.6"] and d["linked"].startswith("dynamic") and [a["type"] for a in d["anomalies"]] == ["no_section_headers"]
+    imp, ind, _ = elf_parse.imports_exports(tiny_elf())
+    assert imp[0]["functions"] == ["connect", "execve"] and {i["category"] for i in ind} == {"network", "process_execution"}
+
+
+def test_elf_goes_through_the_whole_api(client):  # noqa: F811
+    r = client.post("/api/files/upload", files={"file": ("prog", tiny_elf())})
+    assert r.status_code == 201
+    aid = r.json()["analysis_id"]
+    st = client.get(f"/api/analysis/{aid}/results").json()
+    assert st["detected_type"] == "elf" and st["elf"]["libraries"] == ["libc.so.6"] and st["risk"]["verdict"]["label"] == "No verdict"
+    assert client.get(f"/api/analysis/{aid}/disasm").json()["instructions"][0]["mnemonic"] == "xor"
+    assert client.get(f"/api/analysis/{aid}/code").json()["supported"]
+    for fmt in ("json", "markdown", "docx"):
+        assert client.get(f"/api/reports/{aid}?format={fmt}").status_code == 200
+
+
+def test_damaged_elf_and_code_never_crash():
+    rnd, good = random.Random(5), tiny_elf()
+    for _ in range(600):
+        b = bytearray(good)
+        for _ in range(rnd.randint(1, 5)):
+            b[rnd.randrange(4, len(b))] = rnd.choice((0, 255, rnd.randrange(256)))
+        b = bytes(b[:rnd.randrange(8, len(b))] if rnd.random() < .3 else b)
+        pipeline.analyze_artifact("a", "a", "elf", b)
+        codemap.build(b, "elf")
+
+
+def test_code_map_finds_the_decode_loop_and_built_text():
+    loop = bytes.fromhex("8a0c0680f1378 80c06 48ffc0 4839d0 75f0 c3".replace(" ", ""))  # mov cl,[rsi+rax]; xor cl,37h; mov [..],cl; inc; cmp; jne
+    text = b"".join(b"\xc7\x45" + bytes([0xE0 + i * 4]) + w for i, w in enumerate((b"http", b"://e", b"vil.", b"test"))) + b"\xc3"
+    c = codemap.build(tiny_elf(loop + b"\xcc" * 4 + text), "elf")
+    assert [x["key"] for x in c["decode_loops"]] == ["0x37"] and c["stack_text"][0]["text"] == "http://evil.test"
+
+
+def test_packed_code_is_left_out():
+    c = codemap.build(tiny_elf(random.Random(1).randbytes(60000)), "elf")
+    assert c["packed_parts"] == 1 and c["decode_loops"] == [] and "left out" in c["note"]
+
+
+# ---- fusion ----
+def test_levels_do_not_mix_and_one_letter_names_are_found():
+    st = {"filename": "svch0st.exe", "heuristics": [{"rule_id": "C-INJECT", "name": "Inject", "strength": "strong", "techniques": ["T1055"], "evidence": [{"artifact": "a", "detail": "WriteProcessMemory"}]}]}
+    b = behavior.build(st, [])
+    assert {(t["id"], t["level"]) for t in b["techniques"]} == {("T1055", "can"), ("T1036.005", "hint")} and not b["dynamic"]
+    assert behavior.imitates("C:\\x\\scvhost.exe") == "svchost.exe" and behavior.imitates("svchost.exe") is None and behavior.imitates("notepad.exe") is None
+
+
+def test_failed_step_is_not_called_seen():
+    e = {"ref": 1, "time": None, "pid": "1", "cat": "file", "act": "read", "target": "/etc/passwd", "detail": "", "failed": "EACCES"}
+    assert behavior.event_techniques(e) == [] and behavior.event_techniques({**e, "failed": None}) == ["T1087.001"]
+
+
+def test_one_time_line_from_capture_and_trace():
+    from tests.test_evidence import CSV, REQ, RESP
+    items = [{"id": "1", **evidence.analyze("c.pcap", pcap(talk(REQ, RESP)))}, {"id": "2", **evidence.analyze("t.csv", CSV, {"process": "bad.exe", "date": "2025-10-09", "utc_offset": 0.0})}]
+    line = behavior.build({"filename": "a"}, items)["timeline"]
+    assert {r["source"] for r in line} == {"c.pcap", "t.csv"} and [r["time"] for r in line] == sorted(r["time"] for r in line)
+
+
+def test_value_in_the_file_is_not_called_hidden():
+    d = dump([(0x1000, b"\0http://evil.example/a\0")])
+    assert evidence.analyze("d", d, {}, sample=b"..evil.example..")["findings"]["urls"][0]["in_file"] is True
+    assert evidence.analyze("d", d, {}, sample="evil.example".encode("utf-16-le"))["findings"]["urls"][0]["in_file"] is True
+    assert evidence.analyze("d", d, {}, sample=b"other")["findings"]["urls"][0]["in_file"] is False
+    assert evidence.analyze("d", d, {})["findings"]["urls"][0]["in_file"] is None
+
+
+def test_csv_cannot_carry_a_formula():
+    assert "'=cmd" in behavior.to_csv([["path", "=cmd|x", "a", ""]])
+
+
+# ---- YARA and comparison ----
+def test_yara_scan_own_set_user_rules_and_refusals():
+    r = yara_scan.scan(b"MZ" + b"cmd /c vssadmin.exe delete shadows /all")
+    assert [m["rule"] for m in r["matches"]] == ["MAMZO_deletes_shadow_copies"]
+    assert yara_scan.scan(b"abc", 'rule a { strings: $x = "bc" condition: $x }')["matches"][0]["places"][0]["offset"] == "0x1"
+    for bad in ("rule {", 'include "/etc/passwd"\nrule a { condition: true }'):
+        with pytest.raises(yara_scan.YaraError):
+            yara_scan.scan(b"abc", bad)
+
+
+def test_comparison_names_the_changed_part():
+    good = tiny_pe()
+    assert reference.compare(good, good, "pe", "pe")["same"]
+    bad = bytearray(good)
+    bad[0x200] ^= 0xFF
+    c = reference.compare(bytes(bad), good, "pe", "pe")
+    assert not c["same"] and c["changes"][0]["what"] == "Section changed" and c["changes"][0]["notable"]
+    assert "not two programs" in reference.compare(good, b"text", "pe", "other")["summary"]
+
+
+def test_emulation_reader_ignores_memory_writes_into_itself():
+    ev = {"event": "mem_write", "pos": {"tick": 1, "pid": 1}, "path": "a.exe", "base": "0x1", "size": 4, "pid": 1}
+    rep = {"report_version": "7", "runs": [{"pid": 1, "type": "module_entry", "instruction_count": 5, "events": [ev, {**ev, "pid": 9, "path": "explorer.exe"}]}]}
+    e = emulation.parse(rep)["events"]
+    assert len(e) == 1 and e[0]["target"] == "explorer.exe" and behavior.event_techniques(e[0]) == ["T1055"]

@@ -82,7 +82,7 @@ def _evidence(a) -> int:
                 if not f.seek(0, 2):
                     raise evidence.EvidenceError(f"{path} is empty")
                 with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                    items.append(evidence.analyze(validation.sanitize_filename(path), mm, opts))
+                    items.append(evidence.analyze(validation.sanitize_filename(path), mm, opts, sample=data if a.sample and st["detected_type"] != "zip" else None))
     except OSError as err:
         print(f"cannot read {err.filename}: {err.strerror}", file=sys.stderr)
         return 64
@@ -101,7 +101,7 @@ def _evidence(a) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="mamzo", description="Static malware triage. The file is never run.")
+    ap = argparse.ArgumentParser(prog="mamzo", description="Static malware triage. This command reads the file and does not run it.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("scan", help="scan one file")
     s.add_argument("file")
@@ -110,7 +110,7 @@ def main(argv=None) -> int:
     s.add_argument("--stix", metavar="OUT", help="also write a STIX 2.1 bundle")
     e = sub.add_parser("evidence", help="read recorded evidence (capture, Procmon CSV, process dump, findings text) and compare it with a sample")
     e.add_argument("files", nargs="+")
-    e.add_argument("--sample", help="the PE or ZIP the evidence belongs to")
+    e.add_argument("--sample", help="the PE, ELF or ZIP the evidence belongs to")
     e.add_argument("--process", default="", help="process name in the trace, for example sample.exe")
     e.add_argument("--pid", type=int)
     e.add_argument("--date", default="", help="capture date of the trace, YYYY-MM-DD")

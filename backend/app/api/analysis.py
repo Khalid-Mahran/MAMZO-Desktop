@@ -88,7 +88,11 @@ def get_report(analysis_id: uuid.UUID, format: str = "json", db: Session = Depen
     from app.services.evidence import correlate, store
 
     ev = store.load(item)
-    rep = report_mod.build_report({"filename": item.filename}, result, {"items": ev, "links": correlate.correlate(result, ev)} if ev else None)
+    from app.api.evidence import cached_code
+    from app.services import behavior
+
+    b = behavior.build(result, ev, cached_code(item))
+    rep = report_mod.build_report({"filename": item.filename}, result, {"items": ev, "links": correlate.correlate(result, ev)} if ev else None, {**b, "actions": behavior.action_list(b)})
     if format == "docx":
         body = report_docx.build(item.filename, result, rep)
         name = f"mamzo_report_{result['triage']['hashes']['sha256'][:12]}.docx"

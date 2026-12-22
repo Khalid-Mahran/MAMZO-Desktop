@@ -34,7 +34,7 @@ def _explain(st: dict) -> dict:
 
 def _evidence(ev: dict) -> dict:
     """Section 9a: what recorded evidence shows. Kept apart from the static findings and from the verdict."""
-    out = {"scope": "recorded elsewhere and read here; MAMZO did not run the sample. It does not change the verdict light."}
+    out = {"scope": "recordings of the program, made in the MAMZO sandbox or elsewhere (each entry says which). They do not change the verdict light."}
     for n, e in enumerate(ev["items"], 1):
         f, k = e["findings"], e["kind"]
         body = {"file": e["name"], "sha256": e["sha256"], "size_bytes": e["size_bytes"]}
@@ -54,6 +54,12 @@ def _evidence(ev: dict) -> dict:
             body |= {"pid": f["pid"], "dump_time": f["dump_time_utc"], "memory_bytes": f["memory_bytes"], "memory_regions": f["memory_regions"], "marker": f["marker"],
                      "urls": [f"{x['address']} {x['value']}" for x in f["urls"][:60]], "ip_like_values": [f"{x['address']} {x['value']}" for x in f["ips"][:60]],
                      "program_images_not_in_module_list": [f"{x['address']} ({x['sections']} sections, {x['image_size']} bytes)" for x in f["unlisted_images"]]}
+        elif k in ("sandbox", "strace", "speakeasy"):
+            body |= {"how": f"{f['how']} ({f['engine']})", "events": [f"{'step' if f['how'] == 'emulated' else 'line'} {x['ref']} {x['act']}: {x['target']}" + (f" [{x['detail']}]" if x["detail"] else "") + (f" x{x['times']}" if x.get("times", 1) > 1 else "")
+                                                                              + (f" (failed: {x['failed']})" if x["failed"] else "") for x in f["events"][:80]],
+                     "indicators": [f"{x['value']} ({x['type']}, {'used' if x['seen'] == 'used' else 'in memory'}" + (", NOT written in the file" if x.get("in_file") is False else "") + ")" for x in f["indicators"][:60]],
+                     "odd_memory": [f"{x.get('region')} {x.get('rights')}" + (" holds a program" if x.get("program_header") else "") for x in f["odd_memory"][:20]],
+                     "files_left": [f"{x.get('path')} {x.get('sha256')}" for x in f["files_left"][:40]]}
         else:
             body |= {"findings": [", ".join(f"{a.replace('_', ' ')} {b['value']} (line {b['line']})" for a, b in r.items() if isinstance(b, dict)) for r in f["records"][:60]]}
         out[f"evidence_{n}_{k}"] = {**body, "notes": f["notes"], "caution": f["caution"]}
@@ -61,7 +67,23 @@ def _evidence(ev: dict) -> dict:
     return out
 
 
-def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
+def _behavior(b: dict) -> dict:
+    """Section 9b: every ATT&CK technique with its level of support, and what to do."""
+    out = {"meaning": b["meaning"], "techniques": {f"{r['level'].upper()} {r['id']} {r['name']}": [f"{e['level']} ({e['source']}): {e['text']}" for e in r["evidence"][:4]] for r in b["techniques"]} or "none"}
+    if b["hidden"]:
+        out["not_written_in_the_file"] = [f"{h['value']} ({h['where']}, {h['ref']})" for h in b["hidden"][:40]]
+    if b["actions"]["now"]:
+        out["do_now"] = b["actions"]["now"]
+    if b["actions"]["watch"]:
+        out["watch_for"] = b["actions"]["watch"]
+    if b["timeline"]:
+        out["time_line_utc"] = [f"{r['time']} {r['source']} ({r['ref']}): {r['what']} {r['target']}" for r in b["timeline"][:80]]
+    if b["steps"]:
+        out["order_of_steps"] = [f"{r['source']} ({r['ref']}): {r['what']} {r['target']}" for r in b["steps"][:80]]
+    return out
+
+
+def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: dict | None = None) -> dict:
     tri, struct = st["triage"], st.get("structure") or {}
     iocs = st["iocs"]
     categories = sorted({i["category"] for i in st["import_indicators"]})
@@ -71,7 +93,7 @@ def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
     return {
         "analysis_id": st["analysis_id"],
         "generated_at": st["analyzed_at"],
-        "scope": "static analysis only (no execution)" if not evidence else "static analysis by MAMZO (it did not execute the sample), plus evidence recorded elsewhere (section 9a)",
+        "scope": "static analysis only (no execution)" if not evidence else "static analysis, plus recordings of the running program (section 9a)",
         "sections": {
             "1_sample_identification": {
                 "sample_name": info.get("filename"),
@@ -93,6 +115,7 @@ def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
                     "entry_point_rva": struct.get("entry_point_rva"),
                     "sections": [s["name"] for s in struct.get("sections", [])],
                 },
+                **({"elf": {k: v for k, v in st["elf"].items() if k not in ("sections", "segments")}} if st.get("elf") else {}),
                 "overlay": struct.get("overlay"),
                 "digital_signature": struct.get("signature"),
                 "imported_functions": {i["dll"]: i["functions"] for i in st["imports"]},
@@ -103,14 +126,14 @@ def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
             "4_code_analysis": {
                 "obfuscation_techniques": st["packing"]["indicators"] or "no packing indicators found",
                 "archive_indicators": (st.get("archive") or {}).get("indicators"),
-                "suspicious_code_segments": "not assessed (needs disassembly)",
+                "suspicious_code_segments": "see the code map in the Disassembly tab",
                 "embedded_resources": _resource_summary(st.get("resources")),
                 "pyinstaller_contents": _pyi_summary(st["packing"].get("pyinstaller")),
             },
             "5_behavioral_indicators": {
                 "potential_capabilities": categories or ND,
                 "note": "inferred from imported API names only; unverified",
-                "targeted_os": "Windows" if is_pe else ND,
+                "targeted_os": "Windows" if is_pe else "Linux" if tri["file_type"]["format"] == "ELF" else ND,
                 "persistence_mechanisms": run_keys or ND,
             },
             "6_network_indicators": {
@@ -134,13 +157,14 @@ def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
                 "model_verdict": "Model estimate only: " + str((st.get("risk", {}).get("verdict") or {}).get("label", ND)),
                 "verdict_basis": (st.get("risk", {}).get("verdict") or {}).get("basis", ND),
                 "recommendations": [
-                    "Continue with dynamic analysis inside the isolated VM (snapshot first).",
+                    "Run it in the sandbox (Behavior tab), or in an isolated VM with a snapshot, to see what it does." if not evidence else "Compare the recordings in section 9a with a run in a full Windows or Linux VM; a sandbox can miss behaviour.",
                     "Check the hashes against antivirus databases.",
                     "Confirm packing indicators with a packer detector before drawing conclusions.",
                 ],
             },
             "9_additional_notes": st["limitations"],
             **({"9a_recorded_evidence": _evidence(evidence)} if evidence else {}),
+            **({"9b_behavior_and_protection": _behavior(behavior)} if behavior else {}),
             "10_plain_explanation": _explain(st),
             "11_verdict_light": verdict_light(st),
         },
@@ -149,7 +173,7 @@ def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
 
 def _resource_summary(res: dict | None):
     if not res:
-        return "not assessed (not a PE file)" if res is None else ND
+        return "none (not a PE file)" if res is None else ND
     if res.get("error"):
         return res["error"]
     entries = res["entries"]
@@ -185,7 +209,7 @@ def to_markdown(rep: dict) -> str:
         L += [f"## {key.split('_')[0]}. {title}", ""]
         if isinstance(body, list):
             L += [f"- {x}" for x in body] or ["- none"]
-        elif key.startswith("9a_"):
+        elif key.startswith(("9a_", "9b_")):
             L += _evidence_md(body)
         else:
             for k, v in body.items():

@@ -32,7 +32,7 @@ def build(result: dict, imphash: str | None) -> dict:
         "sha256": result["triage"]["hashes"]["sha256"],
         "imphash": imphash,
         "imports": _import_set(result),
-        "node_hashes": sorted({n["id"] for n in nodes if n["kind"] in ("pe", "zip", "file", "other") and len(n["id"]) == 64}),
+        "node_hashes": sorted({n["id"] for n in nodes if n["kind"] in ("pe", "elf", "zip", "file", "other") and len(n["id"]) == 64}),
         "network": sorted({n["label"] for n in nodes if n["kind"] in ("url", "ip")}),
     }
 

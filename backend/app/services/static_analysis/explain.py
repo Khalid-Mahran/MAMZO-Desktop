@@ -61,7 +61,7 @@ def explain(st: dict) -> dict:
     if sig.get("present"):
         en.append("It carries a digital signature" + (" that checks out." if sig.get("verified") else ", but this tool could not confirm it."))
         ar.append("عليه توقيع رقمي" + (" سليم." if sig.get("verified") else "، لكن الأداة لم تتمكن من تأكيده."))
-    else:
+    elif st.get("detected_type") != "elf":
         en.append("It has no digital signature, so there is no named publisher to check.")
         ar.append("لا يحمل توقيعًا رقميًا، فلا يوجد ناشر معروف يمكن التحقق منه.")
 
@@ -86,6 +86,6 @@ def explain(st: dict) -> dict:
         "reasons_ar": ar,
         "what_to_do_en": _ACTION[light][0],
         "what_to_do_ar": _ACTION[light][1],
-        "caution_en": "This is a static check of the file's bytes. It was not run. It can miss new, packed or .NET malware.",
-        "caution_ar": "هذا فحص ثابت لبايتات الملف ولم يتم تشغيله. قد يفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
+        "caution_en": "The verdict comes from the bytes of the file, not from running it. It can miss new, packed or .NET malware.",
+        "caution_ar": "الحكم مبني على بايتات الملف وليس على تشغيله. قد يفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
     }

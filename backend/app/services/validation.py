@@ -11,6 +11,7 @@ _SAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 MAX_FILENAME_LENGTH = 100
 
 PE_MAGIC = b"MZ"
+ELF_MAGIC = b"\x7fELF"
 ZIP_MAGICS = (b"PK\x03\x04",)  # non-empty ZIP; empty/spanned ZIPs are rejected
 
 
@@ -49,9 +50,11 @@ def sanitize_filename(raw_name: str | None) -> str:
 
 
 def detect_file_type(header: bytes) -> str:
-    """Return "pe" or "zip" from the first bytes, or raise ValidationError(415)."""
+    """Return "pe", "elf" or "zip" from the first bytes, or raise ValidationError(415)."""
     if header.startswith(PE_MAGIC):
         return "pe"
+    if header.startswith(ELF_MAGIC):
+        return "elf"
     if any(header.startswith(magic) for magic in ZIP_MAGICS):
         return "zip"
     raise ValidationError(415, "Unsupported file type")

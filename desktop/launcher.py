@@ -2,7 +2,7 @@
 
 Starts the analysis API on 127.0.0.1 (random port) and shows the UI in a native window.
 If a native window is not available (for example Linux without GTK/WebKit), it falls back to
-opening the UI in the default browser. Samples are only read as bytes, never executed.
+opening the UI in the default browser. Samples are only read as bytes. A sample runs only in the Docker sandbox, when the user starts it.
 """
 import os
 import pathlib
@@ -160,7 +160,7 @@ def show_native_window(port: int) -> bool:
 
 def run_mcp() -> None:
     """`MAMZO --mcp`: speak the Model Context Protocol on stdin/stdout so an AI client (for example Claude Desktop)
-    can use MAMZO. stdout carries the protocol, so nothing else may print there. Read-only, nothing is executed."""
+    can use MAMZO. stdout carries the protocol, so nothing else may print there. Read-only: the sandbox cannot be started from here."""
     prepare_environment()
     if sys.stdin is None or getattr(sys.stdout, "name", None) == os.devnull:
         # The windowed Windows build has no console pipes, so the protocol cannot run there.

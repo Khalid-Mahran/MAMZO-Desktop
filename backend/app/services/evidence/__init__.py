@@ -10,7 +10,8 @@ from app.services.static_analysis.pipeline import _redact_tree
 
 MAX_BYTES = 500 * 1024 * 1024
 SECONDS = 120
-KINDS = {"pcap": "Packet capture", "trace": "Process Monitor trace (CSV)", "dump": "Process memory dump (minidump)", "memtext": "Published memory findings (text)"}
+KINDS = {"pcap": "Packet capture", "trace": "Process Monitor trace (CSV)", "dump": "Process memory dump (minidump)", "memtext": "Published memory findings (text)",
+         "strace": "Linux system-call trace (strace)", "speakeasy": "Emulator report (Speakeasy JSON)", "sandbox": "MAMZO sandbox run"}
 
 
 class EvidenceError(Exception):
@@ -32,11 +33,18 @@ def detect(head: bytes) -> str:
         raise EvidenceError("This is a native Procmon recording (.PML). In Procmon use File, Save, format CSV, and add the CSV.")
     if head[:8] in (b"PAGEDUMP", b"PAGEDU64"):
         raise EvidenceError("This is a whole-system crash dump. Only process dumps (ProcDump, Task Manager) are read here.")
-    raise EvidenceError("Not a file this check can read. It takes .pcap, .pcapng, a Procmon CSV, a process dump (.dmp) or MalConfScan text.")
+    from app.services.dynamic import strace
+
+    if head[:1] == b"{" or head.lstrip()[:1] == b"{":
+        return "speakeasy"
+    if strace.looks_like(head):
+        return "strace"
+    raise EvidenceError("Not a file this check can read. It takes .pcap, .pcapng, a Procmon CSV, a process dump (.dmp), MalConfScan text, strace output or a Speakeasy JSON report.")
 
 
-def analyze(name: str, buf, opts: dict | None = None) -> dict:
-    """Read one evidence file (bytes or a read-only mmap). `opts`: process, pid, date, utc_offset, marker."""
+def analyze(name: str, buf, opts: dict | None = None, sample=None) -> dict:
+    """Read one evidence file (bytes or a read-only mmap). `opts`: process, pid, date, utc_offset, marker.
+    `sample`: the bytes of the program, to tell which values are not written in it."""
     from app.services.evidence import memtext, minidump, pcap, trace
 
     if len(buf) == 0:
@@ -48,5 +56,12 @@ def analyze(name: str, buf, opts: dict | None = None) -> dict:
     sha = hashlib.sha256()
     for i in range(0, len(buf), 1 << 20):
         sha.update(buf[i:i + (1 << 20)])
-    found = {"pcap": pcap, "trace": trace, "dump": minidump, "memtext": memtext}[kind].parse(buf, opts or {})
+    from app.services.dynamic import findings
+
+    if kind in ("strace", "speakeasy"):
+        found = findings.parse_file(kind, buf)
+    else:
+        found = {"pcap": pcap, "trace": trace, "dump": minidump, "memtext": memtext}[kind].parse(buf, opts or {})
+    if kind in ("strace", "speakeasy", "dump"):
+        findings.mark_hidden(found, sample)
     return _redact_tree({"kind": kind, "kind_label": KINDS[kind], "name": name, "sha256": sha.hexdigest(), "size_bytes": len(buf), "findings": found})

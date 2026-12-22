@@ -207,7 +207,7 @@ def test_dump_addresses_marker_urls_and_unlisted_image(kind):
     d = dump([(0x4224000, r1), (0x500000, r2), (0x700000, pe_header()), (0x400000, pe_header())], modules=[(0x400000, 0x9000, 123456, "C:\\t\\bad.exe")], kind=kind)
     f = read(d, marker=mark, pid=2948)
     assert f["pid"] == 2948 and f["marker"]["hits"] == [{"address": "0x4225da8", "encoding": "ASCII/UTF-8"}]
-    assert f["urls"] == [{"value": "http://evil.example/panel/gate.php", "address": "0x500040", "encoding": "UTF-16LE", "count": 1}]
+    assert f["urls"] == [{"value": "http://evil.example/panel/gate.php", "address": "0x500040", "encoding": "UTF-16LE", "count": 1, "in_file": None}]
     assert f["ips"][0]["value"] == "203.0.113.45:80"
     assert [x["address"] for x in f["unlisted_images"]] == ["0x700000"]
     assert not any("MISMATCH" in n for n in f["notes"])
@@ -396,8 +396,8 @@ def test_report_does_not_claim_the_sample_never_ran(client):
     client.post(f"/api/analysis/{aid}/evidence", files={"file": ("c.pcap", pcap(talk(REQ, RESP)))})
     from docx import Document
     text = "\n".join(p.text for p in Document(io.BytesIO(client.get(f"/api/reports/{aid}?format=docx").content)).paragraphs)
-    assert "never executed" not in text and "MAMZO did not execute" in text
-    assert "recorded" in client.get(f"/api/reports/{aid}").json()["scope"]
+    assert "never executed" not in text and "recordings of the running program" in text
+    assert "recordings" in client.get(f"/api/reports/{aid}").json()["scope"]
 
 
 def test_odd_digits_in_a_pid_do_not_break_the_links():

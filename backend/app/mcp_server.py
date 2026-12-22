@@ -197,6 +197,7 @@ def _summary(item, st: dict) -> dict:
             "overlay": struct.get("overlay"),
             "signature": struct.get("signature"),
         } if struct and "parse_error" not in struct else {"parse_error": struct.get("parse_error")} if struct else None),
+        "elf": {k: v for k, v in (st.get("elf") or {}).items() if k not in ("sections", "segments")} or None,
         "packing": {
             "assessment": pk.get("assessment"), "overall_entropy": pk.get("overall_entropy"),
             "indicators": sorted({i.get("type") for i in pk.get("indicators", [])}),
@@ -229,7 +230,7 @@ def mamzo_info() -> dict:
         "version": VERSION,
         "allowed_folders": [str(d) for d in allowed_dirs()],
         "how_to_add_a_folder": "Set the MAMZO_MCP_DIRS environment variable (folders separated by ':' on macOS/Linux, ';' on Windows).",
-        "can": ["analyze a file as bytes (PE, ZIP incl. nested ZIPs)", "read results, report, YARA, ATT&CK indicators, graph",
+        "can": ["analyze a file as bytes (PE, ELF, ZIP incl. nested ZIPs)", "read results, report, YARA, ATT&CK indicators, graph",
                 "compare with earlier analyses"],
         "cannot": ["execute anything", "read files outside the allowed folders", "use VirusTotal/Hybrid Analysis or any API key",
                    "produce a combined risk score (the verdict and Risk score come from the EMBER2024 model alone, for single PE files up to 50 MB)"],
@@ -313,7 +314,7 @@ def get_report(analysis_id: str, format: str = "markdown") -> dict:
 
 @mcp.tool(annotations=READ_ONLY)
 def disassemble_entry_point(analysis_id: str) -> dict:
-    """Capstone listing of the instructions at the PE entry point (read only, nothing is run)."""
+    """Capstone listing of the instructions at the entry point of a PE or ELF file (read only, nothing is run)."""
     with SessionLocal() as db:
         item = db.get(Investigation, _uuid(analysis_id))
         if item is None:
@@ -323,7 +324,7 @@ def disassemble_entry_point(analysis_id: str) -> dict:
                 try:
                     return _cap(disassemble_entry(data))
                 except Exception:
-                    raise ToolError("Not a valid PE file.")
+                    raise ToolError("Not a valid PE or ELF file.")
         except FileNotFoundError:
             raise ToolError("Sample file not found in quarantine.")
 

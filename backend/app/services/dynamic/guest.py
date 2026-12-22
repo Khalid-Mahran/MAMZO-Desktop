@@ -1,0 +1,211 @@
+"""Runs INSIDE the sandbox container and nowhere else. It is not imported by the application.
+
+stdin : one line of JSON {"mode": "emulate" | "trace", "name": ..., "seconds": ...}, then the bytes of the sample.
+stdout: one JSON object.
+
+emulate: a Windows program is interpreted by an emulator (Speakeasy). Its instructions run on a simulated processor and its
+         Windows calls are answered by a simulated Windows.
+trace  : a Linux program really runs, under strace, in this container. The guest refuses unless it is in a container that has
+         no network card and no privileges.
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+MAX_TRACE = 12 * 1024 * 1024
+MAX_EVENTS = 20000
+TEXT = re.compile(rb"[\x20-\x7e]{6,400}")
+WIDE = re.compile(rb"(?:[\x20-\x7e]\x00){6,400}")
+KEEP = re.compile(rb"(?i)https?://|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])|[a-z0-9-]{2,}\.[a-z]{2,}|\\run|/etc/|/tmp/|\.onion|cron")
+
+
+def fail(text):
+    print(json.dumps({"error": text}))
+    raise SystemExit(0)
+
+
+def safe_to_run():
+    """A reason not to run a program here, or None."""
+    if not os.path.exists("/.dockerenv"):
+        return "not inside the sandbox container"
+    if os.geteuid() == 0:
+        return "the sandbox runs as root"
+    if sorted(os.listdir("/sys/class/net")) != ["lo"]:
+        return "the sandbox has a network card"
+    status = open("/proc/self/status").read()
+    if int(re.search(r"CapEff:\s*(\w+)", status)[1], 16) or int(re.search(r"CapBnd:\s*(\w+)", status)[1], 16) or "NoNewPrivs:\t1" not in status:
+        return "the sandbox has privileges"
+    try:
+        with open("/mamzo-write-test", "w"):
+            return "the disk of the sandbox is writable"
+    except OSError:
+        return None
+
+
+def emulate(job, data):
+    import logging
+
+    logging.disable(logging.CRITICAL)
+    from speakeasy import Speakeasy
+
+    secs = job["seconds"]
+    se = Speakeasy(config={"config_version": "2.0", "limits": {"per_run_time": max(5, secs / 2), "total_time": secs, "api_calls": 20000, "api_loop_calls": 5000}}, auto_mount=False)
+    problem = None
+    try:
+        mod = se.load_module(data=data, filename=job["name"])
+        se.run_module(mod)
+    except Exception as e:  # noqa: BLE001 - a hostile file may break the emulator; what was seen until then is still worth reporting
+        problem = f"{type(e).__name__}: {str(e)[:300]}"
+    try:
+        rep = se.get_report().model_dump(mode="json")
+    except Exception as e:  # noqa: BLE001
+        return {"error": problem or f"no report: {type(e).__name__}: {str(e)[:200]}"}
+    left = MAX_EVENTS
+    for run in rep.get("runs") or []:
+        for k in ("memory", "accesses", "coverage"):
+            run.pop(k, None)
+        ev = run.get("events") or []
+        if len(ev) > left:
+            run["events_cut"] = len(ev)
+            run["events"] = ev[:left]
+        left -= len(run.get("events") or [])
+    mem = (rep.get("strings") or {}).get("in_memory") or {}
+    return {"speakeasy": {**{k: rep.get(k) for k in ("report_version", "arch", "file_type", "sha256", "emulation_total_runtime", "errors", "processes", "runs")},
+                          "strings": {"in_memory": {k: (v or [])[:4000] for k, v in mem.items()}}}, "problem": problem}
+
+
+def read_memory(pid, seen, odd):
+    """Text in the writable or odd parts of the program's memory. Only text that looks like an address, a path or a rule is kept."""
+    try:
+        maps = open(f"/proc/{pid}/maps").read().splitlines()
+        mem = open(f"/proc/{pid}/mem", "rb", 0)
+    except OSError:
+        return
+    with mem:
+        for line in maps:
+            f = line.split(None, 5)
+            path = f[5] if len(f) > 5 else ""
+            a, b = (int(x, 16) for x in f[0].split("-"))
+            if path in ("[vvar]", "[vsyscall]", "[vdso]", "[vvar_vclock]") or "/lib" in path or "r" not in f[1]:
+                continue
+            anon = not path or path.startswith("[heap") or path.startswith("[stack")
+            if "x" in f[1] and ("w" in f[1] or not path):
+                odd.setdefault(f[0], {"region": f[0], "rights": f[1][:3], "from": path or "no file"})
+            if not (anon or "w" in f[1] or f[0] in odd or "/work/" in path):
+                continue
+            try:
+                mem.seek(a)
+                blob = mem.read(min(b - a, 32 * 1024 * 1024))
+            except (OSError, ValueError, OverflowError):
+                continue
+            if f[0] in odd and blob[:4] == b"\x7fELF":
+                odd[f[0]]["program_header"] = True
+            for rx, wide in ((TEXT, False), (WIDE, True)):
+                for m in rx.finditer(blob):
+                    t = m.group().replace(b"\0", b"") if wide else m.group()
+                    if len(seen) < 6000 and KEEP.search(t) and t not in seen:
+                        seen[t] = hex(a + m.start())
+
+
+def children(pid):
+    out = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                st = open(f"/proc/{d}/stat").read()
+            except OSError:
+                continue
+            if int(st.rsplit(")", 1)[1].split()[1]) == pid:
+                out += [int(d)] + children(int(d))
+    return out
+
+
+def trace(job, data):
+    why = safe_to_run()
+    if why:
+        return {"error": f"Refused: {why}."}
+    path = "/work/" + (re.sub(r"[^A-Za-z0-9._-]", "_", job["name"])[:60].lstrip(".-") or "sample")
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o700)
+    log = "/tmp/trace.txt"
+    before = set(os.listdir("/work"))
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/work", "USER": "user", "LANG": "C"}
+    proc = subprocess.Popen(["strace", "-f", "-ttt", "-s", "256", "-e", "trace=!clock_gettime,gettimeofday,futex,rt_sigprocmask", "-o", log, path], cwd="/work", env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    os.set_blocking(proc.stdout.fileno(), False)
+    end, seen, odd, out, looks = time.monotonic() + job["seconds"], {}, {}, b"", 0
+    next_look = time.monotonic() + 0.4
+    stopped = None
+    while proc.poll() is None:
+        now = time.monotonic()
+        if now > end:
+            stopped = "time limit"
+        elif os.path.exists(log) and os.path.getsize(log) > MAX_TRACE:
+            stopped = "the trace became too long"
+        if stopped:
+            break
+        try:
+            part = proc.stdout.read(65536)
+            if part and len(out) < 20000:
+                out += part
+        except (BlockingIOError, OSError):
+            pass
+        if now > next_look and looks < 12:
+            for pid in children(proc.pid):
+                read_memory(pid, seen, odd)
+            looks += 1
+            next_look = time.monotonic() + max(1.0, job["seconds"] / 10)
+        time.sleep(0.05)
+    for pid in children(proc.pid) + [proc.pid]:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.wait(5)
+        out += proc.stdout.read(20000) or b""
+    except (subprocess.TimeoutExpired, BlockingIOError, OSError):
+        pass
+    left = []
+    for root, _, files in os.walk("/work"):
+        for name in files[:200]:
+            p = os.path.join(root, name)
+            try:
+                body = open(p, "rb").read(64 * 1024 * 1024) if not os.path.islink(p) else b""
+            except OSError:
+                continue
+            left.append({"path": p, "size": len(body), "sha256": hashlib.sha256(body).hexdigest(), "changed": p == path and body != data})
+    with open(log, "rb") as f:
+        text = f.read(MAX_TRACE)
+    del before
+    return {"strace": base64.b64encode(text).decode(), "program": path, "stopped": stopped, "exit_code": proc.returncode, "output": out[:4000].decode("latin-1"),
+            "files_left": [x for x in left if x["path"] != path or x["changed"]][:100], "memory": [{"address": a, "text": t.decode("latin-1")} for t, a in seen.items()],
+            "odd_memory": list(odd.values())[:50], "memory_looks": looks}
+
+
+def main():
+    raw = sys.stdin.buffer
+    job = json.loads(raw.readline(4096))
+    data = raw.read()
+    job = {"mode": job["mode"], "name": str(job.get("name") or "sample")[:100], "seconds": min(120, max(5, int(job.get("seconds") or 30)))}
+    out = emulate(job, data) if job["mode"] == "emulate" else trace(job, data) if job["mode"] == "trace" else {"error": "unknown mode"}
+    sys.stdout.write(json.dumps(out))
+    sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except MemoryError:
+        fail("the sample used too much memory")
+    except Exception as e:  # noqa: BLE001
+        fail(f"{type(e).__name__}: {str(e)[:300]}")

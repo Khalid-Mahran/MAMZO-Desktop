@@ -1,15 +1,25 @@
-"""Recorded evidence of an analysis: add a capture, trace, dump or findings text; list; remove. Files are read, never run and never kept."""
+"""Recorded evidence of an analysis (add, list, remove), the sandbox, and the view that puts all of it together."""
+import contextlib
+import json
 import mmap
+import os
 import uuid
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.api.analysis import _result_for
 from app.core.database import get_db
-from app.services import evidence
+from app.models.investigation import Investigation
+from app.services import behavior, evidence
+from app.services.analysis_runner import _open_sample
+from app.services.dynamic import findings, sandbox
 from app.services.evidence import EvidenceError, correlate, store
+from app.services.static_analysis import codemap, reference, yara_scan
 from app.services.static_analysis.deadline import AnalysisTimeout
+from app.services.static_analysis.pipeline import SCHEMA_VERSION, _redact_tree
 from app.services.validation import ValidationError, sanitize_filename
 
 router = APIRouter()
@@ -39,13 +49,14 @@ def add_evidence(analysis_id: uuid.UUID, file: UploadFile = File(...), process: 
         f.seek(0)
         if size > evidence.MAX_BYTES:
             raise HTTPException(status_code=413, detail=f"File is larger than {evidence.MAX_BYTES // (1024 * 1024)} MB")
-        if size < 1024 * 1024:
-            found = evidence.analyze(name, f.read(), opts)
-        else:
-            f.rollover()
-            f.flush()
-            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                found = evidence.analyze(name, mm, opts)
+        with _sample(item) as data:
+            if size < 1024 * 1024:
+                found = evidence.analyze(name, f.read(), opts, sample=data)
+            else:
+                f.rollover()
+                f.flush()
+                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                    found = evidence.analyze(name, mm, opts, sample=data)
         store.add(item, found)
     except ValidationError as err:
         raise HTTPException(status_code=err.status_code, detail=err.detail)
@@ -62,3 +73,141 @@ def remove_evidence(analysis_id: uuid.UUID, evidence_id: str, db: Session = Depe
     if not store.remove(item, evidence_id):
         raise HTTPException(status_code=404, detail="No such evidence")
     return _view(item, result)
+
+
+# ---- the sample itself, and results kept next to it ----
+@contextlib.contextmanager
+def _sample(item: Investigation):
+    """The bytes of a program. None for a ZIP: a member is compressed, so searching the container would prove nothing."""
+    if item.detected_type not in ("pe", "elf"):
+        yield None
+        return
+    try:
+        with _open_sample(item.stored_path) as data:
+            yield data
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
+
+
+def _code_path(item) -> Path:
+    return Path(item.stored_path + ".code.json")
+
+
+def cached_code(item) -> dict | None:
+    try:
+        got = json.loads(_code_path(item).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return got["map"] if isinstance(got, dict) and got.get("schema") == SCHEMA_VERSION else None
+
+
+def _code(item) -> dict:
+    got = cached_code(item)
+    if got is None:
+        with _sample(item) as data:
+            if data is None:
+                return {"supported": False, "reason": "Open one program of the archive as its own file to map its code."}
+            got = _redact_tree(codemap.build(data, item.detected_type))
+        tmp = _code_path(item).with_name(_code_path(item).name + "." + uuid.uuid4().hex[:8])
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump({"schema": SCHEMA_VERSION, "map": got}, out)
+        os.replace(tmp, _code_path(item))
+    return got
+
+
+@router.get("/analysis/{analysis_id}/code")
+def get_code(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
+    item, _ = _result_for(db, analysis_id)
+    return _code(item)
+
+
+@router.get("/analysis/{analysis_id}/behavior")
+def get_behavior(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
+    item, result = _result_for(db, analysis_id)
+    b = behavior.build(result, store.load(item), _code(item))
+    return {**b, "actions": behavior.action_list(b)}
+
+
+@router.get("/analysis/{analysis_id}/iocs.csv")
+def get_iocs(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
+    item, result = _result_for(db, analysis_id)
+    return Response(behavior.to_csv(behavior.ioc_rows(result, store.load(item))), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="mamzo_iocs_{result["triage"]["hashes"]["sha256"][:12]}.csv"'})
+
+
+# ---- sandbox ----
+@router.get("/sandbox")
+def sandbox_status():
+    return sandbox.status()
+
+
+@router.post("/sandbox/prepare", status_code=202)
+def sandbox_prepare():
+    st = sandbox.status()
+    if not st["running"]:
+        raise HTTPException(status_code=409, detail=st["message"])
+    return sandbox.prepare()
+
+
+@router.post("/analysis/{analysis_id}/sandbox", status_code=201)
+def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), confirm: bool = Form(False), isolated_vm: bool = Form(False), db: Session = Depends(get_db)):
+    """Run the sample in the container. Only on an explicit request with confirm=true; nothing else in MAMZO starts a sample."""
+    item, result = _result_for(db, analysis_id)
+    if not confirm:
+        raise HTTPException(status_code=400, detail="The run was not confirmed.")
+    if item.detected_type not in ("pe", "elf"):
+        raise HTTPException(status_code=422, detail="Only a single Windows or Linux program can run in the sandbox. Take the program out of the archive and open it as its own file.")
+    mode = "emulate" if item.detected_type == "pe" else "trace"
+    try:
+        with _sample(item) as data:
+            if len(data) > sandbox.MAX_SAMPLE:
+                raise sandbox.SandboxError("The sandbox takes files up to 100 MB.")
+            found = findings.from_guest(mode, sandbox.run(mode, item.filename, bytes(data), seconds, isolated_vm))
+            findings.mark_hidden(found, data)
+        store.add(item, {"kind": "sandbox", "kind_label": evidence.KINDS["sandbox"], "name": "sandbox", "sha256": item.sha256, "size_bytes": item.size_bytes, "findings": found})
+    except sandbox.SandboxError as err:
+        raise HTTPException(status_code=409, detail=str(err))
+    except EvidenceError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    except (ValueError, KeyError, TypeError, AttributeError):  # the guest handled a hostile file: its answer is not trusted to be well formed
+        raise HTTPException(status_code=502, detail="The answer of the sandbox could not be read.")
+    return _view(item, result)
+
+
+# ---- YARA and comparison ----
+@router.post("/analysis/{analysis_id}/yara/scan")
+def yara_scan_sample(analysis_id: uuid.UUID, rules: UploadFile | None = File(None), db: Session = Depends(get_db)):
+    item, _ = _result_for(db, analysis_id)
+    text = None
+    if rules is not None:
+        raw = rules.file.read(yara_scan.MAX_RULES + 1)
+        text = raw.decode("utf-8", "replace")
+    try:
+        with _open_sample(item.stored_path) as data:
+            return yara_scan.scan(data, text)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
+    except yara_scan.YaraError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+
+
+@router.post("/analysis/{analysis_id}/compare-original")
+def compare_original(analysis_id: uuid.UUID, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """What was changed against a trusted original. The original is read in memory and not kept."""
+    from app.services.validation import detect_file_type
+
+    item, _ = _result_for(db, analysis_id)
+    limit = 200 * 1024 * 1024
+    trusted = file.file.read(limit + 1)
+    if len(trusted) > limit or item.size_bytes > limit:
+        raise HTTPException(status_code=413, detail="Files up to 200 MB are compared.")
+    try:
+        kind = detect_file_type(trusted[:8])
+    except ValidationError:
+        kind = "other"
+    try:
+        with _open_sample(item.stored_path) as data:
+            return _redact_tree(reference.compare(bytes(data), trusted, item.detected_type, kind))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Sample file not found in quarantine")

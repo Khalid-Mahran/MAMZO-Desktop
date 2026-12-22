@@ -33,7 +33,27 @@ def _iat_map(pe: pefile.PE) -> dict:
     return slots
 
 
+def _elf_entry(data, max_instructions: int) -> dict:
+    from app.services.static_analysis import elf_parse
+
+    no = {"supported": False, "instructions": [], "calls": []}
+    try:
+        elf = elf_parse.load(data)
+    except elf_parse.ElfError as e:
+        return {**no, "reason": str(e)}
+    how = {62: ("x64", capstone.CS_ARCH_X86, capstone.CS_MODE_64), 3: ("x86", capstone.CS_ARCH_X86, capstone.CS_MODE_32), 183: ("ARM64", capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM),
+           40: ("ARM", capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM)}.get(elf["machine"])
+    off = elf_parse.to_offset(elf, elf["entry"])
+    if how is None or elf["e"] != "<" or off is None:
+        return {**no, "reason": "The entry point is not in the file" if how else "Only x86, x64 and ARM programs are listed"}
+    out = [{"address": f"0x{i.address:x}", "bytes": i.bytes.hex(), "mnemonic": i.mnemonic, "operands": i.op_str, "note": None} for i in capstone.Cs(how[1], how[2]).disasm(bytes(data[off:off + MAX_BYTES]), elf["entry"], max_instructions)]
+    return {"supported": True, "arch": how[0], "entry_rva": f"0x{elf['entry']:x}", "image_base": "0x0", "truncated": len(out) >= max_instructions, "instructions": out, "calls": [],
+            "note": "Linear disassembly from the entry point. Not a decompiler; data bytes may be shown as instructions."}
+
+
 def disassemble_entry(data: bytes, max_instructions: int = MAX_INSTRUCTIONS) -> dict:
+    if data[:4] == b"\x7fELF":
+        return _elf_entry(data, max_instructions)
     pe = pefile.PE(data=data, fast_load=True)
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
     arch = _arch(pe)

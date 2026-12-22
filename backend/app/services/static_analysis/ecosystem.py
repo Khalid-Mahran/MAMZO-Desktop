@@ -25,7 +25,7 @@ MEMBER_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.err
 
 def _kind(data: bytes) -> str:
     fmt = triage.sniff_type(data)["format"]
-    return {"PE": "pe", "ZIP": "zip"}.get(fmt, "file")
+    return {"PE": "pe", "ZIP": "zip", "ELF": "elf"}.get(fmt, "file")
 
 
 def _summary(res: dict) -> dict:
@@ -87,6 +87,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                 "iocs": res["iocs"],
                 "iocs_not_in_file": res.get("iocs_not_in_file") or [],
                 "is_pe": is_pe,
+                "is_elf": bool(res.get("elf")),
             }
         )
         imports_by_node[node_id] = [i["dll"].lower() for i in res["imports"]]
@@ -109,10 +110,10 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
         "kind": root_kind,
         "depth": 0,
         "size_bytes": len(root_data),
-        "summary": _summary(root) if root_kind == "pe" else None,
+        "summary": _summary(root) if root_kind in ("pe", "elf") else None,
     }
-    if root_kind == "pe":
-        add_artifact_evidence(root_sha, root["filename"], root)
+    if root_kind in ("pe", "elf"):
+        add_artifact_evidence(root_sha, root["filename"], root, is_pe=root_kind == "pe")
 
     queue: deque = deque()
     if root_kind == "zip":
@@ -170,10 +171,10 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                 node = {"id": sha, "label": label, "kind": kind, "depth": depth + 1, "size_bytes": len(blob), "summary": None}
                 nodes[sha] = node
                 add_edge(sha, parent_id, "EXTRACTED_BY")
-                if kind == "pe":
-                    res = analyze_artifact(sha, label, "pe", blob)
+                if kind in ("pe", "elf"):
+                    res = analyze_artifact(sha, label, kind, blob)
                     node["summary"] = _summary(res)
-                    add_artifact_evidence(sha, label, res)
+                    add_artifact_evidence(sha, label, res, is_pe=kind == "pe")
                 elif kind == "zip":
                     queue.append((blob, sha, depth + 1))
                 else:
@@ -202,7 +203,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
     # analyzed: "high" = a strong rule fired, "medium" = only weak rules fired, "low" = no rule fired (not proof of safety).
     for ev in evidence:
         node = nodes.get(ev["node_id"])
-        if node is None or node["kind"] != "pe":
+        if node is None or node["kind"] not in ("pe", "elf"):
             continue
         hits = rules.evaluate([ev])["heuristics"]
         strong = sum(1 for x in hits if x["strength"] == "strong")

@@ -25,6 +25,7 @@ Thumbs.db
 test/
 samples/
 *.exe
+backend/tests/ground_truth/*.exe
 *.dll
 
 packaging/models/

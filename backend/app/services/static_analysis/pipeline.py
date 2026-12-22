@@ -6,15 +6,15 @@ from datetime import datetime, timezone
 
 import pefile
 
-from app.services.static_analysis import archive, decode_strings, packing, pe_extra, pe_parse, strings_iocs, triage
+from app.services.static_analysis import archive, elf_parse, decode_strings, packing, pe_extra, pe_parse, strings_iocs, triage
 
 MIN_STRING_LEN = 5
 MAX_STRINGS = 5000   # strings shown
 IOC_STRINGS = 100000  # strings searched for IOCs (wider than the list shown)
 
 LIMITATIONS = [
-    "Static analysis only: the sample is never executed.",
-    "Structure and imports are parsed for PE files only; ZIP files are opened in memory (nested archives too); other archive types are not.",
+    "The static part reads bytes and runs nothing.",
+    "Structure and imports are parsed for PE and ELF files; ZIP files are opened in memory (nested archives too); other archive types are not.",
     "Import and IOC findings are indicators for the analyst, not a verdict.",
     "Generated YARA rules are drafts and are not validated against clean software.",
 ]
@@ -22,10 +22,10 @@ LIMITATIONS = [
 COVERAGE = {
     "1_preparation": "outside this API: isolated VM + snapshot",
     "2_initial_triage": "implemented (hashes, file type)",
-    "3_structural_analysis": "implemented for PE",
-    "4_import_and_api_analysis": "implemented for PE",
+    "3_structural_analysis": "implemented for PE and ELF",
+    "4_import_and_api_analysis": "implemented for PE and ELF",
     "5_strings_and_resources": "implemented (strings, IOCs, resource list with entropy)",
-    "6_code_level_insights": "partial (entry-point listing with Capstone, no control-flow graph)",
+    "6_code_level_insights": "partial (entry-point listing and a map of call places, decode loops and hidden text with Capstone; no control-flow graph, no decompiler)",
     "7_packing_and_entropy": "implemented (entropy, UPX and PyInstaller markers, overlay, signature presence)",
     "8_documentation_and_reporting": "implemented (Word, Markdown, JSON and Experiment report)",
 }
@@ -34,7 +34,7 @@ COVERAGE = {
 def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: bytes) -> dict:
     """Base analysis of ONE file (no nesting, no graph)."""
     file_type = triage.sniff_type(data)
-    structure, imports, exports, indicators, arch, resources, extra = None, [], [], [], None, None, None
+    structure, imports, exports, indicators, arch, resources, extra, elf = None, [], [], [], None, None, None, None
 
     if detected_type == "pe":
         try:
@@ -51,6 +51,13 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
                 pe.close()
         except pefile.PEFormatError as exc:
             structure = {"parse_error": str(exc)}
+    elif detected_type == "elf":
+        try:
+            elf = elf_parse.describe(data)
+            imports, indicators, exports = elf_parse.imports_exports(data)
+            file_type["description"] = f"ELF{elf['bits']} {elf['type']} for {elf['machine']} (Linux/Unix)"
+        except elf_parse.ElfError as exc:
+            elf = {"parse_error": str(exc)}
     elif detected_type == "zip":
         file_type = {**file_type, "format": "ZIP"}
         arch = archive.list_zip(data)
@@ -60,6 +67,10 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     strings = {"ascii": full["ascii"][:MAX_STRINGS], "utf16": full["utf16"][:MAX_STRINGS],
                "truncated": full["truncated"] or len(full["ascii"]) > MAX_STRINGS or len(full["utf16"]) > MAX_STRINGS}
     pk = packing.assess(data, structure)
+    for s in (elf or {}).get("segments", []):
+        if "x" in s["rights"] and (s["entropy"] or 0) > 7.0 and s["file_size"] > 1024:
+            pk["indicators"].append({"type": "high_section_entropy", "section": f"segment at {s['address']}", "detail": f"entropy {s['entropy']} > 7.0 in executable bytes"})
+            pk["assessment"] = "indicators present: confirm with a packer detector (e.g. Detect-It-Easy)"
     decoded = decode_strings.find(data) if detected_type == "pe" else None
     base = strings_iocs.find_iocs(full)
     iocs = packing.merge_script_iocs({k: list(v) for k, v in base.items()}, pk)
@@ -77,6 +88,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "triage": {"size_bytes": len(data), "hashes": triage.compute_hashes(data), "file_type": file_type},
         "structure": structure,
         "pe_extra": extra,
+        "elf": elf,
         "imports": imports,
         "import_indicators": indicators,
         "exports": exports,
@@ -92,7 +104,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def analyze(
@@ -152,7 +164,7 @@ EXTRA_COVERAGE = {
 }
 
 LIMITATIONS_V2 = [
-    "Static analysis only: no sample is executed, and nested files are processed in memory only.",
+    "This is the static part: it reads bytes and runs nothing. A run in the sandbox is separate, starts only when the user asks for it, and is reported in section 9a.",
     "Only ZIP containers are opened. PyInstaller and UPX are detected (PyInstaller contents are listed), but nothing is unpacked.",
     "A digital signature is checked offline (it fits the file or not, and who signed it). The signer is not checked against a trust store, so a signature that fits does not mean trusted.",
     "Import, string and ATT&CK findings are indicators, not proof of behavior and not a verdict.",

@@ -60,6 +60,12 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
                 put(net, r["value"].split(":")[0], w, f"{tag}: address {r['address']}")
             if f["pid"]:
                 pids.setdefault(f["pid"], {})[w] = f"{tag}: process {ntpath.basename(f['main_module'] or '') or 'unnamed'}"
+        elif w in ("sandbox", "strace", "speakeasy"):
+            for r in f["indicators"]:
+                v, ref = r["value"], f"{tag}: " + ("used by the program" if r["seen"] == "used" else "text in its memory") + (f" ({r['ref']})" if r.get("ref") else "")
+                put(net, _host(v) if "://" in v else v.lower() if r["type"] in ("host", "ip") else "", w, ref)
+                if r["type"] == "url":
+                    put(exact, v, w, ref)
         elif w == "memtext":
             for r in f["records"]:
                 v = (r.get("process_id") or {}).get("value", "")
@@ -72,7 +78,7 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
                 observed = [a for a in ("pcap", "trace") if a in where and "DNS lookup" not in where[a]]
                 asked = "DNS lookup" in where.get("pcap", "")
                 out.append({"kind": kind, "value": v, "seen": [{"where": a, "ref": b} for a, b in where.items()],
-                            "meaning": meaning + (" It was contacted during the recording." if observed and {"sample", "dump"} & set(where) else " Its name was looked up during the recording; no connection to it by name was seen." if asked and not observed else "")})
+                            "meaning": meaning + (" It was contacted during the recording." if observed and {"sample", "dump", "sandbox", "strace", "speakeasy"} & set(where) else " Its name was looked up during the recording; no connection to it by name was seen." if asked and not observed else "")})
     for p, where in pids.items():
         if len(where) > 1:
             out.append({"kind": "same_pid", "value": str(p), "seen": [{"where": a, "ref": b} for a, b in where.items()],

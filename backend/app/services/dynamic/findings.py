@@ -1,0 +1,120 @@
+"""One shape for every recording of behaviour: events, addresses contacted or found in memory, and what was hidden from the file."""
+import base64
+import json
+import re
+
+from app.services.dynamic import emulation, strace
+from app.services.static_analysis.pipeline import _redact_tree
+from app.services.static_analysis.strings_iocs import _boring_ip, _boring_url, _trim, _valid_ip
+
+_URL = re.compile(r"https?://[^\s\"'<>\\|]{4,300}", re.I)
+_IP = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+_HOST = re.compile(r"(?i)^(?=.{4,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+(?:com|net|org|info|biz|ru|cn|top|xyz|site|online|club|io|co|me|su|cc|pw|tk|ws|in|br|de|uk|fr|nl|pl|ir|kr|jp|ua|eu|us|eg|to|onion|example|test)$")
+CAUTION_EMU = ("The program ran on a simulated processor with a simulated Windows. Answers from the network were made up. A program can notice this and behave differently, or stop at a call the emulator does not know, "
+               "so what is missing here was not proved absent.")
+CAUTION_RUN = "The program really ran, in a box without a network, so every connection fails by design and what would follow a successful one is not seen. A program can notice strace and behave differently."
+
+
+def _indicators(events: list, texts: list) -> list:
+    """[{value, type, seen}]. seen = used (in an event) or memory (only text in memory)."""
+    out = {}
+
+    def put(value, typ, seen, ref=None):
+        if value and value not in out and len(out) < 400:
+            out[value] = {"value": value, "type": typ, "seen": seen, "ref": ref}
+
+    def scan(text, seen, ref=None):
+        for u in _URL.findall(text):
+            u = _trim(u)
+            if not _boring_url(u):
+                put(u, "url", seen, ref)
+        for ip in _IP.findall(text):
+            if _valid_ip(ip) and not _boring_ip(ip) and not ip.startswith("127.") and ip != "10.1.2.3":
+                put(ip, "ip", seen, ref)
+        if _HOST.match(text.strip()):
+            put(text.strip().lower(), "host", seen, ref)
+
+    for e in events:
+        if e["cat"] == "network":
+            scan(e["target"], "used", e["ref"])
+            host = re.sub(r":\d+$", "", e["target"])
+            if "://" not in host and _HOST.match(host):
+                put(host.lower(), "host", "used", e["ref"])
+        elif e["cat"] == "mutex" and e["target"]:
+            put(e["target"], "mutex", "used", e["ref"])
+    for t in texts:
+        scan(t, "memory")
+    return list(out.values())
+
+
+def mark_hidden(found: dict, sample) -> None:
+    """in_file: is the value written in the sample as plain text (ASCII or UTF-16)? None when the sample is not at hand."""
+    for x in found.get("indicators", []) + found.get("urls", []) + found.get("ips", []):
+        v = x["value"]
+        if sample is None:
+            x["in_file"] = None
+        elif "⟦" in v:
+            x["in_file"] = None  # a hashed secret cannot be searched
+        else:
+            has = lambda s: sample.find(s.encode("utf-8", "replace")) >= 0 or sample.find(s.encode("utf-16-le", "replace")) >= 0  # noqa: E731
+            host = re.sub(r":\d+$", "", v.split("://", 1)[1].split("/", 1)[0]) if "://" in v else None
+            x["in_file"] = has(v) or bool(host and has(host))  # programs build an address from a host and a path: the host decides
+
+
+def from_speakeasy(rep: dict) -> dict:
+    p = emulation.parse(rep)
+    notes = [f"A part of the program stopped early: {x}." for x in p["ends"][:12]]
+    if not p["events"]:
+        notes.append("The emulator saw no notable action. Packed, .NET and very new programs often end like this.")
+    if p["truncated"]:
+        notes.append(f"Only the first {emulation.MAX_EVENTS} events are listed; the counts are complete.")
+    return _redact_tree({"how": "emulated", "engine": "Speakeasy", "arch": p["arch"], "events": p["events"], "counts": p["counts"], "runs": p["runs"], "instructions": p["instructions"],
+                         "indicators": _indicators(p["events"], p["texts"]), "odd_memory": [], "files_left": [], "notes": notes, "caution": CAUTION_EMU})
+
+
+def from_strace(text: str, guest: dict | None = None) -> dict:
+    p = strace.parse(text)
+    g = guest or {}
+    notes = []
+    if g.get("stopped"):
+        notes.append(f"The program was stopped: {g['stopped']}. It may do more later.")
+    if g.get("exit_code") in (-9, 137) and not g.get("stopped"):
+        notes.append("The program was killed by the sandbox, most likely because it used too much memory.")
+    if p["truncated"]:
+        notes.append(f"Only the first {strace.MAX_EVENTS} events are listed; the counts are complete.")
+    if not p["events"]:
+        notes.append("No notable action was recorded.")
+    texts = [str(m.get("text"))[:400] for m in g.get("memory") or [] if isinstance(m, dict)]
+    ind = _indicators(p["events"], texts)
+    where = {str(m.get("text")): m.get("address") for m in g.get("memory") or [] if isinstance(m, dict)}
+    for x in ind:
+        if x["seen"] == "memory":
+            x["ref"] = next((a for t, a in where.items() if x["value"] in t), None)
+    return _redact_tree({"how": "ran in the sandbox" if guest else "recorded elsewhere", "engine": "strace", "arch": None, "events": p["events"], "counts": p["counts"], "runs": [], "instructions": None, "lines": p["lines"],
+                         "indicators": ind, "odd_memory": g.get("odd_memory") or [], "files_left": g.get("files_left") or [], "output": strace._clip(g.get("output") or "", 1500), "exit_code": g.get("exit_code"),
+                         "notes": notes, "caution": CAUTION_RUN if guest else "Recorded with strace on another machine. MAMZO only reads the file."})
+
+
+def from_guest(mode: str, out: dict) -> dict:
+    if mode == "emulate":
+        f = from_speakeasy(out.get("speakeasy") or {})
+        if out.get("problem"):
+            f["notes"].insert(0, "The emulator reported a problem: " + strace._clip(str(out["problem"]), 250))
+        return f
+    return from_strace(base64.b64decode(out.get("strace") or "").decode("latin-1"), out)
+
+
+def parse_file(kind: str, buf) -> dict:
+    from app.services.evidence import EvidenceError
+
+    if len(buf) > 60 * 1024 * 1024:
+        raise EvidenceError("This recording is larger than 60 MB.")
+    if kind == "strace":
+        return from_strace(bytes(buf).decode("latin-1"))
+    try:
+        rep = json.loads(bytes(buf))
+    except (ValueError, RecursionError):
+        raise EvidenceError("The JSON file is damaged.")
+    if not emulation.looks_like(rep):
+        raise EvidenceError("This JSON is not a Speakeasy report.")
+    return from_speakeasy(rep)

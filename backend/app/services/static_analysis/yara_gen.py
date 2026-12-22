@@ -48,7 +48,7 @@ def _rule(art: dict) -> str | None:
     if strings:
         lines.append("  strings:")
         lines += [f'    $s{n} = "{_esc(s)}" ascii wide' for n, s in enumerate(strings)]
-    cond = ["uint16(0) == 0x5A4D"] if is_pe else []
+    cond = ["uint16(0) == 0x5A4D"] if is_pe else ["uint32(0) == 0x464C457F"] if art.get("is_elf") else []
     if strings:
         cond.append("all of ($s*)" if len(strings) <= 2 else "2 of ($s*)")
     for i in (imports if is_pe else []):

@@ -2,9 +2,9 @@
 
 # MAMZO
 
-Static malware triage for Windows executables and ZIP archives. Drop a file in, get its structure,
+Malware triage for Windows programs, Linux programs (ELF) and ZIP archives. Drop a file in, get its structure,
 imports, strings, indicators, disassembly, ATT&CK hints, a YARA rule and a report. Everything runs
-on your own computer. **Samples are only read as bytes and are never executed.**
+on your own computer. **Files are only read as bytes. A sample runs only when you start the sandbox, inside a Docker container with no network.**
 
 ## Download
 
@@ -23,7 +23,7 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 
 1. Open MAMZO. Drag a `.exe`, `.dll` or `.zip` onto the drop zone, or press **Choose file**.
 2. The file is copied to a private quarantine folder and analyzed. It opens in its own tab (one tab per file).
-3. Click through the tabs: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **Evidence**, **Report**.
+3. Click through the tabs: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **Behavior**, **Evidence**, **Report**.
 4. Use **Save…** on the YARA and Report tabs to export a rule, a Markdown report or the full JSON.
 5. **History** lists past analyses; **Remember analyses** switches that memory on or off.
 
@@ -42,6 +42,9 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 - **Report:** a Word (.docx) report, a Markdown report and the full JSON result.
 - **Several files at once:** choose or drop many files to get a results table (saved as CSV) and one tab per file.
 - **Inspect any file:** the button next to **Choose files** takes any file (a picture, a PDF, a document, an archive, a program). It names the real format from the first bytes, finds where that format ends, and looks for a program hidden inside or appended after it (a Windows program is recognised by its real headers, not by two letters). A program that is found is cut out in memory and scored with the same model; **Open full analysis** sends it to the normal tabs. Files up to 200 MB. It cannot see data hidden in pixels or sound (steganography) or programs that are compressed or encrypted inside the file, and Linux programs are found but not scored.
+- **Behavior (sandbox):** runs the sample in a throw-away Docker container without network, folders, privileges or a writable disk. A Windows program runs in an emulator (Speakeasy); a Linux program really runs under strace. The tab lists what the program did, ATT&CK techniques graded as *seen*, *can* or *hint*, addresses that are not written in the file, what to block and what to watch, and one time line. Needs Docker Desktop. It never starts by itself, an AI assistant cannot start it, and it does not change the verdict light.
+- **Code map:** where interesting functions are called, which functions to read first, decode loops and text built in memory (x86 and x64).
+- **YARA scan** with your own rule file or ten built-in rules, **comparison with a trusted original** for supply-chain cases, and **all indicators as CSV**.
 - **Evidence:** add what was recorded while the sample ran in an isolated VM: a packet capture (`.pcap`, `.pcapng`), a Procmon CSV, a process dump (`.dmp`) or MalConfScan text. MAMZO pairs HTTP requests with their answers, lists what one process did, finds URLs, programs and a chosen text in memory with their addresses, and shows which values appear in more than one source. Every finding keeps its frame, record, address or line number. MAMZO only reads the recording, keeps the findings and not the file, and the verdict light does not change. Also `python -m app.cli evidence FILES --sample SAMPLE`.
 - **Verdict light:** a red, amber or green light with a percentage, at the top of the Overview and at the bottom of every report (Word, Markdown, JSON). Red from 90%, amber from 50%, green below 50%, grey when there is no model score. The percentage is the model score, not a probability; green means no strong sign, not safe.
 - **In plain words:** every report explains the verdict in simple English and Arabic, built only from what the analysis found ("it can inject code", never "it injected code"), with what to do next.
@@ -85,7 +88,7 @@ analyze a sample for you and read the results, instead of you copying text into 
 ## What it does not do
 
 It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; ZIP files and larger files get no verdict. Measured by the author: 222 clean Windows files from Python packages, none reached 0.90 and 2 reached 0.50; 258 malware files from the course set, 211 reached 0.90; 46 more clean files from real tools, 1 reached 0.90 (WinSW, a false positive). The 211 of 258 is 82% of that malware set; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. The sets are small, were not checked for duplicates between them beyond SHA-256, and do not cover packed, .NET or commercial software. The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
-It does not run samples, so it cannot see runtime behavior (use an isolated VM for that). A packed or
+The sandbox has no internet and a program can notice it, so use an isolated VM for a full picture. A packed or
 encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 
 ## Your data

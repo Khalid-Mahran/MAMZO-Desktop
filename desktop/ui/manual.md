@@ -1,6 +1,6 @@
 # MAMZO User Manual
 
-MAMZO (Multi-Artifact Malware Zone Observer) is a static malware triage tool for Windows executables (.exe, .dll) and ZIP archives. It reads a file as bytes and shows its structure, imports, strings, indicators, disassembly, ATT&CK hints, a YARA draft and a report. Everything runs on your own computer. **A sample is never executed.**
+MAMZO (Multi-Artifact Malware Zone Observer) is a malware triage tool for Windows programs (.exe, .dll), Linux programs (ELF) and ZIP archives. It reads a file as bytes and shows its structure, imports, strings, indicators, disassembly, ATT&CK hints, a YARA draft and a report. Everything runs on your own computer. **A sample runs only when you start the sandbox in the Behavior tab.**
 
 It gives evidence and, when the ML model is available, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. Without the model there is no verdict, only rule results. The verdict is not a probability and not proof; the rules and indicators are for you to check.
 
@@ -50,27 +50,37 @@ Name, type, size, MD5, SHA-1, SHA-256, entropy of the whole file and packing hin
 The Overview also shows the raw model estimate (0 to 1) in its own block, separately and never merged into the rules (see section 6).
 
 ### Structure
+For a Linux program (ELF): header, loaded parts, sections, libraries, and odd things such as a removed section table.
+
 PE header (32 or 64 bit, machine, subsystem, entry point), sections with size, entropy and flags, overlay, resources with entropy and the digital signature. The signature is checked offline: MAMZO shows who signed and whether the signature fits this exact file, but it does not check the signer against a trust store. The compile timestamp is controlled by the author, so treat it as information only. For .NET files the CLR header and metadata streams are listed.
 
 ### Imports
 The DLLs and functions the file imports, plus a watch-list of suspicious APIs grouped by capability. Few imports can mean a packed file. API names suggest a capability, they do not prove it ran.
 
 ### Strings and IOCs
+**Save all indicators (CSV)** writes every address, hash, name and path, with where it was found and whether it is written in the file.
+
 URLs, IP addresses, emails, registry keys, file paths and other indicators found inside the file, then all ASCII and UTF-16 strings. Addresses that are never real hosts (0.0.0.0, netmasks) are left out. Extra lists appear when found: chat webhook endpoints (the secret part is always redacted and replaced by a short hash tag), gateway-style URLs, browser data paths and family markers (for example a ransom note text). A string is an indicator, not proof that the program uses it.
 
 ### Graph
 A map of how files, URLs and IPs in an archive relate. Blue line: found inside. Green: loaded by. Dashed violet: a URL or IP string found in the file (not proof that it ever connects). Click a node for its details. A single .exe gives one node; the graph gets interesting for ZIP files and for files with many URLs. A thick ring means a VirusTotal or Hybrid Analysis result for a file you checked (red flagged, orange suspicious, green nothing flagged).
 
 ### Disassembly
+**Code map** reads all executable code (x86 and x64) and lists where interesting functions are called, which functions to read first, loops that may decode data, and text that is built piece by piece in memory. A hit is a place to open in Ghidra or IDA, not a proof. Compressed parts are left out.
+
 An x86 or x64 listing from the entry point, with a note when a call goes to an import. It is not a decompiler and the listing is truncated for large files.
 
 ### Similar and History
+**Compare with a trusted original** is for a known installer or library that may have been altered. Choose the same version from the maker's own site; MAMZO lists the changed sections, functions, resources, entry point and signature.
+
 Similar compares a new file only with analyses saved on this computer. A match is a lead, not proof of the same attack. History lists past analyses; Open brings one back. Remember analyses switches saving on or off, and Forget memory clears it.
 
 ### ATT&CK
 MITRE ATT&CK techniques suggested by the rules and the evidence. These are hints, not evidence: 47% of 222 clean Python-package files triggered a weak rule. Techniques from weak rules that are known to be noisy (injection, debugger checks, registry writes, downloads, process discovery, keylogging, services, packing, browser credentials, exfiltration over web services, run-key persistence) are left out.
 
 ### YARA
+**Scan this file with YARA rules** uses MAMZO's own ten rules or your own rule file. Rules marked `hint` also match some clean software. Below it is the draft rule made from this file.
+
 A draft YARA rule built from specific strings and imports of each PE file. It needs at least one specific string. Test it against clean files before using it. Save... exports it.
 
 ### VirusTotal and Hybrid Analysis
@@ -82,8 +92,29 @@ At the top of the Overview and at the bottom of the Report tab (and of every Wor
 ### In plain words
 Every report has a section that explains the verdict in simple English and Arabic: the model score, what the file can do according to its imported functions, whether it looks packed, whether it is signed, which web and IP addresses are in its text, and what to do next. Each sentence comes from a field of the analysis. It says what a file can do, never that it did it.
 
+### Behavior
+This tab answers "what does it do", and it is the only place in MAMZO that can start a sample.
+
+**Prepare once.** Install Docker Desktop and start it. In the tab press **Prepare the sandbox**. This downloads about 200 MB, one time. Later runs need no internet.
+
+**Run.** Press the run button and wait.
+
+- A Windows program is run by an emulator (Speakeasy): a simulated processor and a simulated Windows. .NET programs are not supported by it.
+- A Linux program (x86-64) really runs, and strace records its system calls. MAMZO also looks in its memory for addresses.
+
+Both happen in a Docker container that has no network, no folder of your computer, a read-only disk, no privileges, 1 GB of memory and one processor. It is deleted after the run. A container shares the kernel of the machine it is on. Docker Desktop on macOS and Windows puts it in its own virtual machine. On a Linux computer it does not, so MAMZO asks you to confirm that the computer is an isolated VM with a snapshot.
+
+**Read the result.**
+
+- Every ATT&CK technique has a level. **seen**: a recording shows it. **can**: the program has the functions for it. **hint**: only text or a code pattern points to it.
+- **Not written in the file** lists addresses that the program used or decoded in memory and that a scan of the file would miss.
+- **Do now** and **Watch for** say how to react. They come only from techniques that were found.
+- **Time line** joins captures, traces and Linux runs in UTC order.
+
+A program can notice a sandbox and stay quiet, and the emulator does not know every Windows call. An empty result does not mean the file is safe. The verdict light never changes because of this tab.
+
 ### Evidence
-Use this tab when the sample was run in an isolated VM and something was recorded there. MAMZO reads the recording. It does not run the sample, it keeps only the findings, and the verdict light does not change.
+Use this tab when the sample was run in an isolated VM and something was recorded there. MAMZO reads the recording, keeps only the findings, and the verdict light does not change.
 
 | File | Where it comes from | What you get |
 |---|---|---|
@@ -91,6 +122,8 @@ Use this tab when the sample was run in an isolated VM and something was recorde
 | `.csv` | Procmon: File, Save, format CSV | files, registry, processes and network events of one process, each with its record number; writes to places that start programs |
 | `.dmp` | `procdump -ma PID`, or Task Manager | PID, modules, URLs and IP-like values with their memory address, program images that are not in the module list, and a text you ask for |
 | `.txt` | MalConfScan output that somebody published | process, PID, malware name, address and size, copied exactly with their line numbers |
+| any text | `strace -f -ttt -o file ./sample` in a Linux VM | the same event list as the sandbox gives |
+| `.json` | a Speakeasy report made elsewhere | the same event list as the sandbox gives |
 
 1. Fill the boxes first. **Process name** or **PID** selects the program in the trace. **Date** and **UTC offset** turn Procmon's clock times into UTC. **Text to find** is searched in the dump.
 2. Press **Add evidence file**. To read a file again with other values, add it again.
@@ -237,7 +270,7 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 | Windows | %APPDATA%\MAMZO |
 | Linux | ~/.local/share/MAMZO |
 
-- Samples are never executed.
+- Files are only read as bytes. A sample runs only when you press the run button in the **Behavior** tab, and only inside the Docker container.
 - No network use unless you add a lookup key; lookups send only the SHA-256 hash.
 - Quarantined samples, history and keys stay in the folder above.
 - The local API listens on 127.0.0.1 only, on a random port, and needs a per-session token.
@@ -261,7 +294,7 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 
 - It does not find data hidden inside pixels or sound, or programs that are compressed or encrypted inside a file. It does not score Linux programs.
 
-- It does not run samples, so it cannot see runtime behavior by itself. Run the sample in an isolated VM, record it there, and add the recording in the **Evidence** tab.
+- The sandbox has no internet and is easy to notice, so it can miss behavior. For a full picture, run the sample in an isolated VM with a snapshot, record it there, and add the recording in the **Evidence** tab.
 - A packed or encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 - The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
 - The generated YARA rules are drafts and are not validated.

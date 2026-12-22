@@ -1,0 +1,149 @@
+"""Starts the sandbox: one throw-away Docker container for one sample. The application itself never starts a sample.
+
+What the container gets: the bytes of the sample on standard input. What it does not get: a network card, a folder of this computer,
+a writable disk (only a small memory disk), any privilege, root, or more than 1 GB of memory and one processor.
+
+A Linux sample really runs in the container. A container shares the kernel of the machine it is on. Docker Desktop on macOS and
+Windows puts it in a virtual machine of its own. On a Linux computer there is no such wall, so MAMZO asks for a confirmation that
+the computer is an isolated VM.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MAX_SAMPLE = 100 * 1024 * 1024
+MAX_OUTPUT = 80 * 1024 * 1024
+_one = threading.Lock()  # one sample at a time
+_build = {"state": "idle", "log": ""}
+_ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SystemRoot", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ProgramData", "ProgramFiles", "TEMP", "TMP", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
+
+
+class SandboxError(Exception):
+    """Safe to show."""
+
+
+def image() -> str:
+    """The tag holds a hash of the recipe, so an old box is never used with a new MAMZO."""
+    h = hashlib.sha256()
+    for n in ("Dockerfile", "guest.py"):
+        h.update((HERE / n).read_bytes().replace(b"\r\n", b"\n"))
+    return "mamzo-sandbox:" + h.hexdigest()[:12]
+
+
+def docker() -> str | None:
+    found = shutil.which("docker")
+    if found:
+        return found
+    for p in ("/usr/local/bin/docker", "/opt/homebrew/bin/docker", str(Path.home() / ".docker/bin/docker"), "/Applications/Docker.app/Contents/Resources/bin/docker",
+              r"C:\Program Files\Docker\Docker\resources\bin\docker.exe"):  # an app started from the Dock or Explorer has a short PATH
+        if Path(p).is_file():
+            return p
+    return None
+
+
+def _env() -> dict:
+    env = {k: os.environ[k] for k in _ENV if k in os.environ}
+    exe = docker()
+    if exe:  # helpers such as docker-credential-desktop sit next to it
+        env["PATH"] = str(Path(exe).parent) + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def _call(args: list, timeout: float, data: bytes | None = None):
+    exe = docker()
+    if not exe:
+        raise SandboxError("Docker is not installed. Install Docker Desktop, start it, and try again.")
+    return subprocess.run([exe, *args], input=data, stdin=subprocess.DEVNULL if data is None else None, capture_output=True, timeout=timeout, env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def status() -> dict:
+    out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": sys.platform in ("darwin", "win32"), "build": _build["state"], "log": _build["log"][-1500:]}
+    if not out["docker"]:
+        return {**out, "message": "Docker is not installed."}
+    try:
+        r = _call(["version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"], 15)
+        if r.returncode or b"/" not in r.stdout:
+            return {**out, "message": "Docker is installed but not running. Start Docker Desktop."}
+        out["running"] = True
+        out["platform"] = r.stdout.decode("utf-8", "replace").strip()
+        if not out["platform"].startswith("linux/"):
+            return {**out, "message": "Docker is set to Windows containers. Switch it to Linux containers."}
+        out["ready"] = _call(["image", "inspect", "--format", "{{.Id}}", image()], 15).returncode == 0
+    except (subprocess.TimeoutExpired, OSError, SandboxError):
+        return {**out, "message": "Docker did not answer."}
+    return {**out, "message": "Ready." if out["ready"] else "The sandbox is not prepared yet."}
+
+
+def prepare() -> dict:
+    """Build the image in the background. This is the only step that uses the internet."""
+    if _build["state"] == "running":
+        return status()
+    _build.update(state="running", log="")
+
+    def work():
+        try:
+            args = ["build", "--platform", "linux/amd64", "-t", image()]
+            if os.environ.get("MAMZO_SANDBOX_BASE"):
+                args += ["--build-arg", "BASE=" + os.environ["MAMZO_SANDBOX_BASE"]]
+            r = _call([*args, str(HERE)], 1800)
+            _build.update(state="idle" if r.returncode == 0 else "failed", log=(r.stdout + r.stderr).decode("utf-8", "replace")[-4000:])
+        except subprocess.TimeoutExpired:
+            _build.update(state="failed", log="Building took longer than 30 minutes.")
+        except Exception as e:  # noqa: BLE001
+            _build.update(state="failed", log=str(e)[:500])
+
+    threading.Thread(target=work, daemon=True, name="mamzo-sandbox-build").start()
+    return status()
+
+
+def command(name: str) -> list:
+    return ["run", "--rm", "-i", "--name", name, "--pull", "never", "--platform", "linux/amd64", "--network", "none", "--read-only", "--tmpfs", "/work:rw,exec,nosuid,nodev,size=192m,mode=1777",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "128", "--memory", "1g",
+            "--memory-swap", "1g", "--cpus", "1", "--ipc", "private", "--hostname", "desktop", "--log-driver", "none", "--ulimit", "core=0", "--ulimit", "nofile=1024", image()]
+
+
+def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = False) -> dict:
+    """The guest's answer. Raises SandboxError with a message for the user."""
+    if len(data) > MAX_SAMPLE:
+        raise SandboxError("The sandbox takes files up to 100 MB.")
+    st = status()
+    if not st["ready"]:
+        raise SandboxError(st["message"])
+    if mode == "trace" and not st["own_vm"] and not isolated_vm:
+        raise SandboxError("On a Linux computer the container shares the kernel of this machine. Confirm that this computer is an isolated VM with a snapshot first.")
+    if not _one.acquire(blocking=False):
+        raise SandboxError("Another sample is in the sandbox. Wait until it ends.")
+    box = "mamzo-" + uuid.uuid4().hex[:16]
+    try:
+        head = json.dumps({"mode": mode, "name": name, "seconds": seconds}).encode() + b"\n"
+        try:
+            r = _call(command(box), seconds + 45, head + bytes(data))
+        except subprocess.TimeoutExpired:
+            raise SandboxError("The sandbox did not end in time and was stopped.")
+        finally:
+            try:
+                _call(["rm", "-f", box], 20)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        if len(r.stdout) > MAX_OUTPUT:
+            raise SandboxError("The sandbox returned too much data.")
+        try:
+            out = json.loads(r.stdout)
+        except ValueError:
+            raise SandboxError("The sample ended the sandbox before it could report (it may have used too much memory)." if r.returncode in (137, 139, -9) or not r.stdout
+                               else "The answer of the sandbox could not be read.")
+        if not isinstance(out, dict):
+            raise SandboxError("The answer of the sandbox could not be read.")
+        if out.get("error"):
+            raise SandboxError("Sandbox: " + str(out["error"])[:300])
+        return out
+    finally:
+        _one.release()
