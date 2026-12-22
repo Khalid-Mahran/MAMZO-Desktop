@@ -180,6 +180,10 @@ def _predict(path: Path, data: bytes) -> float:
         err = r.stderr[-4000:].decode("utf-8", "replace")
         if "ModuleNotFoundError" in err:
             raise PackageMissing(err.rsplit("No module named", 1)[-1].strip().strip("'\"")[:40] or "thrember or lightgbm")
+        import logging
+
+        last = err.strip().splitlines()[-2:] or ["no message"]
+        logging.getLogger("mamzo.model").error("the scoring process ended with %s: %s", r.returncode, " | ".join(last)[:300])
         raise RuntimeError("scoring process failed")
     try:
         raw_p = json.loads(r.stdout[-4000:].decode("utf-8", "replace").strip().splitlines()[-1])["p"]
