@@ -61,9 +61,9 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .nodepanel h4{margin:14px 0 6px;font-size:13px;color:var(--muted,#8a96ad);text-transform:uppercase;letter-spacing:.05em}
 .nodepanel pre.code{white-space:pre;overflow:auto;font-size:12px}
 .lvl{padding:6px 10px;border-radius:8px;margin:8px 0;font-size:13px}
-.lvl.high{background:#ff547022;border:1px solid #ff5470}
-.lvl.medium{background:#ff9a3c22;border:1px solid #ff9a3c}
-.lvl.low{background:#4cd7a022;border:1px solid #4cd7a0}
+.lvl.high{background:#ff6fb522;border:1px solid #ff6fb5}
+.lvl.medium{background:#e6c35c22;border:1px solid #e6c35c}
+.lvl.low{background:#3b9cff22;border:1px solid #3b9cff}
 @media (max-width:1000px){.graphwrap.with{grid-template-columns:1fr}.nodepanel{position:static}}
 
 .nodepanel table{font-size:12px}
@@ -106,3 +106,7 @@ button:disabled{opacity:.5;cursor:default}
 
 h3,.kv>div{overflow-wrap:anywhere;min-width:0}
 #batch td{word-break:normal;overflow-wrap:anywhere}#batch td:nth-child(n+2),#batch th{white-space:nowrap}
+
+h3.asis{text-transform:none;letter-spacing:0}
+h1{margin:0;font:inherit}#batch h2{font-size:16px;margin:0 0 10px}
+:focus-visible{outline:2px solid #ffffff;outline-offset:2px}

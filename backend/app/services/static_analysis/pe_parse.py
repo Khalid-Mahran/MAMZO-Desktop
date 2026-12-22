@@ -9,7 +9,7 @@ import pefile
 
 from app.services.static_analysis.entropy import shannon_range
 
-MACHINES = {0x14C: "x86 (i386)", 0x8664: "AMD64", 0x1C0: "ARM", 0xAA64: "ARM64"}
+MACHINES = {0x14C: "x86 (i386)", 0x1C4: "ARM (Thumb-2)", 0x8664: "AMD64", 0x1C0: "ARM", 0xAA64: "ARM64"}
 SUBSYSTEMS = {1: "native", 2: "windows_gui", 3: "windows_cui"}
 SCN_EXEC = 0x20000000
 SCN_WRITE = 0x80000000
@@ -248,7 +248,8 @@ def list_resources(pe: pefile.PE) -> dict:
                     if 0 < size <= MAX_RESOURCE_ENTROPY_BYTES:
                         blob = pe.get_data(rva, size)
                         entry["entropy"] = shannon_range(blob)
-                        entry["embedded_pe"] = blob[:2] == b"MZ"
+                        at = int.from_bytes(blob[60:64], "little")
+                        entry["embedded_pe"] = blob[:2] == b"MZ" and blob[at:at + 4] == b"PE\0\0"  # two letters alone can be any text
                 except Exception:
                     pass
                 out.append(entry)

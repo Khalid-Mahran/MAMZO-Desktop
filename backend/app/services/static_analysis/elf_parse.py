@@ -221,7 +221,7 @@ def describe(data) -> dict:
     return {
         "bits": elf["bits"], "machine": MACHINES.get(elf["machine"], f"machine {elf['machine']}"), "byte_order": "little" if elf["e"] == "<" else "big", "type": TYPES.get(elf["type"], str(elf["type"])),
         "entry_point": hex(elf["entry"]), "interpreter": bytes(data[interp["offset"]:interp["offset"] + min(interp["file_size"], 200)]).split(b"\0")[0].decode("latin-1") if interp else None,
-        "linked": "not linked yet (object file)" if elf["type"] == 1 else "static (brings its own libraries)" if static else "dynamic", "stripped": stripped, "libraries": sym["needed"], "soname": sym["soname"], "runpath": sym["runpath"],
+        "linked": "not linked yet (object file)" if elf["type"] == 1 else "static (needs no shared libraries)" if static else "dynamic", "stripped": stripped, "libraries": sym["needed"], "soname": sym["soname"], "runpath": sym["runpath"],
         "sections": secs, "segments": segs, "anomalies": odd,
     }
 

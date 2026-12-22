@@ -94,7 +94,7 @@ def event_techniques(e: dict) -> list:
     elif cat == "persist":
         out.append({"write a scheduled-job line": "T1053.003", "install a service": "T1543.003"}.get(act))
     elif cat == "file":
-        if act in ("write", "create", "create or open for writing", "copy", "rename", "try to write"):
+        if act in ("write", "create", "create or open for writing", "copy", "rename", "create a link", "try to write"):
             to = re.sub(r"^to ", "", e.get("detail") or "") if act == "rename" else tgt
             out.append(autostart_id(to))
         if act == "make executable":
@@ -246,7 +246,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
         elif k == "pcap":
             for r in f["http"]:
                 if r["request_utc"]:
-                    line.append({"time": r["request_utc"], "source": tag, "what": r["method"], "target": r["url"] + (f" -> {r['status']}" if r["status"] else " (no answer)"), "ref": f"frame {r['request_frame']}", "times": 1})
+                    line.append({"time": r["request_utc"], "source": tag, "what": r["method"], "target": r["url"] + (f" -> {r['status']}" if r["status"] else " (answer not in the capture)" if r.get("answer") == "unknown" else " (no answer)"), "ref": f"frame {r['request_frame']}", "times": 1})
             for r in f["dns"]:
                 if r["time_utc"]:
                     line.append({"time": r["time_utc"], "source": tag, "what": "DNS lookup", "target": r["name"], "ref": f"frame {r['first_frame']}", "times": 1})
@@ -327,7 +327,7 @@ def ioc_rows(st: dict, items: list) -> list:
             for r in f["conversations"]:
                 if pcap.to_everybody(r["server"]):
                     continue  # local announcements of the machine: nothing to block
-                put("ip", r["server"], f"{tag}: {r.get('proto', 'TCP')} port {r['port']}" + ("" if r.get("answered", True) else ", no answer"), "")
+                put("ip", r["server"], f"{tag}: {r.get('proto', 'TCP')} port {r['port']}" + ("" if r.get("answered", True) else ", refused" if r.get("refused") else ", no answer"), "")
         elif k == "trace":
             for r in f["remote_endpoints"]:
                 put("endpoint", r["remote"], f"{tag}: record {r['first_record']}", "")

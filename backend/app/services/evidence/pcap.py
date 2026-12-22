@@ -36,8 +36,8 @@ def iso(t: float | None) -> str | None:
         return None
 
 
-def _frames(buf):
-    """Yields (frame number, time in seconds or None, link type, bytes)."""
+def _frames(buf, state):
+    """Yields (frame number, time in seconds or None, link type, bytes). `state["cut"]` tells that the file ends inside a record."""
     n = 0
     if buf[:4] in _PCAP:
         e, unit = _PCAP[bytes(buf[:4])]
@@ -49,10 +49,12 @@ def _frames(buf):
             sec, frac, cap, _ = struct.unpack_from(e + "IIII", buf, pos)
             pos += 16
             if cap > 0x4000000 or pos + cap > len(buf):
-                return  # cut short
+                state["cut"] = True
+                return
             n += 1
             yield n, sec + frac / unit, link, buf[pos:pos + cap]
             pos += cap
+        state["cut"] = pos < len(buf)
         return
     pos, e, ifs = 0, "<", []
     while pos + 12 <= len(buf):
@@ -61,6 +63,7 @@ def _frames(buf):
             ifs = []
         kind, size = struct.unpack_from(e + "II", buf, pos)
         if size < 12 or size % 4 or pos + size > len(buf):
+            state["cut"] = True
             return
         body = pos + 8
         end = pos + size - 4
@@ -90,6 +93,18 @@ def _frames(buf):
                 full = struct.unpack_from(e + "I", buf, body)[0]
                 yield n, None, ifs[0][0], buf[body + 4:min(end, body + 4 + full)]
         pos += size
+    state["cut"] = pos < len(buf)
+
+
+def _ppp(d: bytes):
+    if d[:2] == b"\xff\x03":
+        d = d[2:]
+    if d[:1] in (b"\x21", b"\x57"):
+        return d[1:]
+    return d[2:] if d[:2] in (b"\x00\x21", b"\x00\x57") else None
+
+
+_LINKS = {0, 1, 9, 12, 14, 50, 101, 108, 113, 228, 229, 276}
 
 
 def _ip(link: int, d: bytes):
@@ -100,7 +115,11 @@ def _ip(link: int, d: bytes):
         t, p = int.from_bytes(d[12:14], "big"), 14
         while t in (0x8100, 0x88A8, 0x9100) and len(d) >= p + 4:
             t, p = int.from_bytes(d[p + 2:p + 4], "big"), p + 4
+        if t == 0x8864 and len(d) >= p + 8:  # PPPoE
+            return _ppp(d[p + 6:])
         return d[p:] if t in (0x0800, 0x86DD) else None
+    if link in (9, 50):
+        return _ppp(d)
     if link in (0, 108):
         return d[4:]
     if link == 113:
@@ -137,10 +156,10 @@ def _transport(p: bytes):
 
 class _Side:
     """One direction of a TCP connection: segments by sequence number."""
-    __slots__ = ("base", "segs", "size", "cut")
+    __slots__ = ("base", "segs", "size", "cut", "fin")
 
     def __init__(self):
-        self.base, self.segs, self.size, self.cut = None, [], 0, False
+        self.base, self.segs, self.size, self.cut, self.fin = None, [], 0, False, False
 
     def join(self):
         """Bytes in order plus [(offset, frame, time)]. Stops at the first hole (a lost packet)."""
@@ -181,7 +200,7 @@ def _headers(data: bytes, pos: int):
 
 
 def _body_end(data: bytes, pos: int, h: dict, to_close: bool):
-    """(end of body, body size or None when it is not fully in the capture)."""
+    """(end of body, body size or None when it is not fully in the capture). The end is past the data when the rest is missing."""
     if b"chunked" in h.get(b"transfer-encoding", b"").lower():
         size = 0
         while True:
@@ -204,12 +223,12 @@ def _body_end(data: bytes, pos: int, h: dict, to_close: bool):
             size += n
             pos += n
             if pos > len(data):
-                return len(data), None
+                return pos, None
             pos += 2 if data[pos:pos + 2] == b"\r\n" else 1
     cl = h.get(b"content-length")
     if cl is not None and cl.isdigit() and len(cl) < 13:
         n = int(cl)
-        return (pos + n, n) if pos + n <= len(data) else (len(data), None)
+        return pos + n, n if pos + n <= len(data) else None
     return (len(data), len(data) - pos) if to_close else (pos, 0)
 
 
@@ -237,22 +256,24 @@ def _requests(side, server, room: int):
         h, body = _headers(data, m.end())
         if h is None:
             break
-        end, size = _body_end(data, body, h, False)
+        tunnel = m.group(1) == b"CONNECT"
+        end, size = (body, 0) if tunnel else _body_end(data, body, h, False)
         f, t = _at(marks, pos)
-        lf, _ = _at(marks, max(pos, end - 1))
+        lf, lt = _at(marks, max(pos, min(end, len(data)) - 1))
         host = h.get(b"host", b"")
-        out.append({"method": m.group(1).decode(), "url": _url(host, m.group(2), server) if m.group(1) != b"CONNECT" else _text(m.group(2), 300), "host": _text(host, 200),
-                    "user_agent": _text(h.get(b"user-agent", b""), 200), "body_bytes": size, "frame": f, "last_frame": lf, "t": t})
+        out.append({"method": m.group(1).decode(), "url": _url(host, m.group(2), server) if not tunnel else _text(m.group(2), 300), "host": _text(host, 200),
+                    "user_agent": _text(h.get(b"user-agent", b""), 200), "body_bytes": size, "frame": f, "last_frame": lf, "t": t, "tl": lt})
         pos = end
-        if m.group(1) == b"CONNECT":
+        if tunnel:
             break
     return out, gap
 
 
-def _responses(side, methods):
-    data, marks, _ = side.join()
-    pos, out = 0, []
-    while pos < len(data) and len(out) < len(methods):
+def _responses(side, requests):
+    """The answers in order, each as (number of its request, answer), and whether every byte of this direction is in the capture."""
+    data, marks, gap = side.join()
+    pos, out, k = 0, [], 0
+    while pos < len(data) and k < len(requests):
         m = _RESP.match(data, pos)
         if not m:
             break
@@ -263,20 +284,36 @@ def _responses(side, methods):
         if 100 <= code < 200 and code != 101:
             pos = body  # interim answer, the real one follows
             continue
-        head = methods[len(out)] == "HEAD"
-        end, size = (body, 0) if head or code in (101, 204, 304) else _body_end(data, body, h, True)
         f, t = _at(marks, pos)
-        lf, _ = _at(marks, max(pos, end - 1))
-        out.append({"status": code, "frame": f, "last_frame": lf, "t": t, "content_type": _text(h.get(b"content-type", b""), 100), "body_bytes": size})
+        if f is not None and f < requests[k]["frame"]:
+            method = "GET"  # it was sent before the first request in the capture: the answer to one that is not in it
+        else:
+            method = requests[k]["method"]
+        whole = method == "HEAD" or code in (101, 204, 304) or method == "CONNECT" and code < 300
+        closing = b"content-length" not in h and b"chunked" not in h.get(b"transfer-encoding", b"").lower()
+        end, size = (body, 0) if whole else _body_end(data, body, h, True)
+        if not whole and closing and (gap or not side.fin):
+            size = None  # the body ends when the connection closes, and that is not in the capture
+        lf, _ = _at(marks, max(pos, min(end, len(data)) - 1))
+        if f is None or f >= requests[k]["frame"]:
+            out.append((k, {"status": code, "frame": f, "last_frame": lf, "t": t, "content_type": _text(h.get(b"content-type", b""), 100), "body_bytes": size}))
+            k += 1
         pos = end
-        if code == 101:
+        if code == 101 or method == "CONNECT" and code < 300:
             break
-    return out
+    return dict(out), gap or pos != len(data) and k < len(requests)
 
 
 def _sni(data: bytes) -> str | None:
-    """Server name from a TLS ClientHello."""
+    """Server name from a TLS ClientHello, which may be split over several records."""
     try:
+        if data[0] == 22 and data[5] == 1:
+            need, joined, p = 9 + int.from_bytes(data[6:9], "big"), bytearray(data[:5]), 0
+            while p + 5 <= len(data) and data[p] == 22 and len(joined) < need:
+                n = int.from_bytes(data[p + 3:p + 5], "big")
+                joined += data[p + 5:p + 5 + n]
+                p += 5 + n
+            data = bytes(joined)
         if data[0] != 22 or data[5] != 1:
             return None
         p = 43
@@ -344,9 +381,18 @@ def _dns(d: bytes):
 def parse(buf, opts: dict) -> dict:
     streams, order, live, dns, udp = [], {}, {}, {}, {}
     frames = other = fragments = total = 0
+    state, unknown, dns_tcp = {"cut": False}, {}, []
+
+    def dns_seen(r, frame, t):
+        if len(dns) < MAX_NAMES or (r[1], r[2]) in dns:
+            e = dns.setdefault((r[1], r[2]), {"name": r[1], "type": r[2], "queries": 0, "first_frame": frame, "time_utc": iso(t), "answers": []})
+            e["queries"] += not r[0]
+            e["answers"] = sorted(set(e["answers"]) | set(r[3]))[:20]
+            return True
+        return False
     first = last = None
     notes = []
-    for frame, t, link, raw in _frames(buf):
+    for frame, t, link, raw in _frames(buf, state):
         if frame > MAX_FRAMES:
             notes.append(f"Only the first {MAX_FRAMES} frames were read.")
             break
@@ -360,6 +406,8 @@ def parse(buf, opts: dict) -> dict:
         tr = _transport(ip) if ip else None
         if tr is None:
             other += 1
+            if link not in _LINKS:
+                unknown[link] = unknown.get(link, 0) + 1
             continue
         proto, src, dst, seg = tr
         if proto == "fragment":
@@ -369,10 +417,7 @@ def parse(buf, opts: dict) -> dict:
             sp, dp = struct.unpack_from(">HH", seg)
             if 53 in (sp, dp):
                 r = _dns(bytes(seg[8:]))
-                if r and (len(dns) < MAX_NAMES or (r[1], r[2]) in dns):
-                    e = dns.setdefault((r[1], r[2]), {"name": r[1], "type": r[2], "queries": 0, "first_frame": frame, "time_utc": iso(t), "answers": []})
-                    e["queries"] += not r[0]
-                    e["answers"] = sorted(set(e["answers"]) | set(r[3]))[:20]
+                if r and dns_seen(r, frame, t):
                     continue
             a, b = (src, sp), (dst, dp)
             back = (b, a) in udp
@@ -406,7 +451,10 @@ def parse(buf, opts: dict) -> dict:
         s["t1"] = t
         if a == s["server"] and not flags & 4:
             s["up"] = True  # the server answered with something else than a refusal
+        elif a == s["server"]:
+            s["refused"] = True
         side = s["sides"][a]
+        side.fin |= bool(flags & 1)
         data = bytes(seg[hl:]) if 20 <= hl <= len(seg) else b""
         if side.base is None:
             side.base = (seq + 1) & 0xFFFFFFFF if syn else seq
@@ -432,7 +480,7 @@ def parse(buf, opts: dict) -> dict:
     if not frames:
         from app.services.evidence import EvidenceError
         raise EvidenceError("The capture holds no readable packets.")
-    http, tls, convs, holes = [], [], {}, 0
+    http, tls, convs, holes, lost = [], [], {}, 0, 0
     for s in streams:
         deadline.check()
         c, v = s["sides"][s["client"]], s["sides"][s["server"]]
@@ -445,22 +493,35 @@ def parse(buf, opts: dict) -> dict:
                 s["client"], s["server"] = s["server"], s["client"]
         if reqs:
             holes += gap
-            resps = _responses(v, [r["method"] for r in reqs])
+            resps, unsure = _responses(v, reqs)
             for i, r in enumerate(reqs):
-                a = resps[i] if i < len(resps) else None
+                a = resps.get(i)
+                lost += bool(unsure and not a)
                 http.append({"stream": s["id"], "client": _ep(s["client"]), "server": _ep(s["server"]), "method": r["method"], "host": r["host"], "url": r["url"],
                              "user_agent": r["user_agent"], "request_utc": iso(r["t"]), "request_frame": r["frame"], "request_last_frame": r["last_frame"], "request_body_bytes": r["body_bytes"],
                              "status": a and a["status"], "response_utc": a and iso(a["t"]), "response_frame": a and a["frame"], "response_last_frame": a and a["last_frame"],
-                             "response_type": a and a["content_type"], "response_body_bytes": a and a["body_bytes"],
+                             "response_type": a and a["content_type"], "response_body_bytes": a and a["body_bytes"], "answer": "yes" if a else "unknown" if unsure or not v.segs and v.base is None else "none",
                              "seconds": round(a["t"] - r["t"], 3) if a and a["t"] is not None and r["t"] is not None else None, "_t": r["t"] or 0})
+        elif 53 in (s["client"][1], s["server"][1]):  # DNS over TCP: every message has its length in front
+            for side in (c, v):
+                data, marks, _ = side.join()
+                p = 0
+                while p + 2 <= len(data):
+                    n = int.from_bytes(data[p:p + 2], "big")
+                    r = _dns(data[p + 2:p + 2 + n]) if p + 2 + n <= len(data) else None
+                    if not r:
+                        break
+                    dns_seen(r, *_at(marks, p))
+                    p += 2 + n
         else:
-            name = _sni(c.join()[0][:16384])
+            name = _sni(c.join()[0][:65536])
             if name:
                 tls.append({"stream": s["id"], "server": _ep(s["server"]), "server_name": name, "time_utc": iso(s["t0"]), "first_frame": s["frame"]})
         k = (s["client"][0], s["server"])
         e = convs.setdefault(k, {"client": k[0], "server": k[1][0], "port": k[1][1], "connections": 0, "packets": 0, "payload_bytes": 0, "_t": []})
         e["connections"] += 1
         e["answered"] = e.get("answered", False) or bool(s.get("up"))
+        e["refused"] = e.get("refused", False) or bool(s.get("refused"))
         e["packets"] += s["packets"]
         e["payload_bytes"] += s["bytes"]
         if s["t0"] is not None:
@@ -477,6 +538,18 @@ def parse(buf, opts: dict) -> dict:
     rows = sorted(convs.values(), key=lambda e: (-e["connections"], -e["payload_bytes"]))
     for e in rows:
         e["repeats"] = _repeat(sorted(e.pop("_t")))
+    by_ip = {}
+    for d in dns.values():
+        for a in d["answers"]:
+            by_ip.setdefault(a, d["name"])
+    for e in rows:
+        e["name"] = by_ip.get(e["server"])
+    if state["cut"]:
+        notes.append("The capture file is cut: it ends in the middle of a record. What came after that is missing.")
+    for k, n in sorted(unknown.items()):
+        notes.append(f"{n} packet(s) use a link type this reader does not know ({k}), so nothing was read from them.")
+    if lost:
+        notes.append(f"{lost} HTTP request(s) have no answer listed because packets are missing; that does not mean the server was silent.")
     if fragments:
         notes.append(f"{fragments} fragmented IP packets were not joined.")
     if holes:

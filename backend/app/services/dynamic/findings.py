@@ -144,8 +144,21 @@ def from_strace(text: str, guest: dict | None = None) -> dict:
     notes = []
     if g.get("stopped"):
         notes.append(f"The program was stopped: {g['stopped']}. It may do more later.")
-    if g.get("exit_code") in (-9, 137) and not g.get("stopped"):
-        notes.append("The program was killed by the sandbox, because it used too much memory or because it stopped the recorder itself. The list below ends there.")
+    code = g.get("exit_code")
+    if code in (-9, 137) and not g.get("stopped"):
+        notes.append("The program was killed: it used too much memory, it ended itself, or it stopped the recorder. The list below ends there.")
+    elif isinstance(code, int) and code < 0 and not g.get("stopped") and "killed by" not in str(p["ended"]):
+        notes.append("The recorder was stopped before the program ended. What the program did after that is missing.")
+    if p["blind"]:
+        notes.append(f"The program hid its memory from the recorder. In {p['blind']} call(s) the name or the address is missing.")
+    if g.get("fenced") is False:
+        notes.append("This computer could not switch on the filter that protects the recorder, so a program made to hide could hide actions from this list.")
+    if g.get("files_cut"):
+        notes.append("The list of files it left is not complete.")
+    if g.get("memory_cut"):
+        notes.append("The search of its memory was cut by the time limit.")
+    elif g and g.get("memory_looks") == 0:
+        notes.append("The program ended before its memory could be searched.")
     if p["truncated"]:
         notes.append("The list of events is cut; the counts are complete.")
     if not p["events"]:

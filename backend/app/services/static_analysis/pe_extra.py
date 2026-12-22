@@ -16,7 +16,7 @@ def _dotnet(pe, data) -> dict | None:
         cor = pe.get_data(ent.VirtualAddress, min(ent.Size, 72))
         cb, major, minor, md_rva, md_size, flags = struct.unpack_from("<IHHIII", cor, 0)
         info = {"runtime_version": f"{major}.{minor}", "il_only": bool(flags & 1), "strong_name_signed": bool(flags & 8),
-                "metadata_version": None, "streams": [], "note": "CLR header and metadata root only; managed code is not decompiled."}
+                "metadata_version": None, "streams": [], "note": "CLR header and metadata root only; managed code is not decompiled. The header version is 2.5 for every .NET since 2.0; the metadata version names the runtime."}
         md = pe.get_data(md_rva, min(md_size, 4096))
         if md[:4] != b"BSJB":
             info["note"] += " Metadata root not found."
@@ -74,7 +74,7 @@ def describe(pe, data) -> dict:
             else:
                 nm = sec.Name.rstrip(b"\x00").decode("latin-1")
                 first = pe.sections[0]
-                if sec is not first and nm.lower() not in (".text", "code", ".code"):
+                if sec is not first and nm.lower() not in (".text", "code", ".code", "init"):
                     an.append({"type": "entry_point_in_unusual_section", "detail": f"entry point is in {nm}, not the first or code section"})
         ts = pe.FILE_HEADER.TimeDateStamp
         repro = any(d.struct.Type == 16 for d in getattr(pe, "DIRECTORY_ENTRY_DEBUG", None) or []) or _repro(pe)

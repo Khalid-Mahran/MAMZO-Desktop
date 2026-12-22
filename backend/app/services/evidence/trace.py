@@ -112,7 +112,7 @@ def parse(buf, opts: dict) -> dict:
     tcol = next((c for c in ("time of day", "date & time", "relative time") if c in ix), None)
     procs, ops, groups, matched, total, bad = Counter(), Counter(), {g: [] for g in GROUPS}, 0, 0, 0
     counts, remotes, pids, persist = Counter(), {}, Counter(), []
-    lo = hi = prev = None
+    lo = hi = prev = day_text = None
     odd_words = 0
     days = 0
     try:
@@ -129,8 +129,14 @@ def parse(buf, opts: dict) -> dict:
             if ticks == -1:
                 ticks, odd_words = None, odd_words + 1
             if ticks is not None:
-                if prev is not None and prev - ticks > 12 * 3600 * 10**7:
-                    days += 1  # the recording ran past midnight
+                if tcol == "date & time":
+                    d = re.sub(r"[^\d./-]+", " ", _TIME.split(row[ix[tcol]][:60])[0]).strip()
+                    days += day_text is not None and d != day_text
+                    day_text = d
+                elif prev is not None and prev - ticks > 3600 * 10**7:
+                    days += 1  # events are in time order, so a jump back means that the recording ran past midnight
+                elif prev is not None and days and ticks - prev > 23 * 3600 * 10**7:
+                    days -= 1  # two events around midnight in the wrong order
                 prev = ticks
             if not (want or pid) or (want and name.lower() != want) or (pid and rpid != str(pid)):
                 continue
@@ -147,7 +153,8 @@ def parse(buf, opts: dict) -> dict:
                     when = d.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ticks % 10**7:07d}" + ("Z" if off is not None else "")
                 else:
                     s = ticks // 10**7
-                    when = f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}.{ticks % 10**7:07d}" + (f" (+{days} day)" if days else "")
+                    when = f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}.{ticks % 10**7:07d}" + (f" (+{days} day{'s' if days > 1 else ''})" if days and not day_text else "")
+                    when = f"{_clip(day_text, 30)} {when}" if day_text else when
                 lo, hi = lo or when, when
             g = _GROUP.get(op)
             if not g:
@@ -182,7 +189,7 @@ def parse(buf, opts: dict) -> dict:
     if any(counts[g] > MAX_ROWS for g in counts):
         notes.append(f"Each list shows the first {MAX_ROWS} events; the counts are complete.")
     if not base:
-        notes.append("Times are shown as recorded (the clock of the recording machine). Procmon does not store the date or time zone in this column.")
+        notes.append("Times are shown as recorded (the clock of the recording machine). " + ("Procmon does not store the time zone." if day_text else "Procmon does not store the date or time zone in this column."))
     elif off is None:
         notes.append("No time-zone offset was given, so times are the recording machine's local time.")
     folders = Counter(ntpath.dirname(e["path"]) for e in groups["file_writes"] if e["result"].upper() == "SUCCESS")

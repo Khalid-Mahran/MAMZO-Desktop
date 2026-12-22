@@ -7,7 +7,7 @@ import io
 import re
 
 from app.services.static_analysis import explain
-from app.services.static_analysis.sanitize import defang_text
+from app.services.static_analysis.sanitize import defang_text, visible
 from docx import Document
 from docx.shared import Pt, RGBColor
 
@@ -17,7 +17,7 @@ MAX_ROWS = 400
 
 
 def clean(v, limit: int = MAX_CELL, defang: bool = True) -> str:
-    text = _BAD.sub("�", "" if v is None else str(v))
+    text = _BAD.sub("�", visible("" if v is None else str(v)))
     text = defang_text(text) if defang else text
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
@@ -101,7 +101,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
         _kv(doc, [("Bits", struct.get("bits")), ("Machine", struct.get("machine")), ("DLL", struct.get("is_dll")),
                   ("Subsystem", struct.get("subsystem")), ("Entry point RVA", struct.get("entry_point_rva")),
                   ("Image base", struct.get("image_base")),
-                  ("Timestamp (UTC, attacker-controlled)", struct.get("timestamp_utc"))])
+                  ("Timestamp (UTC, attacker-controlled)", struct.get("timestamp_utc") or struct.get("timestamp_note"))])
         doc.add_heading("Sections", 2)
         _table(doc, ["Name", "Virtual size", "Raw size", "Entropy", "Flags"],
                [[s["name"], s["virtual_size"], s["raw_size"], s["entropy"],

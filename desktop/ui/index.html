@@ -10,12 +10,12 @@
 <body>
 <header>
   <img src="logo.png" alt="" class="logo">
-  <div class="brand"><b>MAMZO</b><span>Multi-Artifact Malware Zone Observer</span></div>
+  <h1 class="brand"><b>MAMZO</b><span>Multi-Artifact Malware Zone Observer</span></h1>
   <div class="safe">Files are only read. A sample runs only when you start the sandbox.</div>
   <div id="net" class="net" title="Only used for the optional VirusTotal lookup"><span class="dot"></span><span id="netlabel">checking…</span></div>
 </header>
 <main>
-  <section id="drop" class="drop" tabindex="0">
+  <section id="drop" class="drop" aria-label="Files to analyze">
     <div class="drop-title">Drop one or more files to analyze</div>
     <div class="drop-sub">Windows program (.exe, .dll), Linux program (ELF) or ZIP, up to 5 GB. Each file opens in its own tab; several files give a results table. Nested ZIPs are opened in memory only (members over 50 MB are skipped).</div>
     <button id="pick" type="button">Choose files</button>
@@ -25,7 +25,7 @@
     <div class="zpw"><label for="zippw">Password for an encrypted ZIP (optional)</label> <input id="zippw" class="secret" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. infected"></div>
   </section>
   <div class="bar">
-    <nav id="sessions"></nav>
+    <nav id="sessions" aria-label="Open files"></nav>
     <button id="hist" type="button" class="ghost">History</button>
     <label class="sw"><input id="mem" type="checkbox" checked> Compare with earlier files</label>
     <button id="forget" type="button" class="ghost" title="Removes every analysis with its sample from this computer">Delete history</button>
@@ -41,9 +41,9 @@
   <section id="history" hidden></section>
   <section id="batch" hidden></section>
   <section id="inspectview" class="manual" hidden></section>
-  <div id="status" class="status" hidden></div>
+  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
   <section id="result" hidden>
-    <nav id="tabs"></nav>
+    <nav id="tabs" aria-label="Parts of the result"></nav>
     <div id="panel"></div>
   </section>
 </main>

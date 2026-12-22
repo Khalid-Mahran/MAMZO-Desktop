@@ -62,7 +62,7 @@ def test_patterns_stay_fast_on_hostile_text():
 
 
 def test_signature_text_follows_the_check():
-    for state, word in (("valid_for_this_file", "fits this file"), ("file_modified_after_signing", "CHANGED"), ("signature_broken", "broken"), ("not_checked", "could not check")):
+    for state, word in (("valid_for_this_file", "fits this file"), ("file_modified_after_signing", "does NOT fit"), ("signature_broken", "broken"), ("not_checked", "could not check")):
         e = explain.explain({"detected_type": "pe", "structure": {"signature": {"present": True, "verification": {"integrity": state}}}})
         assert any(word in x for x in e["reasons_en"])
 

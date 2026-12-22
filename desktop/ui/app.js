@@ -2,23 +2,46 @@
 // All data from analyzed samples is hostile. Everything is inserted with textContent, never innerHTML.
 
 const $ = (id) => document.getElementById(id);
+// Names inside a sample can hold characters that turn the text around or start a new line. They are shown as codes, so they cannot fake a message or a file type.
+const ODD = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g;
+const code = (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0");
+const vis = (s) => String(s).replace(/\r\n/g, "\n").replace(ODD, code);
+const line = (s) => vis(s).replace(/[\n\t]/g, code);
+const RAW = new Map();  // shown name -> the real one, for requests to the server
+const LONG = new Set(["rule", "log", "output", "note", "text_block"]);  // texts of MAMZO itself or of a program, where lines are wanted
+function tame(o, key) {
+  if (typeof o === "string") {
+    if (LONG.has(key)) return o;
+    const v = line(o);
+    if (v !== o && RAW.size < 20000) RAW.set(v, o);
+    return v;
+  }
+  if (Array.isArray(o)) return o.map((x) => tame(x, key));
+  if (o && typeof o === "object") { const n = Object.create(null); for (const k of Object.keys(o)) n[k] = tame(o[k], k); return n; }
+  return o;
+}
+const json = async (r) => tame(await r.json());
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === "class") e.className = v;
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v);
+    else e.setAttribute(k, typeof v === "string" && k !== "value" ? vis(v) : v);
   }
-  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(vis(k)));
   return e;
 }
 function svg(tag, attrs, text) {
   const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
-  if (text != null) e.textContent = text;
+  if (text != null) e.textContent = vis(text);
   return e;
 }
-const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+const short = (s, n) => { const c = Array.from(s); return c.length > n ? c.slice(0, n - 1).join("") + "…" : s; };
+const mid = (s, n) => { const c = Array.from(line(s)); return c.length > n ? c.slice(0, n - 11).join("") + "…" + c.slice(-10).join("") : c.join(""); };  // the end of a name says what kind of file it is
+const cut = (all, n, what) => (all.length > n ? [h("div", { class: "note" }, `The first ${n} of ${all.length} ${what} are shown. Save JSON in the Report tab holds all of them.`)] : []);
+const retry = (act) => h("button", { class: "ghost", onclick: act }, "Try again");
+const NODEAD = "MAMZO does not answer. Is the program still open?";
 const fmtBytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB");
 
 let DISASM = Object.create(null), DIS_MEMBER = null, DATA = null, REPORT_MD = null, ACTIVE = "Overview";
@@ -29,12 +52,12 @@ function status(msg, err, seconds) {
   clearTimeout(FADE);
   if (seconds) FADE = setTimeout(() => status(""), seconds * 1000);
   s.hidden = !msg && !PREFIX;
-  s.textContent = PREFIX + (msg || "");
+  s.textContent = PREFIX + line(msg || "");
   s.className = "status" + (err ? " err" : "");
 }
 
 async function detail(res) {
-  try { return (await res.json()).detail || res.statusText; } catch { return res.statusText; }
+  try { return (await json(res)).detail || res.statusText; } catch { return res.statusText; }
 }
 
 const SESSIONS = [];
@@ -70,8 +93,8 @@ function closeSession(i) {
 function drawSessions() {
   const bar = $("sessions");
   bar.replaceChildren(...SESSIONS.map((t, i) => h("span", { class: "sess" + (i === CUR ? " on" : "") },
-    h("button", { onclick: () => show(i), title: t.DATA.triage.hashes.sha256 }, t.name),
-    h("button", { class: "x", "aria-label": "Close", onclick: () => closeSession(i) }, "×"))));
+    h("button", { onclick: () => show(i), title: `${t.full || t.name}\nSHA-256 ${t.DATA.triage.hashes.sha256}`, "aria-pressed": i === CUR ? "true" : "false" }, t.name),
+    h("button", { class: "x", "aria-label": `Close ${t.name}`, onclick: () => closeSession(i) }, "×"))));
 }
 
 function localTime(t) {
@@ -79,25 +102,28 @@ function localTime(t) {
   return isNaN(d) ? t : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
 }
 
-function upload(file, pwOverride) {
+const isZip = async (file) => { try { return (await file.slice(0, 2).text()) === "PK"; } catch { return true; } };
+
+async function upload(file, pwOverride) {
+  const zip = await isZip(file);  // a password typed for a ZIP stays in the box while other files are opened
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/files/upload");
     xhr.upload.onprogress = (e) => e.lengthComputable && status(`Uploading to quarantine… ${Math.round((100 * e.loaded) / e.total)}%`);
     xhr.onload = () => {
       let body = null;
-      try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      try { body = tame(JSON.parse(xhr.responseText)); } catch { /* not JSON */ }
       const msg = (body && body.detail) || `HTTP ${xhr.status}`;
       xhr.status === 201 ? resolve(body) : reject(new Error(msg + (xhr.status === 415 ? ". Use \"Inspect any file\" to look inside it." : "")));
     };
-    xhr.onerror = () => reject(new Error("Request failed"));
+    xhr.onerror = () => reject(new Error(NODEAD));
     const fd = new FormData();
     fd.append("file", file);
     if (pwOverride !== undefined) {
       if (pwOverride) fd.append("zip_password", pwOverride);
     } else {
       const pw = document.getElementById("zippw");
-      if (pw && pw.value) { fd.append("zip_password", pw.value); pw.value = ""; }  // sent once, kept in server memory only
+      if (pw && pw.value && zip) { fd.append("zip_password", pw.value); pw.value = ""; }  // sent once, kept in server memory only
     }
     xhr.send(fd);
   });
@@ -105,26 +131,36 @@ function upload(file, pwOverride) {
 
 async function openAnalysis(id, name, opts) {
   const { quiet = false, noShow = false } = opts || {};
+  const have = noShow ? -1 : SESSIONS.findIndex((t) => t.id === id);
+  if (have >= 0) { show(have); return have; }  // it is open already
   const fail = (msg) => { if (quiet) throw new Error(msg); status(msg, true); return null; };
   status("Running static analysis… (large files can take a minute)");
   // WebKit drops requests that stay open ~1 minute, so a big file needs retries.
   // The server keeps working and answers 409 until the result is ready.
   let r = null;
-  const until = Date.now() + 30 * 60 * 1000;
+  const until = Date.now() + 30 * 60 * 1000, at = CUR, tab = ACTIVE;
+  let dead = 0;
   while (Date.now() < until) {
-    try { r = await fetch(`/api/analysis/${id}/results`); } catch { r = null; }
+    const t0 = Date.now();
+    try { r = await fetch(`/api/analysis/${id}/results`); dead = 0; } catch { r = null; dead += Date.now() - t0 < 2000 ? 1 : 0; }
     if (r && r.status !== 409) break;
+    if (dead >= 5) return fail(NODEAD);  // refused at once, again and again: the program is gone, not busy
     await new Promise((ok) => setTimeout(ok, 3000));
   }
   if (!r) return fail("Analysis is taking too long or the connection was lost.");
   if (!r.ok) return fail(`Analysis failed: ${await detail(r)}`);
-  const data = await r.json();
-  const m = await fetch(`/api/reports/${id}?format=markdown`);
+  const data = await json(r);
+  const md = await reportText(id);
   snapshot();
-  SESSIONS.push({ name: (name || data.filename).slice(0, 28), id, DATA: data, REPORT_MD: m.ok ? await m.text() : "", ACTIVE: "Overview", DISASM: Object.create(null), DIS_MEMBER: null, SIM: null, COMPARE: null, VT: null, HA: null });
+  SESSIONS.push({ name: mid(name || data.filename, 32), full: line(name || data.filename), id, DATA: data, REPORT_MD: md, ACTIVE: "Overview", DISASM: Object.create(null), DIS_MEMBER: null, SIM: null, COMPARE: null, VT: null, HA: null });
   status("");
-  if (!noShow) show(SESSIONS.length - 1);
+  if (!noShow && CUR === at && ACTIVE === tab) show(SESSIONS.length - 1);
+  else { drawSessions(); if (!noShow) status(`${name || data.filename} is ready. Its tab is at the top.`, false, 8); }  // the user went somewhere else meanwhile
   return SESSIONS.length - 1;
+}
+
+async function reportText(id) {
+  try { const m = await fetch(`/api/reports/${id}?format=markdown`); return m.ok ? await m.text() : ""; } catch { return ""; }
 }
 
 async function analyze(file) {
@@ -133,7 +169,7 @@ async function analyze(file) {
     const meta = await upload(file);
     await openAnalysis(meta.analysis_id, file.name);
   } catch (e) {
-    status(`Upload refused: ${e.message}`, true);
+    status(e.message === NODEAD ? NODEAD : `Not analyzed: ${e.message}`, true);
   }
 }
 
@@ -144,12 +180,21 @@ const csvCell = (v) => {
   return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
 };
 
+let BATCH = null, ROWS = [];  // the files of the running batch; the rows of the last one
 async function analyzeMany(fileList) {
   const files = [...fileList].slice(0, BATCH_MAX);
   if (!files.length) return;
+  if (BATCH) {  // files that come while a batch runs join it
+    const room = [...fileList].slice(0, Math.max(0, BATCH_MAX - BATCH.length));
+    BATCH.push(...room);
+    BATCH.over = BATCH.over || room.length < fileList.length;
+    return;
+  }
   if (files.length === 1) return analyze(files[0]);
+  BATCH = files;
+  BATCH.over = files.length < fileList.length;
   const pw = $("zippw").value;
-  $("zippw").value = "";  // used for every ZIP of this batch, then forgotten
+  if ((await Promise.all(files.map(isZip))).some(Boolean)) $("zippw").value = "";  // used for every ZIP of this batch, then forgotten
   const rows = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -164,10 +209,11 @@ async function analyzeMany(fileList) {
     }
   }
   PREFIX = "";
-  status(files.length < fileList.length ? `Only the first ${BATCH_MAX} files were analyzed.` : "");
+  BATCH = null;
+  status(files.over ? `Only the first ${BATCH_MAX} files were analyzed.` : "");
   drawBatch(rows);
   const first = rows.find((r) => rowIdx(r) >= 0);
-  if (first) show(rowIdx(first));
+  if (first && CUR < 0) show(rowIdx(first));
 }
 
 const SIG_TEXT = {
@@ -182,7 +228,7 @@ const sigShort = (sg) => !sg ? "n/a" : !sg.present ? "none" : ({ valid_for_this_
 const rowIdx = (r) => (r.sid == null ? -1 : SESSIONS.findIndex((t) => t.id === r.sid));
 
 function batchRow(r) {
-  if (r.sid == null) return [r.name, "refused", "", "", "", "", "", "", "", r.err || "failed"];
+  if (r.sid == null) return [r.name, r.err === "deleted" ? "" : "refused", "", "", "", "", "", "", "", r.err || "failed"];
   const d = r.d, hits = d.risk.terms.heuristic_hits;
   const pk = [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
   const sg = d.structure && d.structure.signature;
@@ -196,12 +242,13 @@ function notRead(d) {
 
 function drawBatch(rows) {
   const box = $("batch");
+  ROWS = rows;
   const data = rows.map(batchRow);
   const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", "Model verdict", ""];
   const csv = [head.slice(0, 9).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
   const view = data.map((r, i) => r.map((c, j) => (j === 9 ? (rows[i].sid != null ? h("div", {}, c ? h("div", { class: "status err" }, c) : "", h("button", { class: "ghost", onclick: async () => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); toResult(); } }, "Open")) : c) : c)));
   box.hidden = false;
-  box.replaceChildren(h("h3", {}, `Batch results (${rows.length} files)`),
+  box.replaceChildren(h("h2", {}, `Batch results (${rows.length} files)`),
     h("div", { class: "row" }, saver("mamzo_batch.csv", "\ufeff" + csv),
       ...(rows.some((r) => r.sid != null) ? [h("button", { class: "ghost", onclick: () => saveDocx("/api/reports/experiment?ids=" + rows.filter((r) => r.sid != null).map((r) => r.sid).slice(0, 100).join(","),
         "mamzo_experiment.docx", "Building the experiment report…") }, "Experiment report (.docx)")] : []),
@@ -216,15 +263,24 @@ const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Di
 
 function render() {
   const nav = $("tabs");
-  nav.replaceChildren(...TABS.map((t) => h("button", { class: t === ACTIVE ? "on" : "", onclick: () => { ACTIVE = t; render(); } }, t)));
-  const p = $("panel");
+  const p = $("panel"), old = document.activeElement, inside = nav.contains(old) || p.contains(old);
+  // The page is built anew: the keyboard has to stay where it was.
+  const same = inside && ((e) => (old.dataset && old.dataset.f ? e.dataset.f === old.dataset.f : e.tagName === old.tagName && e.textContent === old.textContent && e.type === old.type));
+  const nth = inside && !old.dataset.f ? [...p.querySelectorAll(old.tagName)].filter(same).indexOf(old) : 0;
+  const mark = inside && old.tagName === "INPUT" && old.type === "text" ? [old.selectionStart, old.selectionEnd] : null;
+  nav.replaceChildren(...TABS.map((t) => h("button", { class: t === ACTIVE ? "on" : "", "data-f": "tab:" + t, "aria-current": t === ACTIVE ? "true" : "false", onclick: () => { ACTIVE = t; render(); } }, t)));
   p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Behavior, Evidence, Report }[ACTIVE]());
+  if (!p.querySelector(".unread")) p.prepend(...Unread());  // on every tab: a quiet page must not look like a clean file
+  if (inside) {
+    const now = [...nav.querySelectorAll("[data-f]"), ...p.querySelectorAll(old.dataset.f ? "[data-f]" : old.tagName)].filter(same)[Math.max(0, nth)];
+    if (now) { now.focus({ preventScroll: true }); if (mark) now.setSelectionRange(...mark); }
+  }
 }
 
 // A lookup counts only when every engine count is a real number (a missing field must not read as "nothing flagged").
 const vtOk = (s) => !!s && ["malicious", "suspicious", "harmless", "undetected"].every((k) => Number.isFinite(s[k]));
 function kv(pairs) {
-  return h("div", { class: "kv" }, pairs.flatMap(([k, v]) => [h("div", {}, k), h("div", { class: "mono" }, Array.isArray(v) ? (v.join(", ") || "none") : (v ?? "not determined"))]));
+  return h("div", { class: "kv" }, pairs.flatMap(([k, v]) => [h("div", {}, k), h("div", { class: "mono" }, Array.isArray(v) ? (v.join(", ") || "none") : v == null || v === "" || v === "null" ? "not known" : v)]));
 }
 function table(head, rows) {
   return h("table", {}, h("tr", {}, head.map((c) => h("th", {}, c))), rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))));
@@ -234,8 +290,8 @@ function Disassembly() {
   const root = DATA.detected_type === "pe" || DATA.detected_type === "elf";
   const members = (DATA.graph.nodes || []).filter((n) => (n.kind === "pe" || n.kind === "elf") && n.depth === 1 && n.label.includes("!"))
     .map((n) => n.label.slice(n.label.indexOf("!") + 1));
-  if (!root && !members.length) return [...Unread(), h("div", { class: "note" }, "No program to disassemble in this sample.")];
-  const picker = root ? [] : [h("div", { class: "note" }, "Choose a PE inside the archive:"),
+  if (!root && !members.length) return [...Unread(), h("div", { class: "note" }, (DATA.graph.nodes || []).some((n) => n.kind === "pe" || n.kind === "elf") ? "The programs are in an archive inside this archive. Click one in the Graph tab to see its first code, or take the inner archive out and open it as its own file." : "No program to disassemble in this sample.")];
+  const picker = root ? [] : [h("div", { class: "note" }, "Choose a program inside the archive:"),
     h("nav", { class: "tabs" }, members.map((m) => h("button", { class: m === DIS_MEMBER ? "on" : "", onclick: () => { DIS_MEMBER = m; render(); } }, m)))];
   if (!root && !DIS_MEMBER) return picker;
   const key = root ? "" : DIS_MEMBER;
@@ -243,13 +299,13 @@ function Disassembly() {
   if (d === undefined) {
     const store = DISASM;
     store[key] = null;
-    const q = root ? "" : `?member=${encodeURIComponent(DIS_MEMBER)}`;
+    const q = root ? "" : `?member=${encodeURIComponent(RAW.get(DIS_MEMBER) ?? DIS_MEMBER)}`;
     fetch(`/api/analysis/${SESSIONS[CUR].id}/disasm${q}`)
-      .then(async (r) => { store[key] = r.ok ? await r.json() : { error: await detail(r) }; if (ACTIVE === "Disassembly" && DISASM === store) render(); })
+      .then(async (r) => { store[key] = r.ok ? await json(r) : { error: await detail(r) }; if (ACTIVE === "Disassembly" && DISASM === store) render(); })
       .catch(() => { store[key] = { error: "Request failed" }; if (ACTIVE === "Disassembly" && DISASM === store) render(); });
   }
   if (!d) return [...picker, h("div", { class: "note" }, "Disassembling…")];
-  if (d.error) return [...picker, h("div", { class: "note" }, `Not available: ${d.error}`)];
+  if (d.error) return [...picker, h("div", { class: "note" }, `Not available: ${d.error}`), retry(() => { delete DISASM[key]; render(); })];
   if (!d.supported) return [...picker, h("div", { class: "note" }, d.reason)];
   return [...picker, ...(root ? CodeMap() : []), h("h3", {}, "Entry point"),
     h("div", { class: "note" }, `${d.arch}, entry RVA ${d.entry_rva}, image base ${d.image_base}. ${d.note}${d.truncated ? " Listing truncated." : ""}`),
@@ -267,22 +323,24 @@ function SimilarList() {
     SIM = false;
     const mine = SESSIONS[CUR];
     const done = (j) => { mine.SIM = j; if (SESSIONS[CUR] === mine) { SIM = j; if (ACTIVE === "Similar") render(); } };
-    fetch(`/api/analysis/${id}/similar`).then((r) => r.json()).then(done).catch(() => done({ available: false, matches: [], note: "Request failed" }));
+    fetch(`/api/analysis/${id}/similar`).then(async (r) => (r.ok ? json(r) : { available: false, failed: true, matches: [], note: await detail(r) })).then(done).catch(() => done({ available: false, failed: true, matches: [], note: "Request failed" }));
   }
   if (!SIM) return [h("div", { class: "note" }, "Checking history…")];
   if (SIM.disabled) return [h("div", { class: "note" }, "The comparison with earlier files is switched off. Turn on \"Compare with earlier files\" at the top.")];
-  if (!SIM.available) return [h("div", { class: "note" }, SIM.note)];
+  if (!SIM.available) return [h("div", { class: "note" }, SIM.note), ...(SIM.failed ? [retry(() => { SIM = null; render(); })] : [])];
   const out = [h("div", { class: "note" }, `${SIM.note} Compared with ${SIM.history_size} earlier analysis(es).`)];
   if (!SIM.matches.length) out.push(h("div", {}, "No earlier analysis shares anything we track with this one. This does not mean it is new to the world, only to this computer."));
-  SIM.matches.forEach((m) => out.push(h("h3", {}, `${m.filename || "unknown"} (${(m.analyzed_at || "").slice(0, 10)})`),
+  SIM.matches.forEach((m) => out.push(h("h3", { class: "asis" }, `${m.filename || "unknown"} (${(m.analyzed_at || "").slice(0, 10)})`),
     h("ul", {}, m.reasons.map((r) => h("li", {}, r.detail))),
     h("div", { class: "row" },
       h("button", { class: "ghost", onclick: async () => {
         const mine = SESSIONS[CUR];  // the tab that asked: the answer belongs to it even if the user has switched tabs since
         try {
+          const n = mine.CMPN = (mine.CMPN || 0) + 1;
           const r = await fetch(`/api/compare/${id}/${m.analysis_id}`);
+          if (n !== mine.CMPN) return;  // another comparison was asked for meanwhile
           if (!r.ok) return status(`Compare failed: ${await detail(r)}`, true);
-          mine.COMPARE = { with: m.filename, ...(await r.json()) };
+          mine.COMPARE = { with: m.filename, ...(await json(r)) };
           if (SESSIONS[CUR] === mine) { COMPARE = mine.COMPARE; render(); }
         } catch { status("Compare failed: request did not complete.", true); }
       } }, "Compare details"),
@@ -300,7 +358,7 @@ function PyiScripts(ct) {
   const rows = ((ct && ct.scripts) || []).filter((x) => x.type === "script" && !x.runtime_hook && (x.iocs.urls.length || x.iocs.ipv4.length));
   if (!rows.length) return [];
   return [h("h3", {}, "Indicators in the app's own scripts"),
-    table(["Script", "URLs", "IPv4"], rows.map((x) => [x.name, x.iocs.urls.slice(0, 5).join(", "), x.iocs.ipv4.slice(0, 5).join(", ")])),
+    table(["Script", "URLs", "IPv4"], rows.map((x) => [x.name, ...[x.iocs.urls, x.iocs.ipv4].map((a) => a.slice(0, 5).join(", ") + (a.length > 5 ? `, and ${a.length - 5} more in the list of indicators` : ""))])),
     h("div", { class: "note" }, "Read in memory only. Also added to the IOC list. The library archive is not merged (documentation URLs).")];
 }
 
@@ -348,7 +406,7 @@ function Unread() {
   if (count("aes_encryption_not_supported")) say.push(`${count("aes_encryption_not_supported")} file(s) use AES encryption, which is not supported, and were NOT checked.`);
   const rest = ((DATA.graph || {}).unread || 0) - ((DATA.graph || {}).unread_locked || 0) - count("aes_encryption_not_supported");
   if (rest > 0) say.push(`${rest} part(s) were skipped or cut. The Graph tab lists them.`);
-  return say.map((x) => h("div", { class: "status err" }, x));
+  return say.map((x) => h("div", { class: "status err unread" }, x));
 }
 
 function Overview() {
@@ -371,7 +429,7 @@ function Overview() {
     h("div", { class: "note" }, `Heuristic hits: ${DATA.risk.terms.heuristic_hits.strong} strong, ${DATA.risk.terms.heuristic_hits.weak} weak. Findings are indicators, not a verdict.`),
     ...MlBlock(),
     h("h3", {}, "Coverage"),
-    table(["Step", "Status"], Object.entries(DATA.coverage)),
+    table(["Step", "Status"], Object.entries(DATA.coverage).map(([k, v]) => [k.replace(/^\d+[a-z]?_/, "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()).replace(/\b(ioc|api|ml|shap|yara|mitre|upx)\b/gi, (w) => w.toUpperCase()).replace("Pyinstaller", "PyInstaller"), v])),
     h("h3", {}, "Limitations"),
     h("ul", {}, DATA.limitations.map((l) => h("li", {}, l))),
   ];
@@ -389,7 +447,7 @@ function PeExtra(x) {
   const dn = x.dotnet;
   return [h("h3", {}, "More PE facts"),
     kv([["Imphash", x.imphash || "none"], ["Rich header hash", x.rich_header || "none"], ["TLS callbacks", x.tls_callbacks == null ? "none" : String(x.tls_callbacks)],
-        [".NET", dn ? `yes, runtime ${dn.runtime_version || "?"}, metadata ${dn.metadata_version || "?"}` : "no"]]),
+        [".NET", dn ? `yes, CLR header ${dn.runtime_version || "?"}, metadata ${dn.metadata_version || "?"}` : "no"]]),
     ...(dn && dn.streams && dn.streams.length ? [table([".NET stream", "Size"], dn.streams.map((t) => [t.name, fmtBytes(t.size)])),
       ...(dn.unusual_streams && dn.unusual_streams.length ? [h("div", { class: "note" }, "Unusual streams: " + dn.unusual_streams.join(", "))] : []),
       h("div", { class: "note" }, dn.note)] : []),
@@ -401,7 +459,7 @@ function Structure() {
   const s = DATA.structure, a = DATA.archive;
   if (a) {
     return [h("h3", {}, "ZIP container"),
-      kv([["Entries", String(a.entry_count)], ["Uncompressed", fmtBytes(a.total_uncompressed_bytes || 0)], ["Compression ratio", String(a.compression_ratio)], ["Parse error", a.parse_error]]),
+      kv([["Entries", String(a.entry_count)], ["Uncompressed", fmtBytes(a.total_uncompressed_bytes || 0)], ["Compression ratio", String(a.compression_ratio)], ["Parse error", a.parse_error || "none"]]),
       h("h3", {}, "Indicators"), a.indicators.length ? table(["Type", "Detail"], a.indicators.map((i) => [i.type, i.detail])) : h("div", {}, "none"),
       h("h3", {}, "Members"), table(["Name", "Size", "Encrypted"], a.entries.map((e) => [e.name, fmtBytes(e.size), String(e.encrypted)]))];
   }
@@ -410,7 +468,7 @@ function Structure() {
   if (s.parse_error) return [h("div", { class: "status err" }, "PE parse error: " + s.parse_error)];
   return [h("h3", {}, "PE header"),
     kv([["Bits", String(s.bits)], ["Machine", s.machine], ["DLL", String(s.is_dll)], ["Subsystem", s.subsystem], ["Entry point RVA", s.entry_point_rva],
-        ["Image base", s.image_base], ["Timestamp (UTC)", s.timestamp_utc], ["Sections", String(s.number_of_sections)]]),
+        ["Image base", s.image_base], ["Timestamp (UTC)", s.timestamp_utc || s.timestamp_note || "none"], ["Sections", String(s.number_of_sections)]]),
     h("div", { class: "note" }, "The compile timestamp is attacker-controlled: informational only."),
     h("h3", {}, "Sections"),
     table(["Name", "VA", "Virt size", "Raw size", "Entropy", "Flags"],
@@ -445,7 +503,7 @@ function Resources() {
   if (!r) return [];
   if (r.error) return [h("h3", {}, "Resources"), h("div", { class: "note" }, r.error)];
   return [h("h3", {}, `Resources (${r.entries.length}${r.truncated ? ", list shortened" : ""})`),
-    r.entries.length ? table(["Type", "Name", "Size", "Entropy", "Starts with MZ"], r.entries.map((e) => [e.type, e.name, fmtBytes(e.size), e.entropy == null ? "" : String(e.entropy), e.embedded_pe ? "yes" : ""])) : h("div", {}, "none")];
+    r.entries.length ? table(["Type", "Name", "Size", "Entropy", "Holds a program"], r.entries.map((e) => [e.type, e.name, fmtBytes(e.size), e.entropy == null ? "" : String(e.entropy), e.embedded_pe ? "yes" : ""])) : h("div", {}, "none")];
 }
 
 function Imports() {
@@ -469,12 +527,12 @@ function Strings() {
     ...list("URLs", i.urls), ...list("IPv4", i.ipv4), ...list("Host names written alone", i.hosts || []), ...list("Emails", i.emails), ...list("Registry keys", i.registry_keys), ...list("File paths", i.file_paths),
     ...list("Chat webhook / bot endpoints (secret part hashed)", i.exfil_endpoints || []), ...list("URLs ending in a script or blob name", i.gateway_urls || []),
     ...list("Browser / chat-app data paths", i.browser_data_paths || []), ...list("Strings seen in stealer or ransomware code (also in AV, backup and browser software)", i.family_markers || []),
-    h("h3", {}, `ASCII strings (${DATA.strings.ascii.length}${DATA.strings.truncated ? ", truncated" : ""})`), h("pre", {}, DATA.strings.ascii.slice(0, 400).join("\n")),
-    h("h3", {}, `UTF-16 strings (${DATA.strings.utf16.length})`), h("pre", {}, DATA.strings.utf16.slice(0, 200).join("\n"))];
+    h("h3", {}, `ASCII strings (${DATA.strings.ascii.length}${DATA.strings.truncated ? ", truncated" : ""})`), h("pre", {}, DATA.strings.ascii.slice(0, 400).join("\n")), ...cut(DATA.strings.ascii, 400, "strings"),
+    h("h3", {}, `UTF-16 strings (${DATA.strings.utf16.length})`), h("pre", {}, DATA.strings.utf16.slice(0, 200).join("\n")), ...cut(DATA.strings.utf16, 200, "strings")];
 }
 
-const KIND_COLOR = { pe: "#3b9cff", elf: "#3b9cff", zip: "#7c8cff", file: "#8a96ad", url: "#c77dff", ip: "#c77dff" };
-const LEVEL_COLOR = { high: "#c77dff", medium: "#8a96ad", low: "#5f6b82" };  // neutral: these are rule labels, not a risk rating
+const KIND_COLOR = { pe: "#3b9cff", elf: "#3b9cff", zip: "#2fbfa8", file: "#8a96ad", url: "#c77dff", ip: "#c77dff" };
+const LEVEL_COLOR = { high: "#ff6fb5", medium: "#e6c35c", low: "#3b9cff" };  // neutral: these are rule labels, not a risk rating
 const LEVEL_TEXT = {
   high: "Strong rule matched (a confidence label, not a verdict).",
   medium: "Only weak rules matched.",
@@ -533,7 +591,7 @@ function Graph() {
   g.nodes.filter((n) => !hasParent.has(n.id)).forEach((n) => { if (!seen.has(n.id)) place(n.id, 0); });
   g.nodes.forEach((n) => { if (!seen.has(n.id)) place(n.id, 0); });
   const W = 130 + (maxLevel + 1) * COL + 260, H = 40 + Math.max(1, row) * ROW + 20;
-  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": "Files and what is inside them", style: `width:${W}px;height:${H}px;max-width:none` });
   g.edges.forEach((e) => {
     const a = pos[e.source], b = pos[e.target];
     if (!a || !b) return;
@@ -548,10 +606,11 @@ function Graph() {
     const p = pos[n.id];
     const ring = ringOf(nodeOnline(mine, n.id));
     if (mine.SEL === n.id) root.append(svg("circle", { cx: p.x, cy: p.y, r: 22, fill: "none", stroke: "#ffffff", "stroke-width": 2, "stroke-dasharray": "4 3" }));
-    const c = svg("circle", { cx: p.x, cy: p.y, r: 14, fill: (n.level && LEVEL_COLOR[n.level]) || KIND_COLOR[n.kind] || "#8a96ad", style: "cursor:pointer" });
+    const c = svg("circle", { "data-f": "node:" + n.id, tabindex: 0, role: "button", "aria-label": vis(`${n.kind}: ${n.label}`), "aria-pressed": mine.SEL === n.id ? "true" : "false", cx: p.x, cy: p.y, r: 14, fill: (n.level && LEVEL_COLOR[n.level]) || KIND_COLOR[n.kind] || "#8a96ad", style: "cursor:pointer" });
     if (ring) { c.setAttribute("stroke", RING_COLOR[ring]); c.setAttribute("stroke-width", "5"); }
     c.append(svg("title", {}, `${n.kind}: ${n.label}${n.level ? "\n" + LEVEL_TEXT[n.level] : ""}${ring ? "\nOnline check: " + ({ bad: "flagged", warn: "suspicious", ok: "nothing flagged" })[ring] : ""}`));
     c.addEventListener("click", () => pick(n.id));
+    c.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(n.id); } });
     const label = short(nameOf(n), 34);
     const t = p.leaf
       ? svg("text", { x: p.x + 20, y: p.y + 4, fill: "#dce8ff", "font-size": 12, style: "cursor:pointer" }, label)
@@ -563,21 +622,20 @@ function Graph() {
   });
   const dot = (color, text) => h("span", {}, h("i", { class: "dot", style: `background:${color}` }), text);
   const legend = h("div", { class: "legend" },
-    dot(LEVEL_COLOR.high, "PE: strong rule fired"), dot(LEVEL_COLOR.medium, "PE: weak rules only"), dot(LEVEL_COLOR.low, "PE: no rule fired (not proof of safety)"),
+    dot(LEVEL_COLOR.high, "program: strong rule fired"), dot(LEVEL_COLOR.medium, "program: weak rules only"), dot(LEVEL_COLOR.low, "program: no rule fired (not proof of safety)"),
     dot(KIND_COLOR.zip, "ZIP"), dot(KIND_COLOR.file, "other file"), dot(KIND_COLOR.url, "URL / IP"),
     h("span", {}, "Thick ring = VirusTotal / Hybrid Analysis result for a file you checked (red flagged, orange suspicious, green nothing flagged)."),
     h("span", {}, "Blue edge: found inside. Green: loaded by. Dashed violet: a URL/IP string found in the file (not proof it ever contacts it)."));
   const sel = mine.SEL ? g.nodes.find((n) => n.id === mine.SEL) : null;
-  if (sel) { root.style.width = Math.round(W * 0.8) + "px"; root.style.height = Math.round(H * 0.8) + "px"; }  // keep text readable; the box scrolls
   const box = h("div", { class: "graphbox" }, root);
-  return [h("div", { class: "note" }, `${g.nodes.length} nodes, ${g.edges.length} edges. Click a node for details. Colors come from the app's named rules, not from a score. Limits: depth ${g.limits.max_depth}, ${g.limits.max_nodes} nodes.`),
+  return [h("div", { class: "note" }, `${g.nodes.length} nodes, ${g.edges.length} edges. Click a node for details (or go to it with Tab and press Enter). Colors come from the app's named rules, not from a score. Limits: depth ${g.limits.max_depth}, ${g.limits.max_nodes} nodes.`),
     legend,
     h("div", { class: sel ? "graphwrap with" : "graphwrap" }, box, sel ? NodePanel(mine, sel, g) : null),
     ...(g.truncated.length ? [h("h3", {}, "Skipped or truncated"), table(["Reason", "Detail"], g.truncated.map((t) => [t.reason, t.detail]))] : [])];
 }
 
 function NodePanel(mine, n, g) {
-  const head = [h("div", { class: "row" }, h("h3", {}, n.label.split(/[!/\\]/).pop() || n.label), h("button", { class: "ghost", onclick: () => { mine.SEL = null; rerenderKeepScroll(); } }, "Close"))];
+  const head = [h("div", { class: "row" }, h("h3", { class: "asis" }, n.label.split(/[!/\\]/).pop() || n.label), h("button", { class: "ghost", onclick: () => { mine.SEL = null; rerenderKeepScroll(); } }, "Close"))];
   if (n.kind === "url" || n.kind === "ip") {
     const from = g.edges.filter((e) => e.target === n.id && e.type === "NETWORK_BEACON_TO").map((e) => (g.nodes.find((x) => x.id === e.source) || {}).label || e.source);
     return h("div", { class: "nodepanel" }, ...head, kv([["Kind", n.kind === "url" ? "URL found in a file's strings" : "IP address found in a file's strings"], ["Value", n.label], ["Found in", from.join(", ") || "unknown"]]),
@@ -587,13 +645,13 @@ function NodePanel(mine, n, g) {
   if (d === undefined) {
     mine.NODE[n.id] = null;
     fetch(`/api/analysis/${mine.id}/node/${n.id}`)
-      .then(async (r) => { mine.NODE[n.id] = r.ok ? await r.json() : { error: await detail(r) }; if (SESSIONS[CUR] === mine && ACTIVE === "Graph") rerenderKeepScroll(); })
+      .then(async (r) => { mine.NODE[n.id] = r.ok ? await json(r) : { error: await detail(r) }; if (SESSIONS[CUR] === mine && ACTIVE === "Graph") rerenderKeepScroll(); })
       .catch(() => { mine.NODE[n.id] = { error: "Request failed" }; if (SESSIONS[CUR] === mine && ACTIVE === "Graph") rerenderKeepScroll(); });
   }
   const out = [...head, kv([["Kind", n.kind], ["SHA-256", n.id], ["Size", n.size_bytes == null ? null : `${n.size_bytes} bytes`]])];
   out.push(n.level ? h("div", { class: "lvl " + n.level }, LEVEL_TEXT[n.level]) : h("div", { class: "note" }, n.kind === "pe" ? "No rule result for this file." : "Not a program, so the rules do not score it."));
   if (!d) return h("div", { class: "nodepanel" }, ...out, h("div", { class: "note" }, d === null ? "Loading details…" : ""));
-  if (d.error) return h("div", { class: "nodepanel" }, ...out, h("div", { class: "note" }, `Details not available: ${d.error}`));
+  if (d.error) return h("div", { class: "nodepanel" }, ...out, h("div", { class: "note" }, `Details not available: ${d.error}`), retry(() => { delete mine.NODE[n.id]; rerenderKeepScroll(); }));
 
   const iocs = d.iocs || {};
   const list = (name, arr) => (arr && arr.length ? [h("h4", {}, `${name} (${arr.length})`), h("pre", {}, arr.slice(0, 25).join("\n") + (arr.length > 25 ? `\n… ${arr.length - 25} more` : ""))] : []);
@@ -625,7 +683,7 @@ function NodePanel(mine, n, g) {
     const r = on[slot];
     const btn = h("button", { class: "ghost", onclick: async () => {
       mine.NODEON[n.id] = { ...(mine.NODEON[n.id] || {}), [slot]: { state: "loading" } }; rerenderKeepScroll();
-      let j; try { j = await (await fetch(`/api/intel/${id}/lookup/${n.id}`)).json(); } catch { j = { state: "offline", message: "Request failed." }; }
+      let j; try { j = await json(await fetch(`/api/intel/${id}/lookup/${n.id}`)); } catch { j = { state: "offline", message: "Request failed." }; }
       mine.NODEON[n.id] = { ...(mine.NODEON[n.id] || {}), [slot]: j }; if (SESSIONS[CUR] === mine && ACTIVE === "Graph") rerenderKeepScroll();
     } }, r && r.state !== "loading" ? `Check ${title} again` : `Check ${title}`);
     let line = "";
@@ -651,6 +709,7 @@ function Mitre() {
 const downloaded = (name) => `Downloaded ${name} (in the Downloads folder of your browser)`;
 function saver(name, text, label) {
   return h("button", { class: "ghost", onclick: async () => {
+    if (typeof text === "function") { try { text = await text(); } catch { return status("Not saved: " + NODEAD, true); } }
     if (window.pywebview && window.pywebview.api) {
       const r = await window.pywebview.api.save_text(name, text);
       status(r.saved ? "Saved to " + r.path : "");
@@ -669,7 +728,7 @@ function saver(name, text, label) {
 function Yara() {
   const out = [...YaraScan(), h("div", { class: "note" }, DATA.yara.note)];
   if (!DATA.yara.rules.length) out.push(h("div", {}, "No rule generated: no specific string was found, and imports alone are not enough."));
-  DATA.yara.rules.forEach((r) => out.push(h("h3", {}, r.artifact), h("div", { class: "row" }, saver(`${r.sha256.slice(0, 12)}.yar`, r.rule)), h("pre", {}, r.rule)));
+  DATA.yara.rules.forEach((r) => out.push(h("h3", { class: "asis" }, r.artifact), h("div", { class: "row" }, saver(`${r.sha256.slice(0, 12)}.yar`, r.rule)), h("pre", {}, r.rule)));
   return out;
 }
 
@@ -679,7 +738,7 @@ function VirusTotal() {
     mine.VT = { state: "loading" };
     if (SESSIONS[CUR] === mine) { VT = mine.VT; render(); }
     let j;
-    try { j = await (await fetch(`/api/analysis/${mine.id}/virustotal`)).json(); } catch { j = { state: "offline", message: "Could not reach VirusTotal." }; }
+    try { j = await json(await fetch(`/api/analysis/${mine.id}/virustotal`)); } catch { j = { state: "offline", message: "Could not reach VirusTotal." }; }
     mine.VT = j;
     if (SESSIONS[CUR] === mine) { VT = j; if (ACTIVE === "VirusTotal") render(); }
   };
@@ -711,7 +770,7 @@ function HybridAnalysis() {
     mine.HA = { state: "loading" };
     if (SESSIONS[CUR] === mine) { HA = mine.HA; render(); }
     let j;
-    try { j = await (await fetch(`/api/analysis/${mine.id}/hybrid`)).json(); } catch { j = { state: "offline", message: "Could not reach Hybrid Analysis." }; }
+    try { j = await json(await fetch(`/api/analysis/${mine.id}/hybrid`)); } catch { j = { state: "offline", message: "Could not reach Hybrid Analysis." }; }
     mine.HA = j;
     if (SESSIONS[CUR] === mine) { HA = j; if (ACTIVE === "Hybrid Analysis") render(); }
   };
@@ -763,9 +822,11 @@ function wordButton() {
 }
 
 function Report() {
+  const mine = SESSIONS[CUR];
+  if (!REPORT_MD) return [h("div", { class: "note" }, "The report could not be read."), retry(async () => { mine.REPORT_MD = await reportText(mine.id); if (SESSIONS[CUR] === mine) { REPORT_MD = mine.REPORT_MD; if (ACTIVE === "Report") render(); } })];
   return [h("div", { class: "row" }, wordButton(), saver(`mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.md`, REPORT_MD, "Save Markdown…"),
-          saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, JSON.stringify(DATA, null, 2), "Save JSON…")),
-    h("pre", {}, REPORT_MD || "report unavailable"),
+          saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, async () => { const r = await fetch(`/api/reports/${mine.id}?format=json`); if (!r.ok) throw new Error(); return JSON.stringify(await r.json(), null, 2); }, "Save JSON…")),
+    h("pre", {}, REPORT_MD),
     h("h3", {}, "Verdict light"), lampOfData(),
     h("div", { class: "note" }, "Colour and percentage come from the EMBER2024 model score only. Red from 90%, amber from 50%, green below 50%. It is a raw model score, not a probability and not proof; green means no strong sign, not safe.")];
 }
@@ -794,6 +855,11 @@ function twice(label, sure, act) {
 function gone(ids) {
   for (let i = SESSIONS.length - 1; i >= 0; i--) if (!ids || ids.includes(SESSIONS[i].id)) closeSession(i);
   if (!ids) $("batch").hidden = true;
+  else if (ROWS.some((r) => ids.includes(r.sid))) {
+    const shut = $("batch").hidden;
+    drawBatch(ROWS.map((r) => (ids.includes(r.sid) ? { name: r.name, sid: null, err: "deleted" } : r)));
+    $("batch").hidden = shut;
+  }
 }
 
 async function showHistory() {
@@ -801,15 +867,16 @@ async function showHistory() {
   try {
     const r = await fetch("/api/history");
     if (!r.ok) return status(`Could not load history: ${await detail(r)}`, true);
-    rows = await r.json();
+    rows = await json(r);
   } catch { return status("Could not load history: request did not complete.", true); }
   const box = $("history");
   box.hidden = !box.hidden;
   if (box.hidden) return;
-  box.replaceChildren(rows.length ? table(["File", "Type", "Size", "When", ""], rows.map((r) => [r.filename, r.detected_type, `${(r.size_bytes / 1048576).toFixed(1)} MB`, localTime(r.created_at),
+  box.replaceChildren(rows.length ? table(["File", "Type", "Size", "When", ""], rows.map((r) => [r.filename, r.detected_type, fmtBytes(r.size_bytes), localTime(r.created_at),
     h("div", { class: "row" }, h("button", { class: "ghost", onclick: async () => { box.hidden = true; await openAnalysis(r.analysis_id, r.filename); toResult(); } }, "Open"),
       twice("Delete", "Delete for good?", async () => {
-        const d = await fetch(`/api/analysis/${r.analysis_id}`, { method: "DELETE" });
+        let d;
+        try { d = await fetch(`/api/analysis/${r.analysis_id}`, { method: "DELETE" }); } catch { return status("Not deleted: " + NODEAD, true); }
         if (!d.ok) return status(`Could not delete: ${await detail(d)}`, true);
         gone([r.analysis_id]);
         box.hidden = true;
@@ -826,6 +893,7 @@ mem.addEventListener("change", async () => {
   } catch (e) { mem.checked = !mem.checked; return status(`The setting was not saved: ${e.message || "request failed"}`, true); }
   status(mem.checked ? "New files are compared with the ones analyzed before." : "New files are not compared with earlier ones. History still lists them until you delete them.", false, 5);
   SIM = null;
+  SESSIONS.forEach((t) => { t.SIM = null; });
   if (CUR >= 0 && ACTIVE === "Similar") render();
 });
 let FORGET = 0;
@@ -1091,8 +1159,8 @@ async function toggleModel() {
     h("table", {},
       row("File", m.name), row("Location", m.path || "not set"),
       row("Size (bytes)", m.size_bytes ?? "-"), row("SHA-256", m.sha256 || "-"),
-      row("Published SHA-256", m.expected_sha256), row("Hash matches", m.sha256_matches),
-      row("Packaged app", m.packaged), row("lightgbm / thrember", m.libraries.lightgbm + " / " + m.libraries.thrember),
+      row("Published SHA-256", m.expected_sha256), row("Hash matches", m.sha256_matches == null ? "not checked" : m.sha256_matches ? "yes" : "NO"),
+      row("Packaged app", m.packaged ? "yes" : "no"), row("lightgbm / thrember", m.libraries.lightgbm + " / " + m.libraries.thrember),
       row("Likely malicious from", m.malicious_at), row("Suspicious from", m.suspicious_at)),
     h("div", { class: "note" }, m.note),
   );
@@ -1107,23 +1175,28 @@ function postForm(url, fd, label) {
     xhr.upload.onprogress = (e) => e.lengthComputable && status(`${label} ${Math.round((100 * e.loaded) / e.total)}%`);
     xhr.onload = () => {
       let body = null;
-      try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      try { body = tame(JSON.parse(xhr.responseText)); } catch { /* not JSON */ }
       xhr.status >= 200 && xhr.status < 300 ? resolve(body) : reject(new Error((body && body.detail) || `HTTP ${xhr.status}`));
     };
-    xhr.onerror = () => reject(new Error("Request failed"));
+    xhr.onerror = () => reject(new Error(NODEAD));
     xhr.send(fd);
   });
 }
 
+let INSPECT = 0, INSPECTED = 0;  // the newest request; the newest one that was answered
 async function inspectAny(file) {
+  const n = ++INSPECT;
   try {
     const fd = new FormData();
     fd.append("file", file);
     status("Sending the file to look inside it…");
     const j = await postForm("/api/inspect", fd, "Sending the file…");
+    if (n !== INSPECT) return INSPECTED === INSPECT ? status("") : undefined;  // another file was chosen meanwhile
+    INSPECTED = n;
     status("");
     drawInspect(file, j);
   } catch (e) {
+    if (n !== INSPECT) return;
     status(`Inspect failed: ${e.message}`, true);
   }
 }
@@ -1206,29 +1279,30 @@ async function evidenceCall(mine, method, path, fd, url) {
   try {
     const r = await fetch(url || `/api/analysis/${mine.id}/evidence${path}`, { method, body: fd });
     if (!r.ok) { const d = await detail(r); mine.EVMSG = typeof d === "string" ? d : badBox(d); mine.EVERR = true; } else {
-      mine.EV = await r.json(); mine.EVMSG = ""; mine.EVERR = false; mine.BEH = null;
+      mine.EV = await json(r); mine.EVMSG = ""; mine.EVERR = false; mine.BEH = null;
       if (method !== "GET") {  // the report has a section for this
-        const m = await fetch(`/api/reports/${mine.id}?format=markdown`);
-        if (m.ok) { mine.REPORT_MD = await m.text(); if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD; }
+        mine.REPORT_MD = await reportText(mine.id);
+        if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD;
       }
     }
   } catch {
     // WebKit can drop a request that stays open about a minute; the server still finishes reading. Look for the result before giving up.
     const had = JSON.stringify(((mine.EV || {}).items || []).map((e) => e.id));
-    let done = false;
-    for (let i = 0; method === "POST" && i < 45 && !done; i++) {
+    let done = false, dead = 0;
+    for (let i = 0; method === "POST" && i < 45 && !done && dead < 5; i++) {
       await new Promise((ok) => setTimeout(ok, 3000));
       try {
         const r = await fetch(`/api/analysis/${mine.id}/evidence`);
-        const j = r.ok ? await r.json() : null;
+        const j = r.ok ? await json(r) : null;
         if (j && JSON.stringify(j.items.map((e) => e.id)) !== had) {
           mine.EV = j; mine.BEH = null; done = true;
-          const m = await fetch(`/api/reports/${mine.id}?format=markdown`);
-          if (m.ok) { mine.REPORT_MD = await m.text(); if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD; }
+          mine.REPORT_MD = await reportText(mine.id);
+          if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD;
         }
-      } catch { /* try again */ }
+        dead = 0;
+      } catch { dead += 1; }
     }
-    mine.EVMSG = done ? "" : "Request failed";
+    mine.EVMSG = done ? "" : dead >= 5 || method !== "POST" ? NODEAD : "No answer came. The work may still be running: open this tab again later.";
     mine.EVERR = !done;
   }
   mine.EVBUSY = false;
@@ -1246,18 +1320,18 @@ function evPcap(f) {
     ...(rep.length ? [h("h3", {}, "Repeated at a steady pace"), table(["From", "To", "Connections", "Median gap", "Typical spread"], rep.map((c) => [c.client, `${c.server}:${c.port}`, String(c.connections), `${c.repeats.median_seconds} s`, `± ${c.repeats.spread_seconds} s`])),
       h("div", { class: "note" }, "Malware that calls home does this, and so do update checkers.")] : []),
     ...(f.http.length ? [h("h3", {}, "HTTP requests and their answers"), table(["Frame", "Time (UTC)", "Request", "Server", "Status", "Answer frame", "After"], f.http.map((r) => [String(r.request_frame), (r.request_utc || "").replace("T", " "),
-      `${r.method} ${r.url}`, r.server, r.status == null ? "no answer" : String(r.status), r.response_frame == null ? "" : String(r.response_frame), r.seconds == null ? "" : `${r.seconds} s`]))] : []),
+      `${r.method} ${r.url}`, r.server, r.status == null ? (r.answer === "unknown" ? "not in the capture" : "no answer") : String(r.status), r.response_frame == null ? "" : String(r.response_frame), r.seconds == null ? "" : `${r.seconds} s`]))] : []),
     ...(f.dns.length ? [h("h3", {}, "DNS names"), table(["Name", "Type", "Answers", "First frame"], f.dns.map((r) => [r.name, r.type, r.answers.join(", "), String(r.first_frame)]))] : []),
     ...(f.tls.length ? [h("h3", {}, "TLS server names"), table(["Name", "Server", "First frame"], f.tls.map((r) => [r.server_name, r.server, String(r.first_frame)]))] : []),
-    h("h3", {}, "Conversations"), table(["From", "To", "Connections", "Payload"], f.conversations.slice(0, 50).map((c) => [c.client, `${c.server}:${c.port}`, String(c.connections), fmtBytes(c.payload_bytes)]))];
+    h("h3", {}, "Conversations"), table(["From", "To", "Name", "Connections", "Answer", "Payload"], f.conversations.slice(0, 50).map((c) => [c.client, `${c.server}:${c.port}`, c.name || "", String(c.connections), c.answered == null ? "" : c.answered ? "yes" : c.refused ? "refused" : "none", fmtBytes(c.payload_bytes)])), ...cut(f.conversations, 50, "conversations")];
 }
 
 function evTrace(f) {
-  const list = (name, k) => (f.events[k].length ? [h("h3", {}, `${name} (${f.counts[k]})`), table(["Record", "Time", "Operation", "Path", "Result", "Detail"], f.events[k].slice(0, 100).map((e) => [String(e.record), e.time || "", e.operation, e.path, e.result, e.detail]))] : []);
+  const list = (name, k) => (f.events[k].length ? [h("h3", {}, `${name} (${f.counts[k]})`), table(["Record", "Time", "Operation", "Path", "Result", "Detail"], f.events[k].slice(0, 100).map((e) => [String(e.record), e.time || "", e.operation, e.path, e.result, e.detail])), ...(f.counts[k] > 100 ? [h("div", { class: "note" }, `The first 100 of ${f.counts[k]} are shown.`)] : [])] : []);
   return [kv([["Records in the CSV", String(f.records)], ["Process", f.process || (f.pid ? "PID " + f.pid : "none chosen")], ["Events of this process", String(f.matched_events)], ["PIDs", Object.keys(f.pids).join(", ") || "none"], ["From / to", f.first_event ? `${f.first_event} to ${f.last_event}` : "none"]]),
     ...(f.matched_events ? [] : [h("h3", {}, "Recorded processes"), table(["Process", "PID", "Events"], f.processes.map((p) => [p.name, p.pid, String(p.events)]))]),
     ...(f.autostart_writes.length ? [h("h3", {}, "Written to a place that starts programs"), table(["Record", "Operation", "Path"], f.autostart_writes.map((e) => [String(e.record), e.operation, e.path]))] : []),
-    ...(f.remote_endpoints.length ? [h("h3", {}, "Contacted"), table(["Remote", "Events", "First record"], f.remote_endpoints.map((r) => [r.remote, String(r.events), String(r.first_record)]))] : []),
+    ...(f.remote_endpoints.length ? [h("h3", {}, "Network addresses"), table(["Remote", "Connection", "Events", "First record"], f.remote_endpoints.map((r) => [r.remote, r.only_attempts ? "only tried" : "yes", String(r.events), String(r.first_record)]))] : []),
     ...list("Files written", "file_writes"), ...list("Files deleted or renamed", "file_deletes_renames"), ...list("Registry", "registry_writes"), ...list("Processes", "processes"), ...list("Network events", "network")];
 }
 
@@ -1279,7 +1353,7 @@ function Evidence() {
   const mine = SESSIONS[CUR];
   mine.EVFORM = mine.EVFORM || { process: "", pid: "", date: "", utc_offset: "", marker: "" };
   if (!mine.EV && !mine.EVBUSY && !mine.EVERR) setTimeout(() => evidenceCall(mine, "GET", ""), 0);
-  const box = (k, label, ph) => h("label", {}, label, h("input", { type: "text", value: mine.EVFORM[k], placeholder: ph, autocomplete: "off", spellcheck: "false", oninput: (e) => { mine.EVFORM[k] = e.target.value.trim(); } }));
+  const box = (k, label, ph) => h("label", {}, label, h("input", { type: "text", "data-f": "ev:" + k, value: mine.EVFORM[k], placeholder: ph, autocomplete: "off", spellcheck: "false", oninput: (e) => { mine.EVFORM[k] = e.target.value.trim(); } }));
   const pick = h("input", { type: "file", hidden: "", id: "evfile" });
   pick.addEventListener("change", () => {
     if (!pick.files.length) return;
@@ -1307,7 +1381,7 @@ const LEVEL_WORD = { seen: "seen", can: "can", hint: "hint" };
 let BOX = null;  // state of the sandbox, shared by all tabs
 
 async function boxStatus() {
-  try { BOX = await (await fetch("/api/sandbox")).json(); } catch { BOX = { message: "The sandbox state could not be read." }; }
+  try { BOX = await json(await fetch("/api/sandbox")); } catch { BOX = { message: "The sandbox state could not be read." }; }
   if (ACTIVE === "Behavior" && CUR >= 0) rerenderKeepScroll();
   if (BOX && BOX.build === "running") setTimeout(boxStatus, 4000);
 }
@@ -1315,10 +1389,10 @@ async function boxStatus() {
 function evRun(f) {
   const step = f.how === "emulated";
   return [kv([["How", `${f.how} (${f.engine})`], ...(f.arch ? [["Processor", f.arch]] : []), ...(f.instructions == null ? [] : [["Instructions", String(f.instructions)]]), ...(f.exit_code == null ? [] : [["Exit code", String(f.exit_code)]]), ["Events", String(f.events.length)]]),
-    ...(f.events.length ? [h("h3", {}, "What it did, in order"), table([step ? "Step" : "Line", "Action", "Target", "Detail"], f.events.slice(0, 300).map((e) => [String(e.ref), e.act + (e.times > 1 ? ` (${e.times} times)` : ""), e.target, [e.detail, e.failed ? `failed: ${e.failed}` : ""].filter(Boolean).join(", ")]))] : []),
+    ...(f.events.length ? [h("h3", {}, "What it did, in order"), table([step ? "Step" : "Line", "Action", "Target", "Detail"], f.events.slice(0, 300).map((e) => [String(e.ref), e.act + (e.times > 1 ? ` (${e.times} times)` : ""), e.target, [e.detail, e.failed ? `failed: ${e.failed}` : ""].filter(Boolean).join(", ")])), ...cut(f.events, 300, "events")] : []),
     ...(f.indicators.length ? [h("h3", {}, "Addresses and names"), table(["Value", "Type", "Seen", "Written in the file"], f.indicators.map((x) => [x.value, x.type, x.seen === "used" ? "used by the program" : "text in memory", x.in_file == null ? "not known" : x.in_file ? "yes" : "NO"]))] : []),
     ...(f.odd_memory.length ? [h("h3", {}, "Unusual memory"), table(["Region", "Rights", "From", "Holds a program"], f.odd_memory.map((x) => [x.region, x.rights, x.from, x.program_header ? "yes" : ""]))] : []),
-    ...(f.files_left.length ? [h("h3", {}, "Files it left"), table(["File", "Size", "SHA-256"], f.files_left.map((x) => [x.path, fmtBytes(x.size), x.sha256]))] : []),
+    ...(f.files_left.length ? [h("h3", {}, "Files it left"), table(["File", "Size", "SHA-256"], f.files_left.map((x) => [x.path + (x.changed ? " (the sample itself, changed)" : ""), fmtBytes(x.size), x.sha256]))] : []),
     ...(f.output ? [h("h3", {}, "What it printed"), h("pre", {}, f.output)] : [])];
 }
 
@@ -1357,12 +1431,12 @@ function Behavior() {
   const top = [...SandboxPanel(mine), ...(mine.EVMSG ? [h("div", { class: "status" + (mine.EVERR ? " err" : "") }, mine.EVMSG)] : [])];
   if (!mine.BEH) {
     mine.BEH = "loading";
-    fetch(`/api/analysis/${mine.id}/behavior`).then(async (r) => { mine.BEH = r.ok ? await r.json() : { error: await detail(r) }; }).catch(() => { mine.BEH = { error: "Request failed" }; })
+    fetch(`/api/analysis/${mine.id}/behavior`).then(async (r) => { mine.BEH = r.ok ? await json(r) : { error: await detail(r) }; }).catch(() => { mine.BEH = { error: "Request failed" }; })
       .finally(() => { if (SESSIONS[CUR] === mine && ACTIVE === "Behavior") rerenderKeepScroll(); });
   }
   const b = mine.BEH;
   if (b === "loading") return [...top, h("div", { class: "note" }, "Reading the code and putting the findings together…")];
-  if (b.error) return [...top, h("div", { class: "note" }, b.error)];
+  if (b.error) return [...top, h("div", { class: "note" }, b.error), retry(() => { mine.BEH = null; rerenderKeepScroll(); })];
   const run = ((mine.EV || {}).items || []).filter((e) => ["sandbox", "strace", "speakeasy"].includes(e.kind));
   return [...top,
     h("h3", {}, `ATT&CK techniques: ${b.counts.seen} seen, ${b.counts.can} can, ${b.counts.hint} hint`),
@@ -1372,7 +1446,7 @@ function Behavior() {
     ...(b.actions.now.length ? [h("h3", {}, "Do now"), h("ul", {}, b.actions.now.map((x) => h("li", {}, x)))] : []),
     ...(b.actions.watch.length ? [h("h3", {}, "Watch for"), h("ul", {}, b.actions.watch.map((x) => h("li", {}, x)))] : []),
     ...run.flatMap((e) => [h("details", { class: "ev", open: "" }, h("summary", {}, `${e.kind_label}`), ...evRun(e.findings), ...evNotes(e.findings))]),
-    ...(b.timeline.length ? [h("h3", {}, `Time line, UTC (${b.timeline_total})`), table(["Time", "Source", "What", "Target", "Reference"], b.timeline.slice(0, 300).map((r) => [r.time.replace("T", " "), r.source, r.what + (r.times > 1 ? ` (${r.times} times)` : ""), r.target, r.ref])),
+    ...(b.timeline.length ? [h("h3", {}, `Time line, UTC (${b.timeline_total})`), table(["Time", "Source", "What", "Target", "Reference"], b.timeline.slice(0, 300).map((r) => [r.time.replace("T", " "), r.source, r.what + (r.times > 1 ? ` (${r.times} times)` : ""), r.target, r.ref])), ...cut(b.timeline, 300, "entries"),
       h("div", { class: "note" }, "Clocks of different machines can differ. A Procmon file is in this line only when its date and time zone were given.")] : []),
   ];
 }
@@ -1381,12 +1455,12 @@ function CodeMap() {
   const mine = SESSIONS[CUR];
   if (!mine.CODE) {
     mine.CODE = "loading";
-    fetch(`/api/analysis/${mine.id}/code`).then(async (r) => { mine.CODE = r.ok ? await r.json() : { supported: false, reason: await detail(r) }; }).catch(() => { mine.CODE = { supported: false, reason: "Request failed" }; })
+    fetch(`/api/analysis/${mine.id}/code`).then(async (r) => { mine.CODE = r.ok ? await json(r) : { supported: false, failed: true, reason: await detail(r) }; }).catch(() => { mine.CODE = { supported: false, failed: true, reason: "Request failed" }; })
       .finally(() => { if (SESSIONS[CUR] === mine && ACTIVE === "Disassembly") rerenderKeepScroll(); });
   }
   const c = mine.CODE;
   if (c === "loading") return [h("div", { class: "note" }, "Reading the code…")];
-  if (!c.supported) return [h("h3", {}, "Code map"), h("div", { class: "note" }, c.reason)];
+  if (!c.supported) return [h("h3", {}, "Code map"), h("div", { class: "note" }, c.reason), ...(c.failed ? [retry(() => { mine.CODE = null; render(); })] : [])];
   return [h("h3", {}, "Code map"), kv([["Instructions read", String(c.instructions)], ["Functions found", String(c.functions)]]),
     ...(c.read_first.length ? [h("h3", {}, "Read these functions first"), table(["Function at", "It uses"], c.read_first.map((r) => [r.address, r.uses.join(", ")]))] : []),
     ...(c.call_sites.length ? [h("h3", {}, "Where interesting functions are called"), table(["Function", "Calls", "Places (inside function)", "Why it matters"], c.call_sites.map((s) => [s.function, String(s.calls), s.places.map((p) => p.address + (p.inside ? ` (${p.inside})` : "")).join(", "), s.note]))] : []),
@@ -1412,10 +1486,14 @@ function askWithFile(label, field, url, keep, tab, cls) {
   return [h("button", { ...(cls ? { class: cls } : {}), onclick: () => inp.click() }, label), inp];
 }
 async function askApi(mine, url, fd, keep, tab) {
+  const n = mine[keep + "N"] = (mine[keep + "N"] || 0) + 1;
+  let got;
   mine[keep] = "loading";
   const redraw = () => { if (SESSIONS[CUR] === mine && ACTIVE === tab) rerenderKeepScroll(); };
   redraw();
-  try { const r = await fetch(url, { method: "POST", body: fd }); mine[keep] = r.ok ? await r.json() : { error: String(await detail(r)) }; } catch { mine[keep] = { error: "Request failed" }; }
+  try { const r = await fetch(url, { method: "POST", body: fd }); got = r.ok ? await json(r) : { error: String(await detail(r)) }; } catch { got = { error: NODEAD }; }
+  if (n !== mine[keep + "N"]) return;  // a newer request took its place
+  mine[keep] = got;
   redraw();
 }
 
@@ -1424,7 +1502,7 @@ function YaraScan() {
   return [h("h3", {}, "Scan this file with YARA rules"),
     h("div", { class: "row" }, h("button", { onclick: () => askApi(mine, url, new FormData(), "YS", "YARA") }, "Use MAMZO's rules"), ...askWithFile("Use my rule file…", "rules", url, "YS", "YARA", "ghost")),
     ...(!y ? [] : y === "loading" ? [h("div", { class: "note" }, "Scanning…")] : y.error ? [h("div", { class: "status err" }, y.error)]
-      : [...(y.not_scanned ? [h("div", { class: "status err" }, y.not_scanned)] : []), h("div", {}, `${y.matches.length} of ${y.rules} rules match (${y.source}).`), ...(y.matches.length ? [table(["Rule", "Tags", "Found at"], y.matches.map((m) => [m.rule + (m.description ? "\n" + m.description : ""), m.tags.join(", "), m.places.map((p) => `${p.offset} ${p.name}: ${p.text}`).join("\n")]))] : []), h("div", { class: "note" }, y.note)]),
+      : [...(y.not_scanned ? [h("div", { class: "status err" }, y.not_scanned)] : []), h("div", {}, `${y.matches.length} of ${y.rules} rules match (${y.source}).`), ...(y.matches.length ? [table(["Rule", "Tags", "Found at"], y.matches.map((m) => [m.rule + (m.description ? "\n" + m.description : ""), m.tags.join(", "), m.places.map((p) => `${p.offset} ${p.name}: ${p.text}`).join("\n")])), ...(y.more ? [h("div", { class: "note" }, `${y.more} more rule(s) match and are not listed.`)] : [])] : []), h("div", { class: "note" }, y.note)]),
     h("h3", {}, "Draft rule made from this file")];
 }
 

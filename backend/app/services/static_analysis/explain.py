@@ -44,8 +44,8 @@ _EN_CAP = {
 _SIG = {
     "valid_for_this_file": ("It carries a digital signature that fits this file: the signed parts were not changed after signing. Whether the signer can be trusted is not checked.",
                             "يحمل توقيعًا رقميًا يطابق هذا الملف، أي أن الأجزاء الموقّعة لم تتغير بعد التوقيع. لا تتحقق الأداة من أن الموقّع موثوق."),
-    "file_modified_after_signing": ("It carries a digital signature, but the file was CHANGED after it was signed. Do not trust the name of the publisher.",
-                                    "يحمل توقيعًا رقميًا، لكن الملف تغيّر بعد توقيعه. لا تثق باسم الناشر."),
+    "file_modified_after_signing": ("It carries a digital signature, but the signature does NOT fit this file: the file was changed after signing, or the signature was copied from another program. Do not trust the name of the publisher.",
+                                    "يحمل توقيعًا رقميًا، لكنه لا يطابق هذا الملف: إما أن الملف تغيّر بعد التوقيع أو أن التوقيع منسوخ من برنامج آخر. لا تثق باسم الناشر."),
     "signature_broken": ("It carries a digital signature that is broken. Do not trust the name of the publisher.", "يحمل توقيعًا رقميًا تالفًا. لا تثق باسم الناشر."),
 }
 
@@ -99,10 +99,10 @@ def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
     pk = st.get("packing") or {}
     kinds = {i["type"] for i in pk.get("indicators") or []}
     run = {s["name"] for s in (st.get("structure") or {}).get("sections") or [] if "X" in str(s.get("flags", "")).upper().replace("EXECUTE", "X") or s.get("executable")}
-    hides = kinds & {"known_packer_section", "packer_section_name", "upx_marker"} or any(i["type"] == "high_section_entropy" and (i["section"] in run or str(i["section"]).startswith("segment")) for i in pk.get("indicators") or [])
+    hides = kinds & {"known_packer_section", "packer_section_name"} or any(i["type"] == "upx_marker" and "probably packed" in str(i.get("detail")) for i in pk.get("indicators") or []) or any(i["type"] == "high_section_entropy" and (i["section"] in run or str(i["section"]).startswith("segment")) for i in pk.get("indicators") or [])
     if "pyinstaller_bundle" in kinds:
-        en.append("It is a Python program packed into one file with PyInstaller, which many normal programs use.")
-        ar.append("هو برنامج بايثون مجمّع في ملف واحد بأداة PyInstaller، وهذا شائع في البرامج العادية.")
+        en.append("It is a Python program built with PyInstaller, which many normal programs use.")
+        ar.append("هو برنامج بايثون مبني بأداة PyInstaller، وهذا شائع في البرامج العادية.")
     if "high_section_entropy" in kinds and not hides:
         en.append("A data part of the file is compressed or encrypted. Pictures and other packed data look like this too.")
         ar.append("جزء من بيانات الملف مضغوط أو مشفّر، والصور والبيانات المضغوطة تبدو هكذا أيضًا.")
@@ -111,7 +111,10 @@ def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
         ar.append("يبدو أن الملف مضغوط أو يخفي شيفرته، وهذا شائع في البرمجيات الخبيثة، لكن بعض البرامج السليمة تفعله أيضًا.")
 
     sig = (st.get("structure") or {}).get("signature") or {}
-    if sig.get("present"):
+    if sig.get("present") and (sig.get("verification") or {}).get("unreadable", not sig.get("verification")):
+        en.append("The place for a digital signature is filled, but no signature could be read there. Treat the file as unsigned.")
+        ar.append("المكان المخصص للتوقيع الرقمي غير فارغ، لكن لم يمكن قراءة توقيع فيه. تعامل مع الملف على أنه غير موقّع.")
+    elif sig.get("present"):
         e, a = _SIG.get((sig.get("verification") or {}).get("integrity"), ("It carries a digital signature, but this tool could not check it.", "يحمل توقيعًا رقميًا، لكن الأداة لم تتمكن من فحصه."))
         en.append(e)
         ar.append(a)

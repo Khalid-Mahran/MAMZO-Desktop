@@ -174,7 +174,9 @@ def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), c
                 raise sandbox.SandboxError("The sandbox takes files up to 100 MB.")
             if mode == "trace" and elf_parse.load(data)["machine"] not in (3, 62):
                 raise sandbox.SandboxError("The sandbox runs Linux programs for Intel and AMD processors only. This one is made for another processor.")
-            found = findings.from_guest(mode, sandbox.run(mode, item.filename, bytes(data), seconds, isolated_vm))
+            answer = sandbox.run(mode, item.filename, bytes(data), seconds, isolated_vm)
+            deadline.start(90)
+            found = findings.from_guest(mode, answer)
             findings.mark_hidden(found, data)
         _keep(db, item, result, {"kind": "sandbox", "kind_label": evidence.KINDS["sandbox"], "name": "sandbox", "sha256": item.sha256, "size_bytes": item.size_bytes, "findings": found})
     except sandbox.SandboxError as err:

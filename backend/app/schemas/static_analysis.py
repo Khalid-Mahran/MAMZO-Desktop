@@ -74,6 +74,7 @@ class Structure(BaseModel):
     is_dll: Optional[bool] = None
     timestamp_raw: Optional[int] = None
     timestamp_utc: Optional[str] = None
+    timestamp_note: Optional[str] = None
     entry_point_rva: Optional[str] = None
     image_base: Optional[str] = None
     subsystem: Optional[str] = None

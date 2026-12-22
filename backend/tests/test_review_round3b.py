@@ -91,7 +91,8 @@ def test_packing_words_fit_what_was_found():
     assert "hides its code" not in say([{"type": "pyinstaller_bundle", "section": None}]) and "PyInstaller" in say([{"type": "pyinstaller_bundle", "section": None}])
     assert "hides its code" not in say([{"type": "high_section_entropy", "section": ".x"}])
     assert "hides its code" in say([{"type": "high_section_entropy", "section": ".x"}], "x")
-    assert "hides its code" in say([{"type": "upx_marker", "section": None}])
+    assert "hides its code" in say([{"type": "upx_marker", "section": None, "detail": "UPX banner and UPX! magic found. The file was probably packed with UPX"}])
+    assert "hides its code" not in say([{"type": "upx_marker", "section": None, "detail": "UPX! magic found."}])
 
 
 def test_start_up_code_and_vendor_addresses_do_not_link_programs():

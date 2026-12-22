@@ -46,6 +46,8 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
                 indicators = pe_parse.import_indicators(imports)
                 resources = pe_parse.list_resources(pe)
                 extra = pe_extra.describe(pe, data)
+                if extra.get("timestamp_is_hash") and structure:
+                    structure["timestamp_utc"], structure["timestamp_note"] = None, "not a time: in this reproducible build the field holds a hash"
                 file_type["description"] = f"PE{structure['bits'] or '?'} executable (Windows)"
             finally:
                 pe.close()

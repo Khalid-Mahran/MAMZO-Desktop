@@ -2,6 +2,8 @@
 
 Anything this API cannot know is reported as "not determined" / "not performed", never guessed.
 """
+from app.services.static_analysis.sanitize import visible
+
 ND = "not determined"
 NP = "not performed"
 
@@ -41,7 +43,7 @@ def _evidence(ev: dict) -> dict:
         if k == "pcap":
             body |= {"frames": f["frames"], "first_packet": f["first_packet_utc"], "last_packet": f["last_packet_utc"], "http_exchanges": f["http_total"], "answered": f["http_answered"],
                      "http": [f"frame {r['request_frame']} {r['request_utc']} {r['method']} {r['url']} -> "
-                              + (f"{r['status']} in frame {r['response_frame']}" if r["status"] else "no response in the capture") for r in f["http"][:60]],
+                              + (f"{r['status']} in frame {r['response_frame']}" if r["status"] else "answer not in the capture" if r.get("answer") == "unknown" else "no answer") for r in f["http"][:60]],
                      "dns_names": [r["name"] for r in f["dns"][:60]], "tls_server_names": sorted({r["server_name"] for r in f["tls"]})[:60],
                      "repeated_connections": [f"{c['client']} -> {c['server']}:{c['port']}, {c['connections']} times, median gap {c['repeats']['median_seconds']} s"
                                               for c in f["conversations"] if c["repeats"] and c["repeats"]["regular"]]}
@@ -49,7 +51,7 @@ def _evidence(ev: dict) -> dict:
             body |= {"process": f["process"] or f["pid"] or "none chosen", "records": f["records"], "matched_events": f["matched_events"], "operations": f["operations"],
                      "files_written": [f"record {x['record']} {x['time']} {x['path']} ({x['result']}) {x['detail']}" for x in f["events"]["file_writes"][:40]],
                      "autostart_writes": [f"record {x['record']} {x['path']}" for x in f["autostart_writes"]],
-                     "remote_endpoints": [f"{x['remote']} (first in record {x['first_record']})" for x in f["remote_endpoints"][:40]]}
+                     "remote_endpoints": [f"{x['remote']} (first in record {x['first_record']}" + (", only tried" if x.get("only_attempts") else "") + ")" for x in f["remote_endpoints"][:40]]}
         elif k == "dump":
             body |= {"pid": f["pid"], "dump_time": f["dump_time_utc"], "memory_bytes": f["memory_bytes"], "memory_regions": f["memory_regions"], "marker": f["marker"],
                      "urls": [f"{x['address']} {x['value']}" for x in f["urls"][:60]], "ip_like_values": [f"{x['address']} {x['value']}" for x in f["ips"][:60]],
@@ -231,7 +233,7 @@ def to_markdown(rep: dict) -> str:
                     continue
                 L.append(f"- **{k.replace('_', ' ')}**: {_fmt(v)}")
         L.append("")
-    return "\n".join(L)
+    return visible("\n".join(L))
 
 
 def _evidence_md(body: dict) -> list:

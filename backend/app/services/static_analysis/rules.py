@@ -213,7 +213,7 @@ def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
         verdict = {"label": "No verdict", "basis": "No model score for this file" + (f" ({ml.get('reason')})" if ml and ml.get("reason") else "") + ". Rules alone are not a verdict."}
     else:
         label = "Likely malicious" if prob >= VERDICT_MALICIOUS else "Suspicious" if prob >= 0.5 else NO_SIGN
-        verdict = {"label": label, "basis": f"EMBER2024 pre-trained model estimate {prob:.3f}. Likely malicious at 0.90 or more, Suspicious from 0.50. "
+        verdict = {"label": label, "basis": f"EMBER2024 pre-trained model estimate {int(prob * 1000) / 1000:.3f}. Likely malicious at 0.90 or more, Suspicious from 0.50. "
                    "Measured by the author, not by the model's creators: on 222 clean Windows files from Python packages 0 reached 0.90 and 2 reached 0.50; "
                    "on 258 malware files from the course set 211 (82%) reached 0.90 and 25 stayed below 0.50; on 46 more clean files from real tools 1 reached 0.90 (WinSW, a false positive). "
                    "The sets are small, do not cover packed, .NET or commercial files, and the public course malware was not checked against the model's training data, so 82% is probably an upper bound. "
@@ -222,7 +222,7 @@ def risk_terms(heuristics: list, ml: dict | None = None) -> dict:
         "verdict": verdict,
         "model_score_100": min(100, math.floor(round(prob * 100, 6))) if prob is not None else None,  # rounded down, so the score never reads above the line the label used
         "score": None,
-        "reason": "Rule results have no score; no combined score: the weights that would merge the ML term, heuristics and threat-intel are not defined. The verdict above uses the ML estimate alone",
+        "reason": "Rule results have no score; no combined score: the weights that would merge the ML term, heuristics and threat-intel are not defined. " + ("The verdict above uses the ML estimate alone" if verdict else "There is no verdict without a model score"),
         "terms": {
             "ml_probability": ml["malicious_probability"] if ml and ml.get("available") else None,
             "ml_note": "uncalibrated estimate from a public pre-trained model, not a verdict" if ml and ml.get("available") else None,

@@ -82,3 +82,11 @@ def defang_text(v: str) -> str:
     t = re.sub(r"(?i)javascript:", "javascript[:]", t)
     t = re.sub(r"(?i)\bwww\.", "www[.]", t)
     return t.replace("\r", " ").replace("\n", " ")
+
+
+_TURN = re.compile("[\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]")
+
+
+def visible(text: str) -> str:
+    """Characters that turn the text around, or that nobody can see, are written as codes: a name must not look like another name."""
+    return _TURN.sub(lambda m: f"\\u{ord(m[0]):04x}", text)

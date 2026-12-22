@@ -27,6 +27,47 @@ WIDE = re.compile(rb"(?:[\x20-\x7e]\x00){6,400}")
 KEEP = re.compile(rb"(?i)https?://|(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])|[a-z0-9-]{2,}\.[a-z]{2,}|\\run|/etc/|/tmp/|\.onion|cron")
 
 
+END = [float("inf")]
+
+
+def fence():
+    """Runs in the child just before strace starts. A kernel filter refuses, to all that follow, the calls that hide a process from the recorder or harm it."""
+    import ctypes
+    import struct
+
+    me, deny, fine, allow = os.getpid(), 0x50001, 0x50000, 0x7FFF0000
+    J, SET, LD, RET, JA = 0x15, 0x45, 0x20, 0x06, 0x05
+
+    def table(kills, limit, clone, clone3, prctl):
+        code = []
+        ins = lambda c, k, t=0, f=0: code.append(struct.pack("<HBBI", c, t, f, k & 0xFFFFFFFF))  # noqa: E731
+        ins(LD, 0)
+        for nr in kills:  # process 1 and the recorder are out of reach; a signal to "everybody" would hit them too, so it is answered and not sent
+            ins(J, nr, 0, 9), ins(LD, 16)
+            ins(J, 1, 5, 0), ins(J, me, 4, 0), ins(J, -me, 3, 0), ins(J, 0, 3, 0), ins(J, -1, 2, 0)
+            ins(RET, allow), ins(RET, deny), ins(RET, fine)
+        ins(J, limit, 0, 4), ins(LD, 16), ins(J, 0, 1, 0), ins(RET, deny), ins(RET, allow)  # limits of another process
+        ins(J, clone, 0, 4), ins(LD, 16), ins(SET, 0x00800000, 0, 1), ins(RET, deny), ins(RET, allow)  # CLONE_UNTRACED
+        ins(J, clone3, 0, 1), ins(RET, 0x50000 | 38)  # its flags are out of reach here; programs then use clone
+        ins(J, prctl, 0, 4), ins(LD, 16), ins(J, 4, 0, 1), ins(RET, fine), ins(RET, allow)  # PR_SET_DUMPABLE: answered, not done
+        ins(RET, allow)
+        return code
+
+    one = lambda c, k, t=0, f=0: struct.pack("<HBBI", c, t, f, k)  # noqa: E731
+    code = [one(LD, 4)]
+    for arch, t in ((0xC000003E, table((62, 200, 234, 129, 297), 302, 56, 435, 157)), (0x40000003, table((37, 238, 270, 178, 335), 340, 120, 435, 172)),
+                    (0xC00000B7, table((129, 130, 131, 138, 240), 261, 220, 435, 167))):  # the last one: an Intel image translated on an ARM computer
+        code += [one(J, arch, 1, 0), one(JA, len(t))] + t
+    code.append(one(RET, allow))
+    raw = ctypes.create_string_buffer(b"".join(code))
+    prog = ctypes.create_string_buffer(struct.pack("<HxxxxxxQ", len(code), ctypes.addressof(raw)))
+    if ctypes.CDLL(None, use_errno=True).prctl(22, 2, ctypes.c_void_p(ctypes.addressof(prog)), 0, 0):
+        os.write(FENCE[1], b"n")
+
+
+FENCE = [-1, -1]
+
+
 def fail(text):
     print(json.dumps({"error": text}))
     raise SystemExit(0)
@@ -59,7 +100,7 @@ def protect_self():
 
     if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0):  # PR_SET_DUMPABLE = 0: /proc/1/fd and /proc/1/mem are closed to it
         return "the sandbox could not protect its own report"
-    signal.signal(signal.SIGALRM, lambda *_: os._exit(3))  # the box ends by itself even when MAMZO was closed meanwhile
+    signal.signal(signal.SIGALRM, lambda *_: os._exit(3) if time.monotonic() >= END[0] else None)  # the box ends by itself even when MAMZO was closed meanwhile
     signal.signal(signal.SIGINT, lambda *_: None)  # the one signal Python would obey; the kernel drops the others for process 1
     return None
 
@@ -96,7 +137,7 @@ def emulate(job, data):
                           "strings": {"in_memory": {k: (v or [])[:4000] for k, v in mem.items()}}}, "problem": problem}
 
 
-def read_memory(pid, seen, odd):
+def read_memory(pid, seen, odd, until):
     """Text in the writable or odd parts of the program's memory. Only text that looks like an address, a path or a rule is kept."""
     try:
         maps = open(f"/proc/{pid}/maps", errors="replace").read().splitlines()
@@ -105,6 +146,8 @@ def read_memory(pid, seen, odd):
         return
     with mem:
         for line in maps:
+            if time.monotonic() > until:
+                return True
             f = line.split(None, 5)
             path = f[5] if len(f) > 5 else ""
             a, b = (int(x, 16) for x in f[0].split("-"))
@@ -123,7 +166,9 @@ def read_memory(pid, seen, odd):
             if f[0] in odd and blob[:4] == b"\x7fELF":
                 odd[f[0]]["program_header"] = True
             for rx, wide in ((TEXT, False), (WIDE, True)):
-                for m in rx.finditer(blob):
+                for k, m in enumerate(rx.finditer(blob)):
+                    if k % 500 == 0 and time.monotonic() > until:
+                        return True
                     t = m.group().replace(b"\0", b"") if wide else m.group()
                     if len(seen) < 6000 and KEEP.search(t) and t not in seen:
                         seen[t] = hex(a + m.start())
@@ -148,24 +193,41 @@ def programs(recorder):
 
 
 def left_files(path, data):
-    """What the sample left in the folders where it can write. Its names and file types are not trusted, and the time is limited."""
-    left, total, end = [], 0, time.monotonic() + 8
-    for root, _, files in (x for top in ("/work", "/tmp", "/var/tmp", "/dev/shm") for x in os.walk(top)):
-        for name in files[:200]:
-            p = os.path.join(root, name)
-            if len(left) >= 200 or total > 256 << 20 or time.monotonic() > end:
-                return left
-            try:
-                if not stat.S_ISREG(os.lstat(p).st_mode):  # opening a pipe would wait for ever
+    """What the sample left in the folders where it can write, and whether the list was cut. Its names and file types are not trusted, and the time is limited."""
+    left, end, own = [], time.monotonic() + 12, hashlib.sha256(data).hexdigest()
+    for top in ("/work", "/tmp", "/var/tmp", "/dev/shm"):
+        for root, dirs, files in os.walk(top):
+            for d in dirs:  # a folder can be closed even to its owner
+                p = os.path.join(root, d)
+                if not os.path.islink(p):
+                    try:
+                        os.chmod(p, 0o700)
+                    except OSError:
+                        pass
+            for name in files:
+                p = os.path.join(root, name)
+                if len(left) >= 200 or time.monotonic() > end:
+                    return left, True
+                try:
+                    if not stat.S_ISREG(os.lstat(p).st_mode):  # opening a pipe would wait for ever
+                        continue
+                    try:
+                        fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                    except PermissionError:
+                        os.chmod(p, 0o600)
+                        fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                    h = hashlib.sha256()
+                    with os.fdopen(fd, "rb") as f:
+                        size = os.fstat(f.fileno()).st_size
+                        while part := f.read(4 << 20):
+                            h.update(part)
+                            if time.monotonic() > end:
+                                return left, True
+                except OSError:
                     continue
-                with os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
-                    body = f.read(64 << 20)
-            except OSError:
-                continue
-            total += len(body)
-            if p != path or body != data:
-                left.append({"path": os.fsencode(p).decode("utf-8", "replace"), "size": len(body), "sha256": hashlib.sha256(body).hexdigest(), "changed": p == path})
-    return left
+                if p != path or h.hexdigest() != own:
+                    left.append({"path": os.fsencode(p).decode("utf-8", "replace"), "size": size, "sha256": h.hexdigest(), "changed": p == path})
+    return left, False
 
 
 def trace(job, data):
@@ -212,10 +274,11 @@ def trace(job, data):
         fcntl.fcntl(gate, fcntl.F_SETLEASE, fcntl.F_WRLCK)
     except OSError:
         return {"error": "The recording cannot be protected on this system, so the sample was not started."}
+    FENCE[:] = os.pipe()
     env = {"PATH": "/usr/bin:/bin", "HOME": "/work", "USER": "user", "LANG": "C"}
     oom(b"1000")  # the program inherits it: when memory runs out the kernel ends the program, not this script
     proc = subprocess.Popen(["strace", "-f", "-ttt", "-s", "256", "-e", "trace=!clock_gettime,gettimeofday,futex,rt_sigprocmask", "-o", log, path], cwd="/work", env=env,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=fence)
     oom(b"0")
     wait = time.monotonic() + 15
     while fcntl.fcntl(gate, fcntl.F_GETLEASE) == fcntl.F_WRLCK and proc.poll() is None and time.monotonic() < wait:
@@ -223,11 +286,17 @@ def trace(job, data):
     os.unlink(log)  # strace holds it open; nobody else can open it any more
     fcntl.fcntl(gate, fcntl.F_SETLEASE, fcntl.F_UNLCK)
     os.close(gate)
+    END[0] = time.monotonic() + job["seconds"] + 34
     signal.alarm(job["seconds"] + 35)
+    os.set_blocking(FENCE[0], False)
+    try:
+        fenced = not os.read(FENCE[0], 1)
+    except BlockingIOError:
+        fenced = True
     os.set_blocking(proc.stdout.fileno(), False)
     end, seen, odd, out, looks = time.monotonic() + job["seconds"], {}, {}, b"", 0
     next_look = time.monotonic() + 0.4
-    stopped = None
+    stopped, memory_cut = None, False
     while proc.poll() is None:
         now = time.monotonic()
         pull()
@@ -246,7 +315,7 @@ def trace(job, data):
         if now > next_look and looks < 12:
             for pid in programs(proc.pid):
                 try:
-                    read_memory(pid, seen, odd)
+                    memory_cut = bool(read_memory(pid, seen, odd, min(end, now + 1.5))) or memory_cut
                 except (OSError, ValueError, IndexError):
                     pass
             looks += 1
@@ -275,11 +344,11 @@ def trace(job, data):
     pull()
     text = b"".join(record)[:MAX_TRACE]
     try:
-        left = left_files(path, data)
+        left, files_cut = left_files(path, data)
     except (OSError, ValueError):
-        left = []
+        left, files_cut = [], True
     return {"strace": base64.b64encode(text).decode(), "program": path, "stopped": stopped, "exit_code": proc.returncode, "output": out[:4000].decode("latin-1"),
-            "files_left": left[:100], "memory": [{"address": a, "text": t.decode("latin-1")} for t, a in seen.items()],
+            "files_left": left, "files_cut": files_cut, "fenced": fenced, "memory_cut": memory_cut, "memory": [{"address": a, "text": t.decode("latin-1")} for t, a in seen.items()],
             "resolvers": re.findall(r"(?m)^\s*nameserver\s+(\S+)", open("/etc/resolv.conf", errors="replace").read())[:5] if os.path.exists("/etc/resolv.conf") else [],
             "odd_memory": list(odd.values())[:50], "memory_looks": looks}
 

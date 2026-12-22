@@ -280,7 +280,8 @@ def assess(data: bytes, structure: dict | None) -> dict:
         what = "UPX banner and UPX! magic" if upx["banner_found"] and upx["magic_offset"] is not None else (
             "UPX banner" if upx["banner_found"] else "UPX! magic")
         indicators.append({"type": "upx_marker", "section": None,
-                           "detail": f"{what} found. The file was probably packed with UPX (not unpacked by MAMZO)"})
+                           "detail": f"{what} found. " + ("The file was probably packed with UPX (not unpacked by MAMZO)" if upx["banner_found"] and upx["magic_offset"] is not None or any(s["packer_name_match"] for s in (structure or {}).get("sections", []))
+                                                                  else "One such text alone also appears in tools that look for UPX, so this is not enough to call the file packed")})
 
     pyi = _find_pyinstaller(data)
     if pyi:

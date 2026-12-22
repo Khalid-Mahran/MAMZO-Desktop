@@ -194,7 +194,7 @@ def _summary(item, st: dict) -> dict:
         "hashes": st["triage"]["hashes"],
         "pe": ({
             "machine": struct.get("machine"), "bits": struct.get("bits"), "is_dll": struct.get("is_dll"),
-            "timestamp_utc": struct.get("timestamp_utc"), "entry_point_rva": struct.get("entry_point_rva"),
+            "timestamp_utc": struct.get("timestamp_utc") or struct.get("timestamp_note"), "entry_point_rva": struct.get("entry_point_rva"),
             "sections": [{"name": s.get("name"), "entropy": s.get("entropy")} for s in struct.get("sections", [])],
             "overlay": struct.get("overlay"),
             "signature": struct.get("signature"),

@@ -364,7 +364,7 @@ def _verdict(execs: list, ident: dict, name: str = "") -> dict:
         light = light_for(p)
         label = {"red": "Likely malicious", "amber": "Suspicious", "green": "No strong sign (this does not mean safe)"}[light]
         where = "The file itself" if top["whole_file"] else f"The program hidden at byte {top['offset']}"
-        return {"light": light, "label": label, "percent": percent_of(p), "basis": f"{where} scored {p:.3f} with the EMBER2024 model.", "caution": CAUTION + _SCORE_NOTE}
+        return {"light": light, "label": label, "percent": percent_of(p), "basis": f"{where} scored {int(p * 1000) / 1000:.3f} with the EMBER2024 model.", "caution": CAUTION + _SCORE_NOTE}
     pes = [e for e in execs if e["format"] == "PE"]
     if pes:
         reason = (pes[0].get("ml") or {}).get("reason", "not scored")

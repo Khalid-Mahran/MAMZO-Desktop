@@ -17,7 +17,7 @@ import pefile
 SECURITY_DIR = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]
 SPC_INDIRECT_DATA = "1.3.6.1.4.1.311.2.1.4"
 HASHES = {"md5": hashlib.md5, "sha1": hashlib.sha1, "sha256": hashlib.sha256, "sha384": hashlib.sha384, "sha512": hashlib.sha512}
-MAX_BLOB = 4 * 1024 * 1024
+MAX_BLOB = 32 * 1024 * 1024
 
 
 def authenticode_hash(data, pe: pefile.PE, algo: str) -> bytes | None:
@@ -170,8 +170,12 @@ def verify(data, pe: pefile.PE) -> dict:
     sec = pe.OPTIONAL_HEADER.DATA_DIRECTORY[SECURITY_DIR]
     off, length = sec.VirtualAddress, sec.Size
     try:
-        if length < 8 or off <= 0 or off + length > len(data) or length > MAX_BLOB:
+        out["unreadable"] = True
+        if length < 8 or off <= 0 or off + length > len(data):
             out["detail"] = "certificate table is missing or outside the file"
+            return out
+        if length > MAX_BLOB:
+            out["detail"], out["unreadable"] = "certificate table is too large to check", False
             return out
         dw_len, rev, ctype = struct.unpack("<IHH", bytes(data[off:off + 8]))
         if ctype != 2 or dw_len < 8 or dw_len > length:
@@ -180,6 +184,7 @@ def verify(data, pe: pefile.PE) -> dict:
         blob = bytes(data[off + 8:off + dw_len])
         out["hidden_bytes"] = _unsigned_room(bytes(data[off:off + length]))
         sd = _signed_data(blob)
+        out["unreadable"] = False
         algo, signed_digest, content_raw = _spc_digest(sd)
         actual = authenticode_hash(data, pe, algo)
         if actual is None:
@@ -209,5 +214,5 @@ def verify(data, pe: pefile.PE) -> dict:
             out["integrity"] = "not_checked"
         out["detail"] = "Offline check only. valid_for_this_file means the signed parts of the file were not changed, not that the signer is trusted. The table of the signature itself is not signed."
     except Exception as exc:  # hostile or damaged blobs must never stop the analysis
-        out["integrity"], out["detail"] = "not_checked", f"could not read the signature ({type(exc).__name__})"
+        out["integrity"], out["signature_math"], out["detail"] = "not_checked", None, f"could not read the signature ({type(exc).__name__})"
     return out
