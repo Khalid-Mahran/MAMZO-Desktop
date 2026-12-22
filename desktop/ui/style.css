@@ -102,3 +102,6 @@ svg{width:100%;background:#050e1f;border:1px solid var(--line);border-radius:10p
 .lv-seen{color:#04142e;background:var(--bad);border-color:var(--bad)}.lv-can{color:var(--warn);border-color:#6a5224}.lv-hint{color:var(--mut)}
 #panel select{background:#050e1f;border:1px solid var(--line);color:var(--fg,#dbe7ff);border-radius:8px;padding:7px 9px}
 button:disabled{opacity:.5;cursor:default}
+
+h3,.kv>div{overflow-wrap:anywhere;min-width:0}
+#batch td{word-break:normal;overflow-wrap:anywhere}#batch td:nth-child(n+2),#batch th{white-space:nowrap}

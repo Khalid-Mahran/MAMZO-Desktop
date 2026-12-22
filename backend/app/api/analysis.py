@@ -69,8 +69,8 @@ def experiment_report(ids: str, title: str = "Static analysis experiment", db: S
         wanted = [uuid.UUID(x) for x in ids.split(",") if x.strip()]
     except ValueError:
         raise HTTPException(status_code=400, detail="ids must be a comma-separated list of analysis ids")
-    if not 1 <= len(wanted) <= 50:
-        raise HTTPException(status_code=400, detail="give between 1 and 50 analysis ids")
+    if not 1 <= len(wanted) <= 100:
+        raise HTTPException(status_code=400, detail="give between 1 and 100 analysis ids")
     items = []
     for a in wanted:
         item, result = _result_for(db, a)
@@ -160,7 +160,7 @@ def get_node(analysis_id: uuid.UUID, sha256: str, db: Session = Depends(get_db))
 
 def _node_details(out: dict, node: dict, sha256: str, blob) -> dict:
     if node["kind"] != "pe":
-        out["iocs"] = find_iocs(extract_strings(blob, 5, 500))
+        out["iocs"] = find_iocs(extract_strings(blob, 5, 100_000, whole=True))
         return out
     from app.services import analysis_runner
     from app.services.static_analysis import deadline

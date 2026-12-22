@@ -39,7 +39,10 @@ def status():
 @router.put("/intel/{service}")
 def put_key(service: str, body: KeyIn):
     _available(service)
-    intel.set_key(service, body.api_key, body.name)
+    try:
+        intel.set_key(service, body.api_key, body.name)
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
     return intel.key_info(service)
 
 

@@ -14,6 +14,12 @@ _EXIT = {"green": 0, "amber": 1, "red": 2, "grey": 3}
 _DOT = {"red": "RED", "amber": "AMBER", "green": "GREEN", "grey": "GREY"}
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):  # the usual code 2 would read as "red"
+        self.print_usage(sys.stderr)
+        self.exit(64, f"{self.prog}: {message}\n")
+
+
 def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
     try:
         with open(path, "rb") as f:
@@ -23,6 +29,9 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
         return 64
     if len(data) > inspector.MAX_BYTES:
         print("file is larger than 200 MB", file=sys.stderr)
+        return 64
+    if not data:
+        print(f"{path} is empty", file=sys.stderr)
         return 64
     name = validation.sanitize_filename(path.replace("\\", "/").split("/")[-1])
     try:
@@ -55,8 +64,12 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
         print(ex["what_to_do_" + lang])
         print(ex["caution_" + lang])
     if stix_out:
-        with open(stix_out, "w", encoding="utf-8") as f:
-            json.dump(stix_export.build(st), f, indent=2, ensure_ascii=False)
+        try:
+            with open(stix_out, "w", encoding="utf-8") as f:
+                json.dump(stix_export.build(st), f, indent=2, ensure_ascii=False)
+        except OSError as e:
+            print(f"cannot write {stix_out}: {e.strerror}", file=sys.stderr)
+            return 64
     return _EXIT[lamp["light"]]
 
 
@@ -101,7 +114,7 @@ def _evidence(a) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="mamzo", description="Static malware triage. This command reads the file and does not run it.")
+    ap = _Parser(prog="mamzo", description="Static malware triage. This command reads the file and does not run it.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("scan", help="scan one file")
     s.add_argument("file")

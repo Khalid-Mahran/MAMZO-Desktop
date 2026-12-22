@@ -109,7 +109,7 @@ def _run_box(args: list, timeout: float, data: bytes):
 def status() -> dict:
     out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": False, "build": _build["state"], "log": _build["log"][-1500:]}
     if not out["docker"]:
-        return {**out, "message": "Docker is not installed."}
+        return {**out, "message": "Docker is not installed. Install Docker Desktop, start it, then press Check again. All other tabs work without it."}
     try:
         r = _call(["version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"], 15)
         if r.returncode or b"/" not in r.stdout:

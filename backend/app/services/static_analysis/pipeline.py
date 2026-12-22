@@ -63,8 +63,8 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         arch = archive.list_zip(data)
 
     # ZIP members are compressed, so strings from the container itself would be noise.
-    full = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, IOC_STRINGS)
-    strings = {"ascii": full["ascii"][:MAX_STRINGS], "utf16": full["utf16"][:MAX_STRINGS],
+    full = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, IOC_STRINGS, whole=True)
+    strings = {"ascii": [s[:300] for s in full["ascii"][:MAX_STRINGS]], "utf16": [s[:300] for s in full["utf16"][:MAX_STRINGS]],
                "truncated": full["truncated"] or len(full["ascii"]) > MAX_STRINGS or len(full["utf16"]) > MAX_STRINGS}
     pk = packing.assess(data, structure)
     for s in (elf or {}).get("segments", []):
@@ -104,7 +104,25 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
+
+
+def _add_members(result: dict, evidence: list) -> None:
+    """The indicators of the files inside an archive belong in its report too, each with the name of the file it is in."""
+    where, cats, systems = {}, set(), set()
+    for ev in evidence:
+        cats.update(i["category"] for i in ev["import_indicators"])
+        systems.update(["Windows"] if ev["is_pe"] else ["Linux"] if ev.get("is_elf") else [])
+        for k, vals in ev["iocs"].items():
+            have = result["iocs"].setdefault(k, [])
+            for v in vals:
+                if v not in have and len(have) < 200:
+                    have.append(v)
+                if len(where) < 1000:
+                    where.setdefault(v, ev["name"])
+    result["found_in"] = where
+    result["iocs_not_in_file"] = sorted({v for vals in result["iocs"].values() for v in vals})[:400]  # compressed: not plain in the archive itself
+    result["member_facts"] = {"categories": sorted(cats), "systems": sorted(systems)}
 
 
 def analyze(
@@ -134,6 +152,8 @@ def analyze(
             "yara": yara_gen.generate(eco["evidence"]),
         }
     )
+    if detected_type == "zip":
+        _add_members(result, eco["evidence"])
     result["coverage"] = {**COVERAGE, **EXTRA_COVERAGE}
     result["limitations"] = LIMITATIONS_V2
     return _redact_tree(result)

@@ -1,8 +1,16 @@
 """Scan a sample with YARA rules: the user's own file, or the small set below. The rules in the set describe behaviour, not families."""
+import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 MAX_RULES = 4 * 1024 * 1024
 SECONDS = 40
+TOTAL_SECONDS = 60  # compiling hostile rules can take minutes and gigabytes, so all of it runs in a process of its own with limits
+MEMORY = 2 * 1024 ** 3
 OWN = r'''
 rule MAMZO_keyboard_log : hint { strings: $a = "GetAsyncKeyState" $b = "SetWindowsHookEx" $c = "[ENTER]" nocase $d = "[BACKSPACE]" nocase $e = "[CAPSLOCK]" nocase condition: 1 of ($a,$b) and 2 of ($c,$d,$e) }
 rule MAMZO_ransom_note : hint { strings: $a = "your files have been encrypted" nocase wide ascii $b = "all your files" nocase wide ascii $c = "decrypt" nocase wide ascii $d = "bitcoin" nocase wide ascii $e = ".onion" nocase wide ascii condition: 1 of ($a,$b) and 2 of ($c,$d,$e) }
@@ -29,23 +37,77 @@ def available() -> bool:
         return False
 
 
+def child_main() -> None:
+    try:
+        import resource
+
+        if sys.platform != "darwin":
+            resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+    except Exception:  # noqa: BLE001 - no such limit on this system
+        pass
+    with open(0, "rb", closefd=False) as f:
+        n = json.loads(f.readline())
+        rules = f.read(n).decode("utf-8") if n is not None else None
+        data = f.read()
+    try:
+        out = _scan(data, rules)
+    except YaraError as e:
+        out = {"error": str(e)}
+    except MemoryError:
+        out = {"error": "The rules need too much memory."}
+    with open(1, "w", encoding="utf-8", closefd=False) as f:
+        f.write(json.dumps(out))
+
+
 def scan(data, rules_text: str | None = None) -> dict:
+    raw = None if rules_text is None else rules_text.encode("utf-8", "replace")
+    if raw is not None and len(raw) > MAX_RULES:
+        raise YaraError("The rule file is larger than 4 MB.")
+    from app.services.static_analysis.ml_ember import _ENV_KEEP
+
+    env = {k: v for k, v in os.environ.items() if k in _ENV_KEEP}
+    if getattr(sys, "frozen", False):
+        for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"):
+            env.pop(k, None)
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        cmd = [sys.executable, "--yara-child"]
+    else:
+        cmd = [sys.executable, "-E", "-c", f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[3])!r}); from app.services.static_analysis.yara_scan import child_main; child_main()"]
+    head = json.dumps(None if raw is None else len(raw)).encode() + b"\n" + (raw or b"")
+    with tempfile.TemporaryDirectory() as cwd:
+        try:
+            r = subprocess.run(cmd, input=head + bytes(data[:256 * 1024 * 1024]), capture_output=True, timeout=TOTAL_SECONDS, cwd=cwd, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            raise YaraError(f"The rules took longer than {TOTAL_SECONDS} seconds and were stopped.")
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        raise YaraError("The scan was stopped, most likely because the rules need too much memory.")
+    if "error" in out:
+        raise YaraError(out["error"])
+    return out
+
+
+def _scan(data, rules_text: str | None = None) -> dict:
     try:
         import yara
     except ImportError:
         raise YaraError("The yara-python package is not installed.")
     own = rules_text is None
     text = OWN if own else rules_text
-    if len(text.encode("utf-8", "replace")) > MAX_RULES:
-        raise YaraError("The rule file is larger than 4 MB.")
+    if "\0" in text or text.count("\ufffd") > 20:
+        raise YaraError("This is not a text file with YARA rules.")
     try:
         rules = yara.compile(source=text, includes=False)  # no include: a rule file must not read other files
-    except (yara.Error, UnicodeEncodeError) as e:
+    except (yara.Error, UnicodeEncodeError, ValueError) as e:
         raise YaraError("The rules do not compile: " + re.sub(r"\s+", " ", str(e))[:200])
+    count = sum(1 for _ in rules)
+    if not count:
+        raise YaraError("There are no rules in this file.")
     from app.services.static_analysis.sanitize import scrub
 
     try:
-        hits = rules.match(data=bytes(data) if len(data) <= 256 * 1024 * 1024 else bytes(data[:256 * 1024 * 1024]), timeout=SECONDS)
+        hits = rules.match(data=data, timeout=SECONDS)
     except yara.TimeoutError:
         raise YaraError(f"The scan took longer than {SECONDS} seconds and was stopped.")
     except yara.Error as e:
@@ -59,4 +121,4 @@ def scan(data, rules_text: str | None = None) -> dict:
             if len(places) >= 12:
                 break
         out.append({"rule": h.rule, "tags": list(h.tags), "description": scrub(str(h.meta.get("description") or ""))[:300], "places": places[:12]})
-    return {"source": "MAMZO's own small set" if own else "your rule file", "rules": sum(1 for _ in rules), "matches": out, "more": max(0, len(hits) - 200), "note": "A match says the pattern is in the file. Clean software can match too, above all rules marked hint."}
+    return {"source": "MAMZO's own small set" if own else "your rule file", "rules": count, "matches": out, "more": max(0, len(hits) - 200), "note": "A match says the pattern is in the file. Clean software can match too, above all rules marked hint."}

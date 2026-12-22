@@ -97,6 +97,7 @@ def load(data: bytes) -> pefile.PE:
         directories=[
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
             pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"],
+            pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
         ]
     )
     return pe
@@ -192,11 +193,16 @@ def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
         signature["verification"] = authenticode.verify(data, pe)
     overlay_end = sig_off if sig_ok and sig_off >= end else total
     ov_size = max(0, overlay_end - end) if end < total else 0
+    after = total - (sig_off + sig_size) if sig_ok and sig_off >= end else 0  # bytes behind the signature: added after signing
+    if after and not ov_size:
+        end, ov_size = sig_off + sig_size, after
     overlay = {"present": ov_size > 0, "offset": hex(end) if ov_size else None, "size": ov_size}
     if ov_size:
         head = bytes(data[end:end + 8])
         overlay.update({"entropy": shannon_range(data, end, ov_size), "first_bytes": head.hex(),
                         "looks_like": _magic_name(head)})
+    if after:
+        overlay["after_signature"] = after
     return overlay, signature
 
 
@@ -255,11 +261,12 @@ def list_resources(pe: pefile.PE) -> dict:
 
 def list_imports(pe: pefile.PE) -> list:
     out = []
-    for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
+    both = [(e, False) for e in getattr(pe, "DIRECTORY_ENTRY_IMPORT", [])] + [(e, True) for e in getattr(pe, "DIRECTORY_ENTRY_DELAY_IMPORT", [])]
+    for entry, delayed in both:  # a delay-loaded library is loaded when its first function is called
         funcs = []
         for imp in entry.imports:
             funcs.append(imp.name.decode("latin-1") if imp.name else f"ord{imp.ordinal}")
-        out.append({"dll": entry.dll.decode("latin-1"), "functions": funcs})
+        out.append({"dll": entry.dll.decode("latin-1") if entry.dll else "?", "functions": funcs, **({"delayed": True} if delayed else {})})
     return out
 
 
@@ -267,7 +274,7 @@ def list_exports(pe: pefile.PE, cap: int = 200) -> list:
     exp = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
     if not exp:
         return []
-    names = [s.name.decode("latin-1") for s in exp.symbols if s.name]
+    names = [s.name.decode("latin-1") if s.name else f"ord{s.ordinal}" for s in exp.symbols]
     return names[:cap]
 
 
@@ -285,5 +292,5 @@ def import_indicators(imports: list) -> list:
         for fn in lib["functions"]:
             hit = _lookup(fn)
             if hit:
-                out.append({"dll": lib["dll"], "function": fn, "category": hit[0], "note": hit[1]})
+                out.append({"dll": lib["dll"], "function": fn, "category": hit[0], "note": hit[1], **({"delayed": True} if lib.get("delayed") else {})})
     return out

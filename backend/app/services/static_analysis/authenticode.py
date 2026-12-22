@@ -55,6 +55,8 @@ def authenticode_hash(data, pe: pefile.PE, algo: str) -> bytes | None:
     if size > hashed:
         extra_end = min(size, cert_start) if cert_start >= hashed else size
         h.update(data[hashed:extra_end])
+        if cert_start >= hashed:
+            h.update(data[cert_start + sec.Size:])  # anything behind the signature counts as part of the file
     return h.digest()
 
 

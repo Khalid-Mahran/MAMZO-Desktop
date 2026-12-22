@@ -67,6 +67,7 @@ def prepare_environment() -> None:
     os.environ["MAX_UPLOAD_MB"] = "5120"  # 5 GB; files are streamed to disk and memory-mapped
     os.environ["MAMZO_SETTINGS"] = str(DATA / "settings.json")
     os.environ.setdefault("MAMZO_TOKEN", secrets.token_urlsafe(24))  # only this run's window knows it (tests may set their own)
+    os.environ["MAMZO_TICKET"] = secrets.token_urlsafe(24)  # opens the first page, then loses its value
     os.environ.setdefault("MAMZO_REQUIRE_TOKEN", "1")  # without a token the API refuses to answer
     sys.path.insert(0, str(HOME / "backend"))
 
@@ -148,7 +149,7 @@ def show_native_window(port: int) -> bool:
     try:
         api = Api()
         api._window = webview.create_window(
-            "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TOKEN']}", js_api=api, width=1320, height=860,
+            "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TICKET']}", js_api=api, width=1320, height=860,
             min_size=(980, 640), background_color="#071225",
         )
         webview.start()
@@ -169,6 +170,7 @@ def show_app_window(open_url: str) -> bool:
 
     env = dict(os.environ)
     env.pop("MAMZO_TOKEN", None)
+    env.pop("MAMZO_TICKET", None)
     if getattr(sys, "frozen", False):  # PyInstaller puts its own libraries first; the browser needs those of the system
         old = env.pop("LD_LIBRARY_PATH_ORIG", None)
         env.pop("LD_LIBRARY_PATH", None)
@@ -210,13 +212,18 @@ def main() -> None:
         from app.services.static_analysis.ml_ember import child_main
         child_main(sys.argv[2])
         return
+    if sys.argv[1:] == ["--yara-child"]:  # the app scanning with YARA rules in a separate process
+        sys.path.insert(0, str(HOME / "backend"))
+        from app.services.static_analysis.yara_scan import child_main as yara_main
+        yara_main()
+        return
     if "--mcp" in sys.argv[1:]:
         run_mcp()
         return
     prepare_environment()
     server, port = start_server()
     url = f"http://127.0.0.1:{port}/"
-    open_url = f"{url}?t={os.environ['MAMZO_TOKEN']}"  # the token is not printed
+    open_url = f"{url}?t={os.environ['MAMZO_TICKET']}"  # not printed
     say(f"MAMZO is running at {url}")
     try:
         if os.environ.get("MAMZO_HEADLESS") == "1":  # tests: serve only, no window, no browser

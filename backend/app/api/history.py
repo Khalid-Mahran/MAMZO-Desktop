@@ -1,5 +1,6 @@
 """History, similarity and comparison (local database only)."""
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -12,11 +13,41 @@ from app.services import app_settings, history
 router = APIRouter()
 
 
+def _busy(item: Investigation) -> bool:
+    """Being analyzed now. One that has been "running" for an hour was left behind when the program was closed."""
+    made = item.created_at if item.created_at.tzinfo else item.created_at.replace(tzinfo=timezone.utc)
+    return item.status == "running" and datetime.now(timezone.utc) - made < timedelta(hours=1)
+
+
 @router.get("/history")
 def list_history(db: Session = Depends(get_db)):
     rows = db.query(Investigation).order_by(Investigation.created_at.desc()).limit(200).all()
     return [{"analysis_id": str(r.id), "filename": r.filename, "sha256": r.sha256, "size_bytes": r.size_bytes,
              "detected_type": r.detected_type, "status": r.status, "created_at": r.created_at.isoformat()} for r in rows]
+
+
+@router.delete("/analysis/{analysis_id}")
+def delete_analysis(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
+    item = db.get(Investigation, analysis_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    if _busy(item):
+        raise HTTPException(status_code=409, detail="This analysis is still running")
+    history.delete(db, item)
+    return {"deleted": 1}
+
+
+@router.delete("/history")
+def delete_all(db: Session = Depends(get_db)):
+    """Every finished analysis with its sample, results and evidence."""
+    n = busy = 0
+    for item in db.query(Investigation).all():
+        if _busy(item):
+            busy += 1
+            continue
+        history.delete(db, item)
+        n += 1
+    return {"deleted": n, "still_running": busy}
 
 
 @router.get("/analysis/{analysis_id}/similar")

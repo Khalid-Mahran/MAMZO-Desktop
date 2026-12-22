@@ -49,6 +49,21 @@ def save(db: Session, analysis_id: uuid.UUID, fp: dict) -> None:
     db.commit()
 
 
+def delete(db: Session, item: Investigation) -> None:
+    """Remove one analysis with everything that belongs to it: the sample, the stored results, both database rows."""
+    from pathlib import Path
+
+    from app.services import zip_password
+
+    path = Path(item.stored_path)
+    for f in [path, *path.parent.glob(path.name + ".*")]:
+        f.unlink(missing_ok=True)
+    zip_password.forget(item.id)
+    db.query(Fingerprint).filter(Fingerprint.analysis_id == item.id).delete()
+    db.delete(item)
+    db.commit()
+
+
 def _jaccard(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
@@ -84,7 +99,7 @@ def find_similar(db: Session, analysis_id: uuid.UUID, limit: int = 20) -> dict:
         return {"available": False, "disabled": True, "matches": [], "note": "History is switched off."}
     me = db.get(Fingerprint, analysis_id)
     if me is None:
-        return {"available": False, "matches": [], "note": "Run the analysis first."}
+        return {"available": False, "matches": [], "note": "This analysis is not in the comparison memory. Open the file again to compare it."}
     mine = _load(me)
     names = {i.id: i for i in db.query(Investigation).all()}
     matches = []

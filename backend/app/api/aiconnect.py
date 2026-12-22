@@ -6,6 +6,7 @@ button, adds a `mamzo` entry to Claude Desktop's own config file (after making a
 import json
 import os
 import shutil
+import tempfile
 import sys
 import time
 from pathlib import Path
@@ -95,7 +96,7 @@ def add_to_claude_desktop(body: FoldersBody) -> dict:
         raise HTTPException(400, problem)
     folders = _folders(body.folders)
     Path(folders[0]).mkdir(parents=True, exist_ok=True)
-    cfg = desktop_config_path()
+    cfg = desktop_config_path().resolve()  # a link stays a link
     data: dict = {}
     if cfg.exists():
         try:
@@ -110,8 +111,11 @@ def add_to_claude_desktop(body: FoldersBody) -> dict:
         cfg.parent.mkdir(parents=True, exist_ok=True)
         backup = None
     data.setdefault("mcpServers", {})["mamzo"] = entry(folders)
-    tmp = cfg.with_name(cfg.name + ".mamzo-tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    mode = cfg.stat().st_mode & 0o777 if cfg.exists() else 0o600  # the file can hold secrets of other servers: keep its rights
+    fd, tmp = tempfile.mkstemp(dir=cfg.parent, prefix=cfg.name + ".")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.chmod(tmp, mode)
     os.replace(tmp, cfg)
     return {"ok": True, "config": str(cfg), "backup": str(backup) if backup else None, "folders": folders,
             "next": "Quit Claude Desktop completely and open it again, then ask it to call mamzo_info."}

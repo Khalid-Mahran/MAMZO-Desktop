@@ -23,10 +23,13 @@ const fmtBytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(
 
 let DISASM = Object.create(null), DIS_MEMBER = null, DATA = null, REPORT_MD = null, ACTIVE = "Overview";
 
-function status(msg, err) {
+let PREFIX = "", FADE = 0;  // "File 3 of 55: name" during a batch; the timer that hides a short message
+function status(msg, err, seconds) {
   const s = $("status");
-  s.hidden = !msg;
-  s.textContent = msg || "";
+  clearTimeout(FADE);
+  if (seconds) FADE = setTimeout(() => status(""), seconds * 1000);
+  s.hidden = !msg && !PREFIX;
+  s.textContent = PREFIX + (msg || "");
   s.className = "status" + (err ? " err" : "");
 }
 
@@ -52,6 +55,12 @@ function show(i) {
 }
 
 function closeSession(i) {
+  if (i !== CUR && CUR >= 0) {  // closing another tab must not move the user
+    snapshot();
+    SESSIONS.splice(i, 1);
+    if (i < CUR) CUR -= 1;
+    return drawSessions();
+  }
   SESSIONS.splice(i, 1);
   if (!SESSIONS.length) { CUR = -1; $("result").hidden = true; drawSessions(); return; }
   CUR = -1;
@@ -144,15 +153,17 @@ async function analyzeMany(fileList) {
   const rows = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
-    status(`File ${i + 1} of ${files.length}: ${f.name}`);
+    PREFIX = `File ${i + 1} of ${files.length}: ${f.name}. `;
+    status("");
     try {
       const meta = await upload(f, pw);
       const idx = await openAnalysis(meta.analysis_id, f.name, { quiet: true, noShow: true });
-      rows.push({ name: f.name, sid: idx == null ? null : SESSIONS[idx].id, err: null });
+      rows.push({ name: f.name, sid: idx == null ? null : SESSIONS[idx].id, d: idx == null ? null : SESSIONS[idx].DATA, err: null });
     } catch (e) {
       rows.push({ name: f.name, sid: null, err: e.message });
     }
   }
+  PREFIX = "";
   status(files.length < fileList.length ? `Only the first ${BATCH_MAX} files were analyzed.` : "");
   drawBatch(rows);
   const first = rows.find((r) => rowIdx(r) >= 0);
@@ -171,8 +182,8 @@ const sigShort = (sg) => !sg ? "n/a" : !sg.present ? "none" : ({ valid_for_this_
 const rowIdx = (r) => (r.sid == null ? -1 : SESSIONS.findIndex((t) => t.id === r.sid));
 
 function batchRow(r) {
-  if (rowIdx(r) < 0) return [r.name, "refused", "", "", "", "", "", "", r.err || "failed"];
-  const d = SESSIONS[rowIdx(r)].DATA, hits = d.risk.terms.heuristic_hits;
+  if (r.sid == null) return [r.name, "refused", "", "", "", "", "", "", r.err || "failed"];
+  const d = r.d, hits = d.risk.terms.heuristic_hits;
   const pk = [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
   const sg = d.structure && d.structure.signature;
   return [r.name, d.triage.file_type.format, d.triage.hashes.sha256.slice(0, 16), fmtBytes(d.triage.size_bytes), String(d.graph.nodes.length),
@@ -184,16 +195,18 @@ function drawBatch(rows) {
   const data = rows.map(batchRow);
   const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", ""];
   const csv = [head.slice(0, 8).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
-  const view = data.map((r, i) => r.map((c, j) => (j === 8 ? (rowIdx(rows[i]) >= 0 ? h("button", { class: "ghost", onclick: () => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else status("That analysis tab was closed.", true); } }, "Open") : c) : c)));
+  const view = data.map((r, i) => r.map((c, j) => (j === 8 ? (rows[i].sid != null ? h("button", { class: "ghost", onclick: async () => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); toResult(); } }, "Open") : c) : c)));
   box.hidden = false;
   box.replaceChildren(h("h3", {}, `Batch results (${rows.length} files)`),
-    h("div", { class: "row" }, saver("mamzo_batch.csv", csv),
-      ...(rows.some((r) => rowIdx(r) >= 0) ? [h("button", { class: "ghost", onclick: () => saveDocx("/api/reports/experiment?ids=" + rows.filter((r) => rowIdx(r) >= 0).map((r) => SESSIONS[rowIdx(r)].id).slice(0, 200).join(","),
+    h("div", { class: "row" }, saver("mamzo_batch.csv", "\ufeff" + csv),
+      ...(rows.some((r) => r.sid != null) ? [h("button", { class: "ghost", onclick: () => saveDocx("/api/reports/experiment?ids=" + rows.filter((r) => r.sid != null).map((r) => r.sid).slice(0, 100).join(","),
         "mamzo_experiment.docx", "Building the experiment report…") }, "Experiment report (.docx)")] : []),
       h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Hide")),
     table(head, view),
     h("div", { class: "note" }, "Hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
 }
+
+const toResult = () => $("result").scrollIntoView({ block: "start" });
 
 const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Behavior", "Evidence", "Report"];
 
@@ -217,7 +230,7 @@ function Disassembly() {
   const root = DATA.detected_type === "pe" || DATA.detected_type === "elf";
   const members = (DATA.graph.nodes || []).filter((n) => (n.kind === "pe" || n.kind === "elf") && n.depth === 1 && n.label.includes("!"))
     .map((n) => n.label.slice(n.label.indexOf("!") + 1));
-  if (!root && !members.length) return [h("div", { class: "note" }, "No program to disassemble in this sample.")];
+  if (!root && !members.length) return [...Unread(), h("div", { class: "note" }, "No program to disassemble in this sample.")];
   const picker = root ? [] : [h("div", { class: "note" }, "Choose a PE inside the archive:"),
     h("nav", { class: "tabs" }, members.map((m) => h("button", { class: m === DIS_MEMBER ? "on" : "", onclick: () => { DIS_MEMBER = m; render(); } }, m)))];
   if (!root && !DIS_MEMBER) return picker;
@@ -320,9 +333,23 @@ function lampOfData() {
   return lamp(light, DATA.risk.verdict ? DATA.risk.verdict.label : "No verdict", pct, false);
 }
 
+// What was NOT read must be said first: a quiet result of an archive that could not be opened looks like a clean one.
+function Unread() {
+  const cut = (DATA.graph && DATA.graph.truncated) || [], bad = (DATA.archive || {}).parse_error;
+  const count = (k) => cut.filter((t) => t.reason === k).length;
+  const say = [];
+  if (bad) say.push("This ZIP is damaged and could not be opened. Nothing in it was checked.");
+  if (count("wrong_password")) say.push(`Wrong password: ${count("wrong_password")} file(s) could not be opened and were NOT checked. Type the right password above and choose the ZIP again.`);
+  if (count("encrypted_member")) say.push(`${count("encrypted_member")} file(s) need a password and were NOT checked. Type it above (often "infected") and choose the ZIP again.`);
+  const rest = cut.length - count("wrong_password") - count("encrypted_member");
+  if (rest > 0) say.push(`${rest} part(s) were skipped or cut. The Graph tab lists them.`);
+  return say.map((x) => h("div", { class: "status err" }, x));
+}
+
 function Overview() {
   const t = DATA.triage, pk = DATA.packing;
   return [
+    ...Unread(),
     h("h3", {}, "Sample"),
     kv([["Name", DATA.filename], ["Type", t.file_type.description], ["Size", fmtBytes(t.size_bytes)],
         ["MD5", t.hashes.md5], ["SHA-1", t.hashes.sha1], ["SHA-256", t.hashes.sha256], ["Analyzed", DATA.analyzed_at]]),
@@ -613,7 +640,7 @@ function Mitre() {
   return out;
 }
 
-function saver(name, text) {
+function saver(name, text, label) {
   return h("button", { class: "ghost", onclick: async () => {
     if (window.pywebview && window.pywebview.api) {
       const r = await window.pywebview.api.save_text(name, text);
@@ -627,7 +654,7 @@ function saver(name, text) {
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       status("Downloaded " + name);
     }
-  } }, "Save…");
+  } }, label || "Save…");
 }
 
 function Yara() {
@@ -727,8 +754,8 @@ function wordButton() {
 }
 
 function Report() {
-  return [h("div", { class: "row" }, wordButton(), saver(`mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.md`, REPORT_MD),
-          saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, JSON.stringify(DATA, null, 2))),
+  return [h("div", { class: "row" }, wordButton(), saver(`mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.md`, REPORT_MD, "Save Markdown…"),
+          saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, JSON.stringify(DATA, null, 2), "Save JSON…")),
     h("pre", {}, REPORT_MD || "report unavailable"),
     h("h3", {}, "Verdict light"), lampOfData(),
     h("div", { class: "note" }, "Colour and percentage come from the EMBER2024 model score only. Red from 90%, amber from 50%, green below 50%. It is a raw model score, not a probability and not proof; green means no strong sign, not safe.")];
@@ -743,6 +770,23 @@ drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) analyzeM
 window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
+// A button that asks once more before it deletes.
+function twice(label, sure, act) {
+  let armed = false;
+  const b = h("button", { class: "ghost", onclick: async () => {
+    if (armed) { armed = false; b.textContent = label; return act(); }
+    armed = true; b.textContent = sure;
+    setTimeout(() => { armed = false; b.textContent = label; }, 5000);
+  } }, label);
+  return b;
+}
+
+// Close the tabs of analyses that no longer exist.
+function gone(ids) {
+  for (let i = SESSIONS.length - 1; i >= 0; i--) if (!ids || ids.includes(SESSIONS[i].id)) closeSession(i);
+  if (!ids) $("batch").hidden = true;
+}
+
 async function showHistory() {
   let rows;
   try {
@@ -754,7 +798,14 @@ async function showHistory() {
   box.hidden = !box.hidden;
   if (box.hidden) return;
   box.replaceChildren(rows.length ? table(["File", "Type", "Size", "When", ""], rows.map((r) => [r.filename, r.detected_type, `${(r.size_bytes / 1048576).toFixed(1)} MB`, localTime(r.created_at),
-    h("button", { class: "ghost", onclick: () => { box.hidden = true; openAnalysis(r.analysis_id, r.filename); } }, "Open")])) : h("div", { class: "note" }, "No analyses yet."));
+    h("div", { class: "row" }, h("button", { class: "ghost", onclick: async () => { box.hidden = true; await openAnalysis(r.analysis_id, r.filename); toResult(); } }, "Open"),
+      twice("Delete", "Delete for good?", async () => {
+        const d = await fetch(`/api/analysis/${r.analysis_id}`, { method: "DELETE" });
+        if (!d.ok) return status(`Could not delete: ${await detail(d)}`, true);
+        gone([r.analysis_id]);
+        box.hidden = true;
+        await showHistory();
+      }))])) : h("div", { class: "note" }, "No analyses yet."));
 }
 $("hist").addEventListener("click", showHistory);
 const mem = $("mem");
@@ -764,21 +815,28 @@ mem.addEventListener("change", async () => {
     const r = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history_enabled: mem.checked }) });
     if (!r.ok) throw new Error(await detail(r));
   } catch (e) { mem.checked = !mem.checked; return status(`The setting was not saved: ${e.message || "request failed"}`, true); }
-  status(mem.checked ? "Remembering analyses on this computer." : "History is off: new analyses are not remembered and not compared.");
-  setTimeout(() => status(""), 3000);
+  status(mem.checked ? "New files are compared with the ones analyzed before." : "New files are not compared with earlier ones. History still lists them until you delete them.", false, 5);
   SIM = null;
-  if (ACTIVE === "Similar") render();
+  if (CUR >= 0 && ACTIVE === "Similar") render();
 });
+let FORGET = 0;
 $("forget").addEventListener("click", async () => {
-  let r;
+  const b = $("forget"), label = "Delete history";
+  if (!FORGET) {
+    b.textContent = "Delete ALL analyses and samples?";
+    FORGET = setTimeout(() => { FORGET = 0; b.textContent = label; }, 5000);
+    return;
+  }
+  clearTimeout(FORGET); FORGET = 0; b.textContent = label;
   try {
-    const resp = await fetch("/api/history/memory", { method: "DELETE" });
-    if (!resp.ok) return status(`Could not forget: ${await detail(resp)}`, true);
-    r = await resp.json();
-  } catch { return status("Could not forget: request did not complete.", true); }
-  status(`Forgot ${r.cleared} remembered fingerprint(s). Analyses and reports are kept.`);
-  setTimeout(() => status(""), 4000);
-  SIM = null;
+    let r = await fetch("/api/history", { method: "DELETE" });
+    if (!r.ok) return status(`Could not delete: ${await detail(r)}`, true);
+    r = await r.json();
+    await fetch("/api/history/memory", { method: "DELETE" });
+    gone(null);
+    $("history").hidden = true;
+    status(`Deleted ${r.deleted} analysis(es) with their samples, results and evidence.` + (r.still_running ? ` ${r.still_running} still running and kept.` : ""), false, 6);
+  } catch { status("Could not delete: request did not complete.", true); }
 });
 
 // ---- optional online services (hash lookups; only the SHA-256 is ever sent) ----
@@ -812,7 +870,7 @@ function drawServices() {
   const box = $("services");
   const msg = h("div", { class: "note" }, "");
   const say = (t, cls) => { msg.textContent = t; msg.className = "note " + (cls || ""); };
-  const reload = async () => { await refreshNet(); drawServices(); if (DATA) render(); };
+  const reload = async () => { await refreshNet(); drawServices(); if (DATA && CUR >= 0) render(); };
   const types = NET.types || [];
   const mine = types.filter((t) => NET.services[t.id] && NET.services[t.id].configured);
   const free = types.filter((t) => t.available && !(NET.services[t.id] && NET.services[t.id].configured));
@@ -860,7 +918,8 @@ function drawServices() {
         } }, "Paste"),
         h("button", { onclick: async () => {
           if (!key.value.trim()) return say("Paste a key first.", "bad");
-          await intelCall("PUT", kind.value, { api_key: key.value, name: name.value.trim() });
+          const saved = await intelCall("PUT", kind.value, { api_key: key.value, name: name.value.trim() });
+          if (saved.detail) return say(typeof saved.detail === "string" ? saved.detail : "The key was not accepted.", "bad");
           ADDING = false; await reload();
         } }, "Save"),
         rows.length ? h("button", { class: "ghost", onclick: () => { ADDING = false; drawServices(); } }, "Cancel") : null));
@@ -1068,6 +1127,8 @@ async function openProgram(file, offset) {
     status("Cutting the program out of the file (in memory)…");
     const meta = await postForm("/api/inspect/extract", fd, "Sending the file…");
     await openAnalysis(meta.analysis_id, `${file.name} @${offset}`);
+    $("inspectview").hidden = true;
+    toResult();
   } catch (e) {
     status(`Could not open the program: ${e.message}`, true);
   }
@@ -1107,6 +1168,12 @@ setInterval(refreshNet, 30000);
 // ---- Evidence: a packet capture, Procmon CSV, process dump or findings text that was recorded elsewhere ----
 const EV_WHERE = { sandbox: "sandbox", strace: "strace", speakeasy: "emulator", sample: "the sample", pcap: "capture", trace: "trace", dump: "memory", memtext: "findings text" };
 
+const badBox = (d) => {
+  const names = { pid: "PID (a whole number)", utc_offset: "UTC offset (hours from -14 to 14, for example 2)", date: "Date (YYYY-MM-DD)", process: "Process name", marker: "Text to find" };
+  const which = (Array.isArray(d) ? d : []).map((e) => names[(e.loc || []).slice(-1)[0]]).filter(Boolean);
+  return which.length ? `Check this box: ${which.join(", ")}.` : "Check the values in the boxes.";
+};
+
 async function evidenceCall(mine, method, path, fd, url) {
   if (mine.EVBUSY) return;
   mine.EVBUSY = true;
@@ -1115,7 +1182,7 @@ async function evidenceCall(mine, method, path, fd, url) {
   redraw();
   try {
     const r = await fetch(url || `/api/analysis/${mine.id}/evidence${path}`, { method, body: fd });
-    if (!r.ok) { const d = await detail(r); mine.EVMSG = typeof d === "string" ? d : "Check the values in the boxes."; mine.EVERR = true; } else {
+    if (!r.ok) { const d = await detail(r); mine.EVMSG = typeof d === "string" ? d : badBox(d); mine.EVERR = true; } else {
       mine.EV = await r.json(); mine.EVMSG = ""; mine.EVERR = false; mine.BEH = null;
       if (method !== "GET") {  // the report has a section for this
         const m = await fetch(`/api/reports/${mine.id}?format=markdown`);

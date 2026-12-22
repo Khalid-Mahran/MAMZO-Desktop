@@ -251,7 +251,7 @@ def analyze_file(path: str, zip_password: str | None = None) -> dict:
         except ValidationError as err:
             raise ToolError(err.detail)
         # Same bytes analyzed before (and no password involved): reuse that analysis instead of a duplicate.
-        if not zip_password:
+        if not (zip_password and item.detected_type == "zip"):
             prior = (db.query(Investigation)
                      .filter(Investigation.sha256 == item.sha256, Investigation.status == "completed", Investigation.id != item.id)
                      .order_by(Investigation.created_at).first())

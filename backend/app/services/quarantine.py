@@ -1,6 +1,7 @@
 """Quarantine storage: stream an upload to disk, hash it, never execute it."""
 import hashlib
 import os
+import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,8 @@ def store_upload(stream: BinaryIO, quarantine_dir: str, max_mb: int) -> StoredFi
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
 
+    if shutil.disk_usage(directory).free < 300 * 1024 * 1024:
+        raise ValidationError(507, "Less than 300 MB are free on this disk. Delete old analyses in History first.")
     max_bytes = max_mb * 1024 * 1024
     target = directory / uuid.uuid4().hex  # server-chosen name, no extension
     hasher = hashlib.sha256()

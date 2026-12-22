@@ -36,6 +36,20 @@ _AR_CAP = {
 }
 
 
+_EN_CAP = {
+    "C-INJECT": "inject code into another program", "C-HOLLOW": "empty another program and run its own code in it (process hollowing)", "C-KEYLOG": "record what is typed on the keyboard",
+    "C-DLEXEC": "download something and then start a program", "C-SERVICE": "install and start a Windows service", "C-SOCKET": "connect to another computer over the network", "C-HTTP": "talk to web sites",
+    "C-PROCENUM": "list the running programs", "C-ENCFILES": "go through files and encrypt data (this can be ransomware; it is not proof)", "C-PRIV": "raise its own rights", "C-ANTIDBG": "check whether an analysis tool is watching it",
+}
+_SIG = {
+    "valid_for_this_file": ("It carries a digital signature that fits this file, so the file was not changed after signing. Whether the signer can be trusted is not checked.",
+                            "يحمل توقيعًا رقميًا يطابق هذا الملف، أي أنه لم يتغير بعد التوقيع. لا تتحقق الأداة من أن الموقّع موثوق."),
+    "file_modified_after_signing": ("It carries a digital signature, but the file was CHANGED after it was signed. Do not trust the name of the publisher.",
+                                    "يحمل توقيعًا رقميًا، لكن الملف تغيّر بعد توقيعه. لا تثق باسم الناشر."),
+    "signature_broken": ("It carries a digital signature that is broken. Do not trust the name of the publisher.", "يحمل توقيعًا رقميًا تالفًا. لا تثق باسم الناشر."),
+}
+
+
 def explain(st: dict) -> dict:
     ml = st.get("ml") or {}
     prob = ml.get("malicious_probability") if ml.get("available") else None
@@ -49,7 +63,7 @@ def explain(st: dict) -> dict:
 
     caps = [h for h in (st.get("heuristics") or []) if str(h.get("rule_id", "")).startswith("C-")]
     for h in caps[:6]:
-        en.append(f"By its imported functions it can: {h['name'][0].lower() + h['name'][1:]}. This says what it is able to do, not that it did it.")
+        en.append(f"By its imported functions it can {_EN_CAP.get(h['rule_id'], h['name'])}. This says what it is able to do, not that it did it.")
         ar.append(f"من الدوال التي يستوردها: {_AR_CAP.get(h['rule_id'], h['name'])}. هذا ما يستطيع فعله وليس دليلًا على أنه فعله.")
 
     pk = st.get("packing") or {}
@@ -59,9 +73,10 @@ def explain(st: dict) -> dict:
 
     sig = (st.get("structure") or {}).get("signature") or {}
     if sig.get("present"):
-        en.append("It carries a digital signature" + (" that checks out." if sig.get("verified") else ", but this tool could not confirm it."))
-        ar.append("عليه توقيع رقمي" + (" سليم." if sig.get("verified") else "، لكن الأداة لم تتمكن من تأكيده."))
-    elif st.get("detected_type") != "elf":
+        e, a = _SIG.get((sig.get("verification") or {}).get("integrity"), ("It carries a digital signature, but this tool could not check it.", "يحمل توقيعًا رقميًا، لكن الأداة لم تتمكن من فحصه."))
+        en.append(e)
+        ar.append(a)
+    elif st.get("detected_type") == "pe":
         en.append("The file holds no digital signature, so there is no named publisher to check. (Windows keeps the signature of many of its own files in a separate catalog, which is not read here.)")
         ar.append("لا يحمل الملف توقيعًا رقميًا بداخله، فلا يوجد ناشر معروف يمكن التحقق منه. (يحفظ ويندوز توقيع كثير من ملفاته في كتالوج منفصل لا تقرؤه الأداة.)")
 

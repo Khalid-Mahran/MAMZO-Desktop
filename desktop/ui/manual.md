@@ -73,7 +73,7 @@ An x86 or x64 listing from the entry point, with a note when a call goes to an i
 ### Similar and History
 **Compare with a trusted original** is for a known installer or library that may have been altered. Choose the same version from the maker's own site; MAMZO lists the changed sections, functions, resources, entry point and signature.
 
-Similar compares a new file only with analyses saved on this computer. A match is a lead, not proof of the same attack. History lists past analyses; Open brings one back. Remember analyses switches saving on or off, and Forget memory clears it.
+Similar compares a new file only with analyses saved on this computer. A match is a lead, not proof of the same attack. History lists past analyses; Open brings one back and Delete removes one with its sample. **Compare with earlier files** switches this comparison on or off. **Delete history** removes every analysis with its samples, results and evidence from this computer.
 
 ### ATT&CK
 MITRE ATT&CK techniques suggested by the rules and the evidence. These are hints, not evidence: 47% of 222 clean Python-package files triggered a weak rule. Techniques from weak rules that are known to be noisy (injection, debugger checks, registry writes, downloads, process discovery, keylogging, services, packing, browser credentials, exfiltration over web services, run-key persistence) are left out.

@@ -86,7 +86,11 @@ def _behavior(b: dict) -> dict:
 def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: dict | None = None) -> dict:
     tri, struct = st["triage"], st.get("structure") or {}
     iocs = st["iocs"]
-    categories = sorted({i["category"] for i in st["import_indicators"]})
+    member = st.get("member_facts") or {}
+    categories = sorted({i["category"] for i in st["import_indicators"]} | set(member.get("categories") or []))
+    imported: dict = {}
+    for i in st["imports"]:  # the same library can be listed twice: loaded at the start, and later (delay-loaded)
+        imported[i["dll"]] = imported.get(i["dll"], []) + i["functions"]
     is_pe = tri["file_type"]["format"] == "PE"
     protocols = sorted({u.split(":", 1)[0].lower() for u in iocs["urls"]})
     run_keys = [k for k in iocs["registry_keys"] if "currentversion\\run" in k.lower()]
@@ -118,7 +122,7 @@ def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: d
                 **({"elf": {k: v for k, v in st["elf"].items() if k not in ("sections", "segments")}} if st.get("elf") else {}),
                 "overlay": struct.get("overlay"),
                 "digital_signature": struct.get("signature"),
-                "imported_functions": {i["dll"]: i["functions"] for i in st["imports"]},
+                "imported_functions": imported,
                 "exported_functions": st["exports"],
                 "strings_of_interest": iocs,
                 "archive_members": (st.get("archive") or {}).get("entries"),
@@ -133,12 +137,13 @@ def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: d
             "5_behavioral_indicators": {
                 "potential_capabilities": categories or ND,
                 "note": "inferred from imported API names only; unverified",
-                "targeted_os": "Windows" if is_pe else "Linux" if tri["file_type"]["format"] == "ELF" else ND,
+                "targeted_os": "Windows" if is_pe else "Linux" if tri["file_type"]["format"] == "ELF" else ", ".join(member.get("systems") or []) or ND,
                 "persistence_mechanisms": run_keys or ND,
             },
             "6_network_indicators": {
                 "domains_ips": {"urls": iocs["urls"], "ipv4": iocs["ipv4"]},
                 "protocols": protocols or ND,
+                **({"found_in_file": {v: st["found_in"][v] for v in (iocs["urls"] + iocs["ipv4"])[:100] if v in st["found_in"]}} if st.get("found_in") else {}),
                 "c2_communication": ND,
             },
             "7_detection_and_signatures": {

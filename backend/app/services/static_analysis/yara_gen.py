@@ -52,7 +52,8 @@ def _rule(art: dict) -> str | None:
     if strings:
         cond.append("all of ($s*)" if len(strings) <= 2 else "2 of ($s*)")
     for i in (imports if is_pe else []):
-        cond.append(f'pe.imports("{_esc(i["dll"])}", "{_esc(i["function"])}")')
+        kind = "pe.IMPORT_ANY, " if i.get("delayed") else ""  # the short form does not see delay-loaded libraries
+        cond.append(f'pe.imports({kind}"{_esc(i["dll"])}", "{_esc(i["function"])}")')
     lines += ["  condition:", "    " + "\n    and ".join(cond), "}"]
     return "\n".join(lines)
 

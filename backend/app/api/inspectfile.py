@@ -3,6 +3,7 @@
 The file is read into memory (size limit below), looked at as bytes, and never executed, loaded or saved by the first endpoint.
 """
 import io
+import threading
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
@@ -15,6 +16,7 @@ from app.services.validation import ValidationError, sanitize_filename
 
 router = APIRouter()
 CHUNK = 1024 * 1024
+_slots = threading.Semaphore(2)  # each file is held in memory
 
 
 def _read(stream) -> bytes:
@@ -41,7 +43,8 @@ def _name(raw) -> str:
 @router.post("/inspect")
 def inspect_any_file(file: UploadFile = File(...)):
     name = _name(file.filename)
-    return inspector.inspect(name, _read(file.file))
+    with _slots:
+        return inspector.inspect(name, _read(file.file))
 
 
 @router.post("/inspect/extract", response_model=InvestigationOut, status_code=201)

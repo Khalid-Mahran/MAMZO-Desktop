@@ -247,7 +247,7 @@ def test_analyze_puts_ml_in_the_result_and_the_word_report(monkeypatch, tmp_path
                                                          "leans": "below the 0.5 line", "model": "m", "source": "s", "note": "n"})
     st = pipeline.analyze("a", "x.exe", "pe", tiny_pe())
     assert st["ml"]["malicious_probability"] == 0.42 and st["risk"]["terms"]["ml_probability"] == 0.42 and st["risk"]["score"] is None
-    assert st["schema_version"] == 9
+    assert st["schema_version"] == 10
 
 
 def test_real_predict_reports_missing_package_and_bad_output(monkeypatch, tmp_path):

@@ -25,7 +25,7 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 2. The file is copied to a private quarantine folder and analyzed. It opens in its own tab (one tab per file).
 3. Click through the tabs: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **Behavior**, **Evidence**, **Report**.
 4. Use **Save…** on the YARA and Report tabs to export a rule, a Markdown report or the full JSON.
-5. **History** lists past analyses; **Remember analyses** switches that memory on or off.
+5. **History** lists past analyses, opens them again and deletes them; **Delete history** removes all of them with their samples.
 
 **User manual:** press **User manual** inside MAMZO, or read [`desktop/ui/manual.md`](desktop/ui/manual.md). It covers install on macOS, Windows and Linux, analyzing a file, every tab, how to get the VirusTotal and Hybrid Analysis keys, how to connect an AI assistant through MCP and how to ask it to use MAMZO.
 

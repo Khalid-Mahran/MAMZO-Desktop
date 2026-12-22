@@ -17,6 +17,11 @@ def set_password(analysis_id, password) -> None:
         _passwords[str(analysis_id)] = password.encode("utf-8")[:MAX_LEN]
 
 
+def forget(analysis_id) -> None:
+    with _lock:
+        _passwords.pop(str(analysis_id), None)
+
+
 def get_password(analysis_id):
     with _lock:
         return _passwords.get(str(analysis_id))

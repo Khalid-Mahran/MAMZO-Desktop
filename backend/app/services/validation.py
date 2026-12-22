@@ -4,10 +4,11 @@ Everything uploaded is untrusted. This module never executes or parses file
 contents beyond reading the first few bytes (the "magic bytes").
 """
 import re
+import unicodedata
 from pathlib import PurePosixPath, PureWindowsPath
 
 # Characters allowed in a stored/display filename
-_SAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+_SAFE_CHARS = re.compile(r"[^\w.-]")  # letters of any language; no spaces, control or direction characters
 MAX_FILENAME_LENGTH = 100
 
 PE_MAGIC = b"MZ"
@@ -33,6 +34,7 @@ def sanitize_filename(raw_name: str | None) -> str:
     name = PureWindowsPath(raw_name).name
     name = PurePosixPath(name).name
 
+    name = unicodedata.normalize("NFKC", name)
     # Replace every character outside the allowed set
     name = _SAFE_CHARS.sub("_", name)
     name = name.lstrip(".")  # no hidden files, no ".." leftovers

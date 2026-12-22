@@ -100,6 +100,45 @@ def _dynamic(data, elf) -> list:
     return out
 
 
+def _read_symbols(data, elf, tab: bytes, start: int, count: int, size: int) -> list:
+    syms = []
+    for i in range(count):
+        p = start + i * size
+        if p + size > len(data):
+            break
+        if size == 24:
+            n, info, _, shndx, val, _ = struct.unpack_from(elf["e"] + "IBBHQQ", data, p)
+        else:
+            n, val, _, info, _, shndx = struct.unpack_from(elf["e"] + "IIIBBH", data, p)
+        if n >= max(1, len(tab)):
+            break  # past the end of the table
+        syms.append((_str(tab, n) if n else "", info & 15, shndx, val))
+    return syms
+
+
+def _symbol_count(data, elf, tags):
+    """The hash tables know how long the symbol table is. None when there is none or it is damaged."""
+    e = elf["e"]
+    try:
+        if 4 in tags and (off := to_offset(elf, tags[4])) is not None:
+            return struct.unpack_from(e + "II", data, off)[1]
+        if 0x6FFFFEF5 in tags and (off := to_offset(elf, tags[0x6FFFFEF5])) is not None:
+            nb, first, bloom, _ = struct.unpack_from(e + "IIII", data, off)
+            if nb > 1 << 20 or bloom > 1 << 20:
+                return None
+            at = off + 16 + bloom * (elf["bits"] // 8)
+            top = max(struct.unpack_from(f"{e}{nb}I", data, at), default=0)
+            if top < first:
+                return first
+            chain = at + 4 * nb
+            while top - first < MAX_SYMBOLS and not struct.unpack_from(e + "I", data, chain + 4 * (top - first))[0] & 1:
+                top += 1
+            return top + 1
+    except struct.error:
+        pass
+    return None
+
+
 def symbols(data, elf) -> dict:
     """Dynamic symbols through the DYNAMIC segment, so a file without section headers is read too."""
     dyn = _dynamic(data, elf)
@@ -117,19 +156,17 @@ def symbols(data, elf) -> dict:
         sec = next((s for s in elf["sections"] if s["type"] == 11), None)
         if sec:
             count = min(count, sec["size"] // size)
+        elif (n := _symbol_count(data, elf, tags)) is not None:
+            count = min(count, n)
         elif stroff is not None and stroff > symoff:
             count = min(count, (stroff - symoff) // size)  # the names normally follow the table
-        for i in range(count):
-            p = symoff + i * size
-            if p + size > len(data):
-                break
-            if size == 24:
-                n, info, _, shndx, val, _ = struct.unpack_from(elf["e"] + "IBBHQQ", data, p)
-            else:
-                n, val, _, info, _, shndx = struct.unpack_from(elf["e"] + "IIIBBH", data, p)
-            if n >= max(1, len(tab)):
-                break  # past the end of the table
-            syms.append((_str(tab, n) if n else "", info & 15, shndx, val))
+        syms = _read_symbols(data, elf, tab, symoff, count, size)
+    if elf["type"] == 1:  # an object file has no dynamic part: its names are in the ordinary symbol table
+        sec = next((s for s in elf["sections"] if s["type"] == 2), None)
+        names = elf["sections"][sec["link"]] if sec and sec["link"] < len(elf["sections"]) else None
+        if names:
+            tab = bytes(data[names["offset"]:names["offset"] + min(names["size"], 8 << 20)])
+            syms = _read_symbols(data, elf, tab, sec["offset"], min(MAX_SYMBOLS, sec["size"] // size), size)
     return {"needed": needed, "soname": _str(tab, tags[14]) if 14 in tags else None, "runpath": _str(tab, tags.get(29, tags.get(15, -1))) or None, "syms": syms, "tags": tags}
 
 
@@ -179,12 +216,12 @@ def describe(data) -> dict:
         odd.append({"type": "no_section_headers", "detail": "the section table was removed; packers and some malware do this"})
     if any(s["type"] == 1 and s["flags"] & 1 and not s["file_size"] and s["mem_size"] for s in elf["segments"]):
         odd.append({"type": "empty_on_disk_executable_segment", "detail": "executable memory with no bytes in the file: it is filled while running"})
-    static = interp is None and not sym["needed"]
+    static = interp is None and not sym["needed"] and not any(n and sh == 0 for n, _, sh, _ in sym["syms"]) and elf["type"] != 1
     stripped = not any(s["type"] == 2 for s in elf["sections"])
     return {
         "bits": elf["bits"], "machine": MACHINES.get(elf["machine"], f"machine {elf['machine']}"), "byte_order": "little" if elf["e"] == "<" else "big", "type": TYPES.get(elf["type"], str(elf["type"])),
         "entry_point": hex(elf["entry"]), "interpreter": bytes(data[interp["offset"]:interp["offset"] + min(interp["file_size"], 200)]).split(b"\0")[0].decode("latin-1") if interp else None,
-        "linked": "static (brings its own libraries)" if static else "dynamic", "stripped": stripped, "libraries": sym["needed"], "soname": sym["soname"], "runpath": sym["runpath"],
+        "linked": "not linked yet (object file)" if elf["type"] == 1 else "static (brings its own libraries)" if static else "dynamic", "stripped": stripped, "libraries": sym["needed"], "soname": sym["soname"], "runpath": sym["runpath"],
         "sections": secs, "segments": segs, "anomalies": odd,
     }
 

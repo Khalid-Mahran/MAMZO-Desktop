@@ -8,18 +8,37 @@ from app.services.static_analysis.sanitize import REDACTED_URL, redact_secrets, 
 _MAXLEN = 300
 
 
-def extract_strings(data: bytes, min_len: int, cap: int) -> dict:
+_PIECE = 65536
+_LONG_BUDGET = 48 << 20
+
+
+def extract_strings(data: bytes, min_len: int, cap: int, whole: bool = False) -> dict:
+    """whole=True keeps long strings (one-line JSON, minified scripts) in pieces of 64 K for the indicator search; the lists for the screen are cut."""
     ascii_re = re.compile(rb"[\x20-\x7e]{%d,}" % min_len)
     utf16_re = re.compile(rb"(?:[\x20-\x7e]\x00){%d,}" % min_len)
     ascii_all, utf16_all = [], []
+    left = [_LONG_BUDGET]
+
+    def keep(out, m, step, code):
+        raw = m.group()
+        if not whole or len(raw) <= _MAXLEN * step or left[0] <= 0:
+            out.append(scrub(raw[:_MAXLEN * 4 * step].decode(code))[:_MAXLEN])
+            return
+        for i in range(0, len(raw), _PIECE * step):
+            if len(out) > cap or left[0] <= 0:
+                break
+            left[0] -= _PIECE
+            out.append(scrub(raw[i:i + _PIECE * step].decode(code)))
+            deadline.check()
+
     for m in ascii_re.finditer(data):  # stop at cap + 1: a huge file must not build a huge list
         if len(ascii_all) > cap:
             break
-        ascii_all.append(scrub(m.group()[:_MAXLEN * 4].decode("ascii"))[:_MAXLEN])
+        keep(ascii_all, m, 1, "ascii")
     for m in utf16_re.finditer(data):
         if len(utf16_all) > cap:
             break
-        utf16_all.append(scrub(m.group()[:_MAXLEN * 8].decode("utf-16-le"))[:_MAXLEN])
+        keep(utf16_all, m, 2, "utf-16-le")
     truncated = len(ascii_all) > cap or len(utf16_all) > cap
     return {"ascii": ascii_all[:cap], "utf16": utf16_all[:cap], "truncated": truncated}
 
@@ -27,12 +46,15 @@ def extract_strings(data: bytes, min_len: int, cap: int) -> dict:
 _URL = re.compile(r"https?://[^\s\"'<>\\]{4,200}", re.I)
 _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,24}")
+_KEY = r"[^\s\"'\\]{1,80}"  # a name may hold single spaces only when another part follows, or the rest of a sentence would be taken
 _REG = re.compile(
-    r"(?:HKEY_[A-Z_]+|HK(?:LM|CU|CR|U|CC))\\[^\s\"']{3,200}"
-    r"|Software\\Microsoft\\Windows\\CurrentVersion\\Run\w*",
+    r"(?:HKEY_[A-Z_]+|HK(?:LM|CU|CR|U|CC)):?\\(?:" + _KEY + r"(?: " + _KEY + r"){0,4}\\){0,12}" + _KEY
+    + r"|\bSoftware\\Microsoft\\Windows\\CurrentVersion\\Run\w*"
+    r"|\bSYSTEM\\(?:CurrentControlSet|ControlSet00\d)\\Services\\" + _KEY,
     re.I,
 )
-_PATH = re.compile(r"\b[A-Za-z]:\\[\w\\.\-$]{3,120}")
+_PART = r"[\w.\-$~()]{1,60}"
+_PATH = re.compile(r"\b[A-Za-z]:\\{1,2}(?:" + _PART + r"(?: " + _PART + r"){0,4}\\{1,2}){0,12}" + _PART)
 
 # Places a program sends stolen data to (chat webhooks, bot APIs) are found through sanitize.REDACTED_URL: the secret part is already hashed.
 # Where web browsers and chat apps keep saved logins, cookies and tokens.
@@ -60,6 +82,8 @@ def _valid_ip(s: str) -> bool:
     Dropped on purpose: 0.0.0.0, the broadcast address, netmasks (255.255.255.0 ...) and "x.0.0.0" (a version
     number or network address such as 1.0.0.0). These are common constants inside programs, not servers.
     """
+    if any(len(p) > 1 and p[0] == "0" for p in s.split(".")):  # 01.02.03.044 is a version or a date
+        return False
     parts = [int(p) for p in s.split(".")]
     if not all(0 <= p <= 255 for p in parts):
         return False
@@ -71,7 +95,7 @@ def _valid_ip(s: str) -> bool:
 
 
 _BORING_HOST = re.compile(r"(?:^|\.)(?:microsoft|windowsupdate|verisign|digicert|thawte|symcb|symcd|usertrust|sectigo|comodoca|"
-                          r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)$", re.I)
+                          r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)\d{0,2}$", re.I)
 _OID_PREFIX = ("2.5.", "1.3.6.", "1.2.840.", "2.16.840.", "1.3.14.", "2.23.")
 
 
@@ -122,6 +146,18 @@ def _trim(u: str) -> str:
     return u
 
 
+_NOT_MAIL = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js|dll|exe|sys|so|py)$", re.I)
+
+
+def _hashed(s: str) -> list:
+    """REDACTED_URL is slow on long runs of word characters, so it only sees the surroundings of each hashed secret."""
+    out, at = [], s.find("redacted:")
+    while at >= 0 and len(out) < 50:
+        out += [h for h in REDACTED_URL.findall(s[max(0, at - 250):at + 40]) if h not in out]
+        at = s.find("redacted:", at + 9)
+    return out
+
+
 def find_iocs(strings: dict) -> dict:
     text = [redact_secrets(x) for x in list(strings["ascii"]) + list(strings["utf16"])]  # idempotent: also covers strings from other readers
     urls, ips, emails, regs, paths = [], [], [], [], []
@@ -130,16 +166,16 @@ def find_iocs(strings: dict) -> dict:
         if i % 2000 == 0:
             deadline.check()
         if "redacted:" in s:  # the pattern is slow on long runs of word characters, so only run it where a hashed secret can be
-            hooks += [h if h.lower().startswith("http") else "https://" + h for h in REDACTED_URL.findall(s) if re.search(r"discord|slack|bot\d", h, re.I)]  # a bare hashed token is not an endpoint
+            hooks += [h if h.lower().startswith("http") else "https://" + h for h in _hashed(s) if re.search(r"discord|slack|bot\d", h, re.I)]  # a bare hashed token is not an endpoint
         marks.update(n for n, rx in _MARKERS.items() if rx.search(s))
-        urls += _URL.findall(s)
+        urls += [u for m in _URL.findall(s) for u in re.split(r"[;|,](?=https?://)", m, flags=re.I)]
         ips += [m for m in _IPV4.findall(s) if _valid_ip(m)]
-        emails += _EMAIL.findall(s)
+        emails += [e for e in _EMAIL.findall(s) if not _NOT_MAIL.search(e)]
         regs += _REG.findall(s)
         paths += _PATH.findall(s)
         browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
     urls = [_trim(u) for u in urls]
-    urls = [u for u in urls if not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
+    urls = [u for u in urls if "%" not in u.split("://", 1)[1].split("/", 1)[0] and not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
     ips = [i for i in ips if not _boring_ip(i)]
     return {
         "urls": _uniq(urls),

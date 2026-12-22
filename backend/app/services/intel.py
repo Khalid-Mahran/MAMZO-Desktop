@@ -18,7 +18,7 @@ from pathlib import Path
 
 VT_BASE = os.environ.get("MAMZO_VT_BASE", "https://www.virustotal.com")
 HA_BASE = os.environ.get("MAMZO_HA_BASE", "https://hybrid-analysis.com")
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 # SHA-256 of the empty file: harmless, used only to test that a key works.
 _EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _memory_only: dict = {}
@@ -80,6 +80,8 @@ def set_key(service: str, key: str, name: str | None = None) -> None:
     if not key:
         data.pop(service, None)
     else:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", key):
+            raise ValueError("This does not look like an API key: it may hold only letters, digits, - and _ (no spaces or line breaks).")
         old = _entry(service) or {}
         data[service] = {"key": key, "name": (name if name is not None else old.get("name", ""))[:40].strip(), "enabled": old.get("enabled", True)}
     _store(data)
@@ -189,7 +191,7 @@ def vt_lookup(sha256: str) -> dict:
     key = e["key"]
     try:
         status, body = _fetch(f"{VT_BASE}/api/v3/files/{sha256}", {"x-apikey": key, "accept": "application/json"})
-    except (OSError, BadReply) as exc:
+    except (OSError, BadReply, ValueError) as exc:
         return _net_problem(exc, "VirusTotal")
     link = f"https://www.virustotal.com/gui/file/{sha256}"
     if status == 200:
@@ -248,7 +250,7 @@ def ha_lookup(sha256: str) -> dict:
     headers = {"api-key": e["key"], "user-agent": "Falcon Sandbox", "accept": "application/json"}
     try:
         status, body = _fetch(f"{HA_BASE}/api/v2/search/hash?hash={sha256}", headers)
-    except (OSError, BadReply) as exc:
+    except (OSError, BadReply, ValueError) as exc:
         return _net_problem(exc, "Hybrid Analysis")
     link = f"https://hybrid-analysis.com/sample/{sha256}"
     if status == 200:
@@ -300,7 +302,7 @@ def ha_test() -> dict:
         return {"ok": False, "state": "no_key", "message": "Add your Hybrid Analysis API key first."}
     try:
         status, _ = _fetch(f"{HA_BASE}/api/v2/key/current", {"api-key": e["key"], "user-agent": "Falcon Sandbox", "accept": "application/json"})
-    except (OSError, BadReply) as exc:
+    except (OSError, BadReply, ValueError) as exc:
         return {"ok": False, **_net_problem(exc, "Hybrid Analysis")}
     if status == 200:
         return {"ok": True, "state": "ok", "message": "Key works."}

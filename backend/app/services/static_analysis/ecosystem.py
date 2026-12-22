@@ -178,9 +178,9 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
                 elif kind == "zip":
                     queue.append((blob, sha, depth + 1))
                 else:
-                    strings = extract_strings(blob, 5, 500)
+                    strings = extract_strings(blob, 5, 100_000, whole=True)
                     iocs = find_iocs(strings)
-                    if iocs["urls"] or iocs["ipv4"]:
+                    if any(iocs.values()):
                         add_artifact_evidence(
                             sha, label,
                             {"triage": {"hashes": {"sha256": sha}}, "import_indicators": [], "packing": {"indicators": []},

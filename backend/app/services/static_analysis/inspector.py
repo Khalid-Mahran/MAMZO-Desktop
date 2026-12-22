@@ -6,6 +6,7 @@ model used everywhere else in MAMZO. What it cannot see: data hidden inside pixe
 compressed or encrypted inside the file and only unpacked when something runs them.
 """
 import math
+import re
 import struct
 
 from app.services.static_analysis import ml_ember, triage
@@ -353,7 +354,10 @@ def light_for(prob) -> str:
     return "red" if prob >= VERDICT_MALICIOUS else "amber" if prob >= VERDICT_SUSPICIOUS else "green"
 
 
-def _verdict(execs: list, ident: dict) -> dict:
+_SCRIPT_NAME = re.compile(r"\.(?:ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta|sh|py|pyw|pl|rb|php|lnk|reg|scr|jar)$", re.I)
+
+
+def _verdict(execs: list, ident: dict, name: str = "") -> dict:
     scored = [e for e in execs if (e.get("ml") or {}).get("available")]
     if scored:
         top = max(scored, key=lambda e: e["ml"]["malicious_probability"])
@@ -369,6 +373,12 @@ def _verdict(execs: list, ident: dict) -> dict:
     if execs:
         return {"light": "grey", "label": "No verdict", "percent": None,
                 "basis": "A program was found, but the model only scores Windows (PE) programs.", "caution": CAUTION}
+    if ident["kind"] == "archive":
+        how = "Open it with Choose files: MAMZO then reads every file in it (a password goes in the box above)." if ident["format"] == "ZIP" else "Unpack it first and choose the files in it."
+        return {"light": "grey", "label": "Not checked: this is an archive", "percent": None, "basis": "The contents are compressed, so they were NOT checked here. " + how, "caution": CAUTION}
+    if ident["format"] == "SCRIPT" or _SCRIPT_NAME.search(name):
+        return {"light": "grey", "label": "No verdict", "percent": None,
+                "basis": "This is a script or another file that can run commands. The model only scores Windows (PE) programs, so read it before you run it.", "caution": CAUTION}
     what = "This file is not a program and no program was found inside it" if ident["kind"] != "program" else "No valid program found"
     return {"light": "green", "label": "No program found", "percent": None, "basis": what + ".", "caution": CAUTION}
 
@@ -408,7 +418,7 @@ def inspect(name: str, data) -> dict:
         arch = [a for a in _embedded_archives(buf, 1) if not any(e["offset"] <= a["offset"] < e["offset"] + e["size"] for e in execs)]
         for a in arch:
             findings.append({"level": "warn", "text": f"A {a['format']} archive starts at byte {a['offset']}, inside a file that should not contain one."})
-    verdict = _verdict(execs, ident)
+    verdict = _verdict(execs, ident, name)
     from app.services.static_analysis.pipeline import _redact_tree
     return _redact_tree({
         "filename": name, "size_bytes": len(buf), "hashes": triage.compute_hashes(buf),
