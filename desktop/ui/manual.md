@@ -153,7 +153,7 @@ Without the window: `python -m app.cli scan FILE` (from the `backend` folder, or
 
 ## 4. Get the API keys (optional)
 
-By default MAMZO never uses the network (the header says Local only). The keys below are optional and free. Both services see only the hash.
+MAMZO uses the network in two cases only: when you press Prepare the sandbox (one download), and when you add a lookup key (only the SHA-256 hash is sent). Otherwise the header says Local only. The keys below are optional and free. Both services see only the hash.
 
 ### VirusTotal
 1. Open https://www.virustotal.com and press Join us (or continue with Google, GitHub or Microsoft).
@@ -203,7 +203,8 @@ The AI client launches this command: the MAMZO program with --mcp, and talks to 
 
 ### Claude Code
 ```
-claude mcp add mamzo -e MAMZO_MCP_DIRS=/Users/you/samples -- /Applications/MAMZO.app/Contents/MacOS/MAMZO --mcp
+claude mcp add mamzo -e MAMZO_MCP_DIRS=/Users/you/samples -- \
+  /Applications/MAMZO.app/Contents/MacOS/MAMZO --mcp
 ```
 
 ### Other MCP clients
@@ -271,7 +272,7 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 | Linux | ~/.local/share/MAMZO |
 
 - Files are only read as bytes. A sample runs only when you press the run button in the **Behavior** tab, and only inside the Docker container.
-- No network use unless you add a lookup key; lookups send only the SHA-256 hash.
+- No network use unless you add a lookup key (only the SHA-256 hash is sent) or prepare the sandbox (one download).
 - Quarantined samples, history and keys stay in the folder above.
 - The local API listens on 127.0.0.1 only, on a random port, and needs a per-session token.
 - Analyze real malware only on a machine you are comfortable with, and never double-click a sample. For education and authorized analysis.
