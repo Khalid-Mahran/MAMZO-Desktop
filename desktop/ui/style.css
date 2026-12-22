@@ -4,8 +4,8 @@
 @font-face{font-family:"Plex Mono";src:url(fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2");font-weight:400}
 @font-face{font-family:"Plex Mono";src:url(fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2");font-weight:500}
 
-/* Red, amber and green belong to the verdict and to faults. Everything else is grey or the one blue. */
-:root{--frame:#2b3138;--ground:#20252b;--sheet:#272d34;--well:#1a1e23;--line:#3b434d;--soft:#313840;--text:#e4e8ec;--mut:#a3adb8;--acc:#6fb1f2;--on:#0d2136;--pick:#2f4357;--bad:#ff7d85;--warn:#f0b35a;--ok:#62cc95;--errbg:#48282d;--errtx:#ffd0d3;
+/* Red, amber and green belong to the verdict and to faults. The dark window is black with greys and white; the light one has one blue. */
+:root{--frame:#0a0a0a;--ground:#000000;--sheet:#0f0f0f;--well:#0d0d0d;--line:#333333;--soft:#1a1a1a;--text:#ededed;--mut:#a3a3a3;--acc:#f2f2f2;--on:#000000;--pick:#2a2a2a;--bad:#ff7d85;--warn:#f0b35a;--ok:#62cc95;--errbg:#3a1518;--errtx:#ffd0d3;
 --sans:"Plex Sans",-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;--mono:"Plex Mono",ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace;color-scheme:dark}
 [data-theme=light]{--frame:#dfe4e9;--ground:#f3f5f7;--sheet:#ffffff;--well:#f3f5f7;--line:#c5cdd6;--soft:#e6eaee;--text:#1a222b;--mut:#55616e;--acc:#165fa8;--on:#ffffff;--pick:#c8dcf0;--bad:#b3202c;--warn:#8a5300;--ok:#1b7446;--errbg:#fbe3e4;--errtx:#7d1620;color-scheme:light}
 *{box-sizing:border-box}
@@ -31,7 +31,7 @@ a{color:var(--acc)}
 /* frame */
 #top{grid-area:top;display:flex;align-items:stretch;background:var(--frame);border-bottom:1px solid var(--line);min-width:0}
 .brand{display:flex;align-items:center;gap:9px;width:212px;padding:0 14px;font:inherit;flex:none}.brand b{font-weight:600;font-size:15px;letter-spacing:.04em}
-.logo{width:24px;height:24px}
+.logo{width:24px;height:24px}[data-theme=dark] .logo{filter:grayscale(1) contrast(1.15)}
 #sessions{display:flex;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
 #sessions::-webkit-scrollbar{display:none}
 .sess{display:flex;align-items:center;flex:0 1 230px;min-width:96px;border-right:1px solid var(--line)}

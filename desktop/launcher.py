@@ -231,7 +231,7 @@ def show_native_window(port: int) -> bool:
         api = Api()
         api._window = webview.create_window(
             "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TICKET']}", js_api=api, width=1320, height=860,
-            min_size=(980, 640), background_color="#20252b",
+            min_size=(980, 640), background_color="#000000",
         )
         webview.start()
         return True
