@@ -131,13 +131,19 @@ def start_server():
     from app.core.init_db import init_db
     from app.main import app
 
+    import logging
+    import re
+
     from sqlalchemy.exc import DatabaseError
 
     try:
         init_db()
-    except DatabaseError as err:  # the file is damaged: keep it aside and start with an empty one instead of not starting
-        import logging
-
+    except DatabaseError as err:
+        if not re.search("not a database|malformed", str(err.orig or err)):  # in use or not writable is not damaged: nothing may be moved
+            logging.getLogger("mamzo").error("the history database cannot be opened: %s", err.orig or err)
+            say(f"The history file cannot be opened ({err.orig or err}). Close other MAMZO windows and check that {DATA} can be written.")
+            sys.exit(1)
+        # the file is damaged: keep it aside and start with an empty one instead of not starting
         from app.core.database import engine
 
         engine.dispose()
@@ -158,7 +164,7 @@ def start_server():
 
     app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")
     port = free_port()
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None))
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", log_config=None, proxy_headers=False))
     threading.Thread(target=server.run, daemon=True).start()
     for _ in range(100):
         if server.started:
@@ -252,6 +258,9 @@ def main() -> None:
         run_mcp()
         return
     prepare_environment()
+    if os.name != "nt":
+        import signal
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # leave through the normal way: the window closes and its profile is removed
     server, port = start_server()
     url = f"http://127.0.0.1:{port}/"
     open_url = f"{url}?t={os.environ['MAMZO_TICKET']}"  # not printed

@@ -80,7 +80,7 @@ def test_damaged_settings_files_are_ignored(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="uses utime on a folder of loose files")
-def test_the_start_frees_what_a_killed_program_left(tmp_path, monkeypatch):
+def test_what_a_killed_program_left(tmp_path, monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
 
@@ -101,4 +101,6 @@ def test_the_start_frees_what_a_killed_program_left(tmp_path, monkeypatch):
         db.commit()
         analysis_runner.clean_up(db)
         assert db.query(Investigation).one().status == "queued"
+        assert len(list(tmp_path.iterdir())) == 6  # a start never deletes a file
+        analysis_runner.remove_orphans(db)
     assert {f.name for f in tmp_path.iterdir()} == {keep, keep + ".static.json", new, "note.txt"}

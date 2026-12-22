@@ -14,6 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm import Session
 
 from app.models.investigation import Investigation
@@ -106,12 +107,16 @@ def still_there(db: Session, item: Investigation) -> bool:
 
 
 def clean_up(db: Session) -> None:
-    """At the start: a program that was killed can leave analyses marked as running, and files nobody can reach."""
+    """At the start: a program that was killed can leave analyses marked as running. Files are never deleted here."""
     db.query(Investigation).filter(Investigation.status == "running").update({"status": "queued"})
     db.commit()
+
+
+def remove_orphans(db: Session) -> None:
+    """Part of "Delete history": files that no entry points to, for example after a program was killed while it copied a sample."""
     known = {Path(p).name for (p,) in db.query(Investigation.stored_path)}
     folder = Path(settings.quarantine_dir)
-    old = time.time() - 3600  # another MAMZO may be copying a file right now
+    old = time.time() - 600  # another MAMZO may be copying a file right now
     for f in folder.iterdir() if folder.is_dir() else []:
         if re.fullmatch(r"[0-9a-f]{32}(?:\..*)?", f.name) and f.name[:32] not in known:
             try:
@@ -134,7 +139,10 @@ def get_or_run(db: Session, item: Investigation) -> dict:
             raise AnalysisError(409, "Analysis already running")
         _running.add(key)
     try:
-        db.refresh(item)
+        try:
+            db.refresh(item)
+        except InvalidRequestError:
+            raise AnalysisError(404, "This analysis was deleted")
         if item.status == "completed":  # another request finished it while this one waited for the slot
             cached = _read_cached(item)
             if cached is not None:

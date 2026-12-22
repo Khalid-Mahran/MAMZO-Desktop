@@ -38,6 +38,9 @@ def _clip(s, n=300) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+_SPAWN = ("fork", "vfork", "clone", "clone3")
+
+
 def _file(fds: dict, pid: str, up: dict, fd: str):
     """(path, opened for writing). A child has the files its parent had, until it closes them."""
     for _ in range(50):
@@ -52,6 +55,7 @@ def _file(fds: dict, pid: str, up: dict, fd: str):
 def parse(text: str) -> dict:
     """{events, counts, lines, first, last, truncated}. Event: {ref, time, pid, cat, act, target, detail, failed}."""
     events, counts, waiting, fds, wrote, used = [], {}, {}, {}, {}, [0, 0]
+    seen, starting = set(), []
     up, same = {}, {}  # process -> the one that started it; thread -> the process whose files it shares
     in_proc = 0
     first = last = None
@@ -76,6 +80,11 @@ def parse(text: str) -> dict:
         h = _HEAD.match(line[:6000])
         pid, t, rest = h[1] or h[2] or "", h[3], h[4]
         root = root or pid
+        if pid not in seen:  # vfork and posix_spawn: the child works before the line of its parent ends
+            seen.add(pid)
+            if pid != root and pid not in up and pid not in same:
+                by, shares = starting[-1][:2] if starting else (root, False)
+                (same if shares else up)[pid] = by
         if t and "." in t and ":" not in t and len(t.split(".")[0]) >= 9:
             t = float(t) if 0 < float(t) < 4102444800 else None  # a damaged or invented time is no time
             if t:
@@ -84,12 +93,16 @@ def parse(text: str) -> dict:
         if rest.startswith("<... "):
             m = re.match(r"<\.\.\. ([a-z0-9_]+) resumed>\s?(.*)$", rest)
             begin = waiting.pop((pid, m[1]), None) if m else None
+            if m and m[1] in _SPAWN:
+                starting[:] = [x for x in starting if x[2] != pid]
             if begin is None:
                 continue
             rest = begin[0] + m[2]
             t = begin[1]
         elif rest.endswith("<unfinished ...>"):
             m = _CALL.match(rest)
+            if m and m[1] in _SPAWN and len(starting) < 1000:
+                starting.append((same.get(pid, pid), "CLONE_FILES" in m[2], pid))
             if m and len(waiting) < 5000:
                 waiting[(pid, m[1])] = (rest[:-len("<unfinished ...>")].rstrip(), t)
             continue
@@ -116,7 +129,9 @@ def parse(text: str) -> dict:
                 fds[(pid, x[0])] = fds[(pid, x[1])] = None
         if num and call in _NEWFD and len(fds) < 20000:
             fds[(pid, num)] = None
-        if num and call in ("fork", "vfork", "clone", "clone3") and len(up) < 20000:
+        if num and call in _SPAWN and len(up) < 20000:
+            up.pop(num, None)
+            same.pop(num, None)
             if "CLONE_FILES" in args:
                 same[num] = pid
             else:

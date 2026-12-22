@@ -10,6 +10,7 @@ _MAXLEN = 300
 
 _PIECE = 65536
 _LONG_BUDGET = 48 << 20
+_EDGE = 512
 
 
 def extract_strings(data: bytes, min_len: int, cap: int, whole: bool = False) -> dict:
@@ -24,11 +25,22 @@ def extract_strings(data: bytes, min_len: int, cap: int, whole: bool = False) ->
         if not whole or len(raw) <= _MAXLEN * step or left[0] <= 0:
             out.append(scrub(raw[:_MAXLEN * 4 * step].decode(code))[:_MAXLEN])
             return
-        for i in range(0, len(raw), _PIECE * step):
-            if len(out) > cap or left[0] <= 0:
+        at, size, head = 0, len(raw) // step, 0
+        while at < size and len(out) <= cap and left[0] > 0:
+            piece = raw[at * step:(at + _PIECE) * step].decode(code)
+            left[0] -= len(piece)
+            end = at + len(piece)
+            if end >= size:
+                out.append(scrub(piece)[head:])
                 break
-            left[0] -= _PIECE
-            out.append(scrub(raw[i:i + _PIECE * step].decode(code)))
+            gap = max(piece.rfind(c, len(piece) - 4096) for c in " \"'<>")
+            if gap > 0:  # cut where no address or secret can be
+                out.append(scrub(piece[:gap])[head:])
+                at, head = at + gap, 0
+            else:  # no such place: the pieces overlap, and the edges, where a secret can be cut in two, are dropped
+                got = scrub(piece)[head:-_EDGE]
+                out.append(got[:-2048] + re.sub(r"https?:[^\s\"'<>]*$", "", got[-2048:]))
+                at, head = end - 4 * _EDGE, _EDGE
             deadline.check()
 
     for m in ascii_re.finditer(data):  # stop at cap + 1: a huge file must not build a huge list
@@ -48,13 +60,14 @@ _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,24}")
 _KEY = r"[^\s\"'\\]{1,80}"  # a name may hold single spaces only when another part follows, or the rest of a sentence would be taken
 _REG = re.compile(
-    r"(?:HKEY_[A-Z_]+|HK(?:LM|CU|CR|U|CC)):?\\(?:" + _KEY + r"(?: " + _KEY + r"){0,4}\\){0,12}" + _KEY
+    r"(?:HKEY_[A-Z_]+|HK(?:LM|CU|CR|U|CC)):?\\(?:" + _KEY + r"(?: (?![/\-]|HK(?:LM|CU|CR|U|CC|EY_))[^\s\"'\\:]{1,80}){0,4}\\){0,12}" + _KEY
     + r"|\bSoftware\\Microsoft\\Windows\\CurrentVersion\\Run\w*"
     r"|\bSYSTEM\\(?:CurrentControlSet|ControlSet00\d)\\Services\\" + _KEY,
     re.I,
 )
-_PART = r"[\w.\-$~()]{1,60}"
-_PATH = re.compile(r"\b[A-Za-z]:\\{1,2}(?:" + _PART + r"(?: " + _PART + r"){0,4}\\{1,2}){0,12}" + _PART)
+_PART = r"[\w.\-$~()]{1,150}"
+_NOT_FILE = "".join(rf"(?<!\.{x})" for x in ("exe", "dll", "bat", "cmd", "ps1", "vbs", "com", "scr", "sys", "txt", "tmp", "js"))  # a file name ends the path
+_PATH = re.compile(r"\b[A-Za-z]:\\{1,2}(?:" + _PART + r"(?:" + _NOT_FILE + r" (?!-)" + _PART + r"){0,4}\\{1,2}){0,12}" + _PART)
 
 # Places a program sends stolen data to (chat webhooks, bot APIs) are found through sanitize.REDACTED_URL: the secret part is already hashed.
 # Where web browsers and chat apps keep saved logins, cookies and tokens.
@@ -146,7 +159,7 @@ def _trim(u: str) -> str:
     return u
 
 
-_NOT_MAIL = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js|dll|exe|sys|so|py)$", re.I)
+_NOT_MAIL = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js|dll|exe|sys)$", re.I)
 
 
 def _hashed(s: str) -> list:
@@ -175,7 +188,7 @@ def find_iocs(strings: dict) -> dict:
         paths += _PATH.findall(s)
         browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
     urls = [_trim(u) for u in urls]
-    urls = [u for u in urls if "%" not in u.split("://", 1)[1].split("/", 1)[0] and not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
+    urls = [u for u in urls if "%" not in u.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1] and not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
     ips = [i for i in ips if not _boring_ip(i)]
     return {
         "urls": _uniq(urls),

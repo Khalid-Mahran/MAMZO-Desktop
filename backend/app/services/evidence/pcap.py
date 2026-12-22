@@ -510,3 +510,12 @@ def _repeat(ts: list):
         return None
     dev = sorted(abs(g - med) for g in gaps)[len(gaps) // 2]
     return {"median_seconds": round(med, 1), "spread_seconds": round(dev, 1), "regular": dev <= 0.2 * med}
+
+
+def to_everybody(address: str) -> bool:
+    """Broadcast and multicast (DHCP, mDNS, SSDP, NetBIOS): shown as conversations, never as indicators."""
+    try:
+        a = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return a.is_multicast or a.is_unspecified or address == "255.255.255.255" or (a.version == 4 and a.is_private and address.endswith(".255"))

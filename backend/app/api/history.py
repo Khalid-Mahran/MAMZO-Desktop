@@ -40,6 +40,7 @@ def delete_all(db: Session = Depends(get_db)):
             continue
         history.delete(db, item)
         n += 1
+    analysis_runner.remove_orphans(db)
     return {"deleted": n, "still_running": busy}
 
 

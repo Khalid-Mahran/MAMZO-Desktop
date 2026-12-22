@@ -38,24 +38,24 @@ def _whole(r) -> bool:
 def _only_one(item: Investigation):
     """A lock that also holds between two MAMZO programs."""
     lock = Path(item.stored_path + SUFFIX + ".lock")
-    end = time.monotonic() + 15
-    with _lock:
-        while True:
+    with _lock, open(lock, "a+b") as f:
+        for i in range(300):  # the system frees the lock when a program ends, also after a crash
             try:
-                os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
-            except FileExistsError:
-                try:
-                    stale = time.time() - lock.stat().st_mtime > 30
-                except OSError:
-                    continue
-                if stale or time.monotonic() > end:
-                    lock.unlink(missing_ok=True)
-                time.sleep(0.02)
-        try:
-            yield
-        finally:
-            lock.unlink(missing_ok=True)
+            except OSError:
+                if i == 299:
+                    raise
+                time.sleep(0.05)
+        yield  # closing the file gives the lock back
 
 
 def _save(item: Investigation, rows: list[dict]) -> None:

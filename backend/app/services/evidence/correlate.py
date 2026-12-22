@@ -2,6 +2,8 @@
 import ntpath
 from urllib.parse import urlsplit
 
+from app.services.evidence import pcap
+
 
 def _host(url: str) -> str:
     try:
@@ -46,6 +48,8 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
             for r in f["dns"]:
                 put(net, r["name"].lower(), w, f"{tag}: DNS lookup in frame {r['first_frame']}")
             for r in f["conversations"]:
+                if pcap.to_everybody(r["server"]):
+                    continue
                 put(net, r["server"], w, f"{tag}: {r['connections']} {r.get('proto', 'TCP')} connection(s) to port {r['port']}" + ("" if r.get("answered", True) else ", NO ANSWER"))
         elif w == "trace":
             for r in f["remote_endpoints"]:

@@ -10,6 +10,8 @@ The verdict light is not touched by any of this.
 import re
 from datetime import datetime, timezone
 
+from app.services.evidence import pcap
+
 LEVELS = ("seen", "can", "hint")
 NAMES = {
     "T1055": "Process Injection", "T1055.012": "Process Hollowing", "T1622": "Debugger Evasion", "T1027": "Obfuscated Files or Information", "T1027.002": "Software Packing", "T1140": "Deobfuscate/Decode Files or Information",
@@ -321,6 +323,8 @@ def ioc_rows(st: dict, items: list) -> list:
             for r in f["tls"]:
                 put("host", r["server_name"], f"{tag}: TLS, frame {r['first_frame']}", "")
             for r in f["conversations"]:
+                if pcap.to_everybody(r["server"]):
+                    continue  # local announcements of the machine: nothing to block
                 put("ip", r["server"], f"{tag}: {r.get('proto', 'TCP')} port {r['port']}" + ("" if r.get("answered", True) else ", no answer"), "")
         elif k == "trace":
             for r in f["remote_endpoints"]:

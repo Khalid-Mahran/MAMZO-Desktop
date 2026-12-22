@@ -49,9 +49,10 @@ def _indicators(events: list, texts: list, resolvers=()) -> list:
             six = _IP6.match(e["target"])
             if six:
                 try:
-                    if ipaddress.ip_address(six[1]).is_loopback:
-                        continue
-                    put(str(ipaddress.ip_address(six[1])), "ip", "used", e["ref"])
+                    a = ipaddress.ip_address(six[1])
+                    a = getattr(a, "ipv4_mapped", None) or a  # ::ffff:192.0.2.1 is the IPv4 address
+                    if not a.is_loopback and not a.is_unspecified:
+                        put(str(a), "ip", "used", e["ref"])
                 except ValueError:
                     pass
                 continue

@@ -120,6 +120,8 @@ def _code(item) -> dict:
             got = _redact_tree(codemap.build(data, item.detected_type))
         with contextlib.suppress(OSError):  # only a copy to save time: a full disk must not hide the result
             write_private(_code_path(item), {"schema": SCHEMA_VERSION, "map": got})
+        if not Path(item.stored_path).exists():  # deleted while the map was being built
+            _code_path(item).unlink(missing_ok=True)
     return got
 
 
