@@ -93,10 +93,10 @@ h2{font-size:19px;font-weight:600;line-height:1.3}
 
 #panel{padding-top:16px;min-height:200px}
 .blk{margin-bottom:26px;min-width:0}
-.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 40px;align-items:start}
-.two>:not(.blk){grid-column:1/-1}
-.two .wide{grid-column:1/-1}
-@media (max-width:1180px){.two{grid-template-columns:minmax(0,1fr)}}
+.two{columns:2;column-gap:44px}
+.two .blk{break-inside:avoid}.two .blk:last-child{break-inside:auto}
+.two>:not(.blk){column-span:all}
+@media (max-width:1180px){.two{columns:1}}
 h3{margin:0 0 8px;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 .page>h3{margin-top:22px}
 h4{margin:14px 0 6px;font-size:13px;font-weight:600}
