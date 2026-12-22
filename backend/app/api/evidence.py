@@ -189,14 +189,20 @@ def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), c
 # ---- YARA and comparison ----
 @router.post("/analysis/{analysis_id}/yara/scan")
 def yara_scan_sample(analysis_id: uuid.UUID, rules: UploadFile | None = File(None), db: Session = Depends(get_db)):
-    item, _ = _result_for(db, analysis_id)
+    item, result = _result_for(db, analysis_id)
     text = None
     if rules is not None:
         raw = rules.file.read(yara_scan.MAX_RULES + 1)
         text = raw.decode("utf-8", "replace")
     try:
         with _open_sample(item.stored_path) as data:
-            return yara_scan.scan(data, text)
+            out = yara_scan.scan(data, text)
+        gaps = []
+        if result.get("detected_type") == "zip":
+            gaps.append("The files inside the ZIP were NOT scanned: only the archive itself was. Analyse a file by itself to scan it.")
+        if item.size_bytes > yara_scan.MAX_DATA:
+            gaps.append("Only the first 256 MB of the file were scanned.")
+        return {**out, "not_scanned": " ".join(gaps) or None}
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
     except yara_scan.YaraError as err:

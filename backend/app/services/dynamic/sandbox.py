@@ -163,7 +163,7 @@ def prepare() -> dict:
 
 def command(name: str) -> list:
     return ["run", "--rm", "-i", "--name", name, "--pull", "never", "--platform", "linux/amd64", "--network", "none", "--read-only", "--tmpfs", "/work:rw,exec,nosuid,nodev,size=192m,mode=1777",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "128", "--memory", "1g",
+            "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777", "--tmpfs", "/var/tmp:rw,exec,nosuid,nodev,size=32m,mode=1777", "--tmpfs", "/dev/shm:rw,exec,nosuid,nodev,size=32m,mode=1777", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "128", "--memory", "1g",
             "--memory-swap", "1g", "--cpus", "1", "--ipc", "private", "--hostname", "desktop", "--log-driver", "none", "--ulimit", "core=0", "--ulimit", "nofile=1024", image()]
 
 

@@ -87,7 +87,25 @@ analyze a sample for you and read the results, instead of you copying text into 
 
 ## What it does not do
 
-It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; Linux programs, ZIP files and larger files get no verdict. Measured by the author: 222 clean Windows files from Python packages, none reached 0.90 and 2 reached 0.50; 258 malware files from the course set, 211 reached 0.90; 46 more clean files from real tools, 1 reached 0.90 (WinSW, a false positive). The 211 of 258 is 82% of that malware set; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. The sets are small, were not checked for duplicates between them beyond SHA-256, and do not cover packed, .NET or commercial software. The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit; on a larger set of 643 files from about 30 packages 74% had a weak hit and 4 files a strong one) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
+It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; Linux programs, ZIP files and larger files get no verdict.
+
+Measured by the author:
+
+| Set | Files | Model 0.90 or more | 0.50 or more |
+|---|---|---|---|
+| Clean, Python packages | 222 | 0 | 2 |
+| Clean, real tools | 46 | 1 (WinSW, a false alarm) | 2 |
+| Malware, course set | 258 | 211 (82%) | 233 |
+
+The course malware is public and was not checked against the training data of the model, so 82% is probably an upper bound for new malware. The false-alarm rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; for commercial, packed and .NET software it is unknown. The 0.90 line was suggested before these sets were measured and was not tuned on them.
+
+| Set for the rules | Files | At least one weak hit | Strong hit |
+|---|---|---|---|
+| Clean, Python packages | 222 | 104 (47%) | 1 (win32process.pyd) |
+| Clean, larger set (about 30 packages) | 643 | 479 (74%) | 4 |
+| Malware, course set | 123 | 106 had any rule | 9 |
+
+So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
 The sandbox has no internet and a program can notice it, so use an isolated VM for a full picture. A packed or
 encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 

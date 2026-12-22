@@ -26,10 +26,10 @@ def verdict_light(st: dict) -> dict:
     }
 
 
-def _explain(st: dict) -> dict:
+def _explain(st: dict, behavior=None, ran=False) -> dict:
     from app.services.static_analysis import explain
 
-    return explain.explain(st)
+    return explain.explain(st, behavior, ran)
 
 
 def _evidence(ev: dict) -> dict:
@@ -171,7 +171,7 @@ def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: d
             "9_additional_notes": st["limitations"],
             **({"9a_recorded_evidence": _evidence(evidence)} if evidence else {}),
             **({"9b_behavior_and_protection": _behavior(behavior)} if behavior else {}),
-            "10_plain_explanation": _explain(st),
+            "10_plain_explanation": _explain(st, behavior, bool(evidence)),
             "11_verdict_light": verdict_light(st),
         },
     }

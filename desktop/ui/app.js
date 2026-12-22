@@ -182,20 +182,24 @@ const sigShort = (sg) => !sg ? "n/a" : !sg.present ? "none" : ({ valid_for_this_
 const rowIdx = (r) => (r.sid == null ? -1 : SESSIONS.findIndex((t) => t.id === r.sid));
 
 function batchRow(r) {
-  if (r.sid == null) return [r.name, "refused", "", "", "", "", "", "", r.err || "failed"];
+  if (r.sid == null) return [r.name, "refused", "", "", "", "", "", "", "", r.err || "failed"];
   const d = r.d, hits = d.risk.terms.heuristic_hits;
   const pk = [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
   const sg = d.structure && d.structure.signature;
   return [r.name, d.triage.file_type.format, d.triage.hashes.sha256.slice(0, 16), fmtBytes(d.triage.size_bytes), String(d.graph.nodes.length),
-    `${hits.strong} / ${hits.weak}`, pk || "none", sigShort(sg), ""];
+    `${hits.strong} / ${hits.weak}`, pk || "none", sigShort(sg), d.risk.model_score_100 == null ? "no verdict" : `${(d.risk.verdict || {}).label || ""} ${d.risk.model_score_100}%`.trim(), notRead(d)];
+}
+function notRead(d) {
+  const n = ((d.graph || {}).truncated || []).length;
+  return (d.archive || {}).parse_error ? "NOT checked: the ZIP is damaged" : n ? `NOT fully checked: ${n} file(s) or part(s) inside. Open it for the reason.` : "";
 }
 
 function drawBatch(rows) {
   const box = $("batch");
   const data = rows.map(batchRow);
-  const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", ""];
-  const csv = [head.slice(0, 8).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
-  const view = data.map((r, i) => r.map((c, j) => (j === 8 ? (rows[i].sid != null ? h("button", { class: "ghost", onclick: async () => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); toResult(); } }, "Open") : c) : c)));
+  const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", "Model verdict", ""];
+  const csv = [head.slice(0, 9).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
+  const view = data.map((r, i) => r.map((c, j) => (j === 9 ? (rows[i].sid != null ? h("div", {}, c ? h("div", { class: "status err" }, c) : "", h("button", { class: "ghost", onclick: async () => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); toResult(); } }, "Open")) : c) : c)));
   box.hidden = false;
   box.replaceChildren(h("h3", {}, `Batch results (${rows.length} files)`),
     h("div", { class: "row" }, saver("mamzo_batch.csv", "\ufeff" + csv),
@@ -203,7 +207,7 @@ function drawBatch(rows) {
         "mamzo_experiment.docx", "Building the experiment report…") }, "Experiment report (.docx)")] : []),
       h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Hide")),
     table(head, view),
-    h("div", { class: "note" }, "Hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
+    h("div", { class: "note" }, "Strong and weak hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
 }
 
 const toResult = () => $("result").scrollIntoView({ block: "start" });
@@ -350,6 +354,10 @@ function Overview() {
   const t = DATA.triage, pk = DATA.packing;
   return [
     ...Unread(),
+    h("h3", {}, "Verdict"),
+    lampOfData(),
+    h("div", {}, DATA.risk.model_score_100 === null || DATA.risk.model_score_100 === undefined ? "Risk score: not available for this file" + (DATA.ml && DATA.ml.reason ? " (" + DATA.ml.reason + ")" : "") : `Risk score: ${DATA.risk.model_score_100} / 100 (model score; it is not a probability)`),
+    h("div", { class: "note" }, DATA.risk.verdict ? DATA.risk.verdict.basis : ""),
     h("h3", {}, "Sample"),
     kv([["Name", DATA.filename], ["Type", t.file_type.description], ["Size", fmtBytes(t.size_bytes)],
         ["MD5", t.hashes.md5], ["SHA-1", t.hashes.sha1], ["SHA-256", t.hashes.sha256], ["Analyzed", DATA.analyzed_at]]),
@@ -357,10 +365,6 @@ function Overview() {
     kv([["Overall entropy", String(pk.overall_entropy)], ["Assessment", pk.assessment]]),
     ...(pk.indicators.length ? [table(["Indicator", "Section", "Detail"], pk.indicators.map((i) => [i.type, i.section || "", i.detail]))] : []),
     ...PyiContents(pk),
-    h("h3", {}, "Verdict"),
-    lampOfData(),
-    h("div", {}, DATA.risk.model_score_100 === null || DATA.risk.model_score_100 === undefined ? "Risk score: not available for this file" + (DATA.ml && DATA.ml.reason ? " (" + DATA.ml.reason + ")" : "") : `Risk score: ${DATA.risk.model_score_100} / 100 (model score; it is not a probability)`),
-    h("div", { class: "note" }, DATA.risk.verdict ? DATA.risk.verdict.basis : ""),
     h("h3", {}, "Rule results"),
     h("div", {}, DATA.risk.score === null ? "No score. " + DATA.risk.reason : String(DATA.risk.score)),
     h("div", { class: "note" }, `Heuristic hits: ${DATA.risk.terms.heuristic_hits.strong} strong, ${DATA.risk.terms.heuristic_hits.weak} weak. Findings are indicators, not a verdict.`),
@@ -445,6 +449,9 @@ function Resources() {
 
 function Imports() {
   const out = [h("h3", {}, "Suspicious API indicators")];
+  const inside = (DATA.member_facts || {}).imports || [];
+  if (DATA.archive) return [...Unread(), ...out, h("div", { class: "note" }, "From the programs inside the archive. The Graph tab shows each file by itself."),
+    inside.length ? table(["File", "Function", "Category", "Why it matters"], inside.map((i) => [i.file, i.function, i.category, i.note])) : h("div", {}, "none in the files that were read")];
   out.push(DATA.import_indicators.length
     ? table(["DLL", "Function", "Category", "Why it matters"], DATA.import_indicators.map((i) => [i.dll, i.function, i.category, i.note]))
     : h("div", {}, "none"));
@@ -458,7 +465,7 @@ function Strings() {
   const i = DATA.iocs, sid = SESSIONS[CUR].id;
   const list = (name, arr) => [h("h3", {}, `${name} (${arr.length})`), arr.length ? h("pre", {}, arr.join("\n")) : h("div", {}, "none")];
   return [h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => saveCsv(sid) }, "Save all indicators (CSV)"), h("span", { class: "note" }, "Also holds what the evidence and the sandbox found.")),
-    ...list("URLs", i.urls), ...list("IPv4", i.ipv4), ...list("Emails", i.emails), ...list("Registry keys", i.registry_keys), ...list("File paths", i.file_paths),
+    ...list("URLs", i.urls), ...list("IPv4", i.ipv4), ...list("Host names written alone", i.hosts || []), ...list("Emails", i.emails), ...list("Registry keys", i.registry_keys), ...list("File paths", i.file_paths),
     ...list("Chat webhook / bot endpoints (secret part hashed)", i.exfil_endpoints || []), ...list("URLs ending in a script or blob name", i.gateway_urls || []),
     ...list("Browser / chat-app data paths", i.browser_data_paths || []), ...list("Strings seen in stealer or ransomware code (also in AV, backup and browser software)", i.family_markers || []),
     h("h3", {}, `ASCII strings (${DATA.strings.ascii.length}${DATA.strings.truncated ? ", truncated" : ""})`), h("pre", {}, DATA.strings.ascii.slice(0, 400).join("\n")),
@@ -598,7 +605,7 @@ function NodePanel(mine, n, g) {
       d.import_indicators.length ? table(["DLL", "Function", "Why"], d.import_indicators.slice(0, 60).map((i) => [i.dll, i.function, `${i.category}: ${i.note}`])) : h("div", { class: "note" }, "none"));
     out.push(h("h4", {}, "Packing"), kv([["Overall entropy", String(d.packing.overall_entropy)], ["Indicators", d.packing.indicators.map((i) => i.detail).join("; ") || "none"]]));
   }
-  out.push(...list("URLs", iocs.urls), ...list("IPv4", iocs.ipv4), ...list("Emails", iocs.emails), ...list("Registry keys", iocs.registry_keys), ...list("File paths", iocs.file_paths),
+  out.push(...list("URLs", iocs.urls), ...list("IPv4", iocs.ipv4), ...list("Host names written alone", iocs.hosts || []), ...list("Emails", iocs.emails), ...list("Registry keys", iocs.registry_keys), ...list("File paths", iocs.file_paths),
     ...list("Chat webhook / bot endpoints (secret part hashed)", iocs.exfil_endpoints), ...list("URLs ending in a script or blob name", iocs.gateway_urls),
     ...list("Browser / chat-app data paths", iocs.browser_data_paths), ...list("Strings seen in stealer or ransomware code", iocs.family_markers));
   if (d.disasm) {
@@ -1042,7 +1049,7 @@ async function toggleAI() {
   } }, "Add MAMZO to Claude Desktop");
   box.replaceChildren(
     h("h2", { class: "mh" }, "Connect an AI (MCP)"),
-    h("p", {}, "MAMZO has no chat of its own. An AI client that supports MCP (Claude Desktop, Claude Code, others) starts MAMZO in the background and calls its tools to analyze files and read the results. The AI has its own account; MAMZO needs no AI key. Samples are never executed, and the AI can only read the folder below."),
+    h("p", {}, "MAMZO has no chat of its own. An AI client that supports MCP (Claude Desktop, Claude Code, others) starts MAMZO in the background and calls its tools to analyze files and read the results. The AI has its own account; MAMZO needs no AI key. Samples are never executed, and the AI can read sample files only from the folder below. It can also read the results of every analysis in your History."),
     ...(info.problem ? [h("div", { class: "note" }, info.problem)] : []),
     h("p", {}, "Folder the AI may read (put samples here): ", h("code", {}, info.samples_folder)),
     status, add, msg,
@@ -1416,7 +1423,7 @@ function YaraScan() {
   return [h("h3", {}, "Scan this file with YARA rules"),
     h("div", { class: "row" }, h("button", { onclick: () => askApi(mine, url, new FormData(), "YS", "YARA") }, "Use MAMZO's rules"), ...askWithFile("Use my rule file…", "rules", url, "YS", "YARA", "ghost")),
     ...(!y ? [] : y === "loading" ? [h("div", { class: "note" }, "Scanning…")] : y.error ? [h("div", { class: "status err" }, y.error)]
-      : [h("div", {}, `${y.matches.length} of ${y.rules} rules match (${y.source}).`), ...(y.matches.length ? [table(["Rule", "Tags", "Found at"], y.matches.map((m) => [m.rule + (m.description ? "\n" + m.description : ""), m.tags.join(", "), m.places.map((p) => `${p.offset} ${p.name}: ${p.text}`).join("\n")]))] : []), h("div", { class: "note" }, y.note)]),
+      : [...(y.not_scanned ? [h("div", { class: "status err" }, y.not_scanned)] : []), h("div", {}, `${y.matches.length} of ${y.rules} rules match (${y.source}).`), ...(y.matches.length ? [table(["Rule", "Tags", "Found at"], y.matches.map((m) => [m.rule + (m.description ? "\n" + m.description : ""), m.tags.join(", "), m.places.map((p) => `${p.offset} ${p.name}: ${p.text}`).join("\n")]))] : []), h("div", { class: "note" }, y.note)]),
     h("h3", {}, "Draft rule made from this file")];
 }
 

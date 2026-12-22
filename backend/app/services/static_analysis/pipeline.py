@@ -108,13 +108,14 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 def _add_members(result: dict, evidence: list) -> None:
     """The indicators of the files inside an archive belong in its report too, each with the name of the file it is in."""
-    where, cats, systems = {}, set(), set()
+    where, cats, systems, imports = {}, set(), set(), []
     for ev in evidence:
+        imports += [{"file": ev["name"], **i} for i in ev["import_indicators"]][:300 - len(imports)]
         cats.update(i["category"] for i in ev["import_indicators"])
         systems.update(["Windows"] if ev["is_pe"] else ["Linux"] if ev.get("is_elf") else [])
         for k, vals in ev["iocs"].items():
@@ -126,7 +127,7 @@ def _add_members(result: dict, evidence: list) -> None:
                     where.setdefault(v, ev["name"])
     result["found_in"] = where
     result["iocs_not_in_file"] = sorted({v for vals in result["iocs"].values() for v in vals})[:400]  # compressed: not plain in the archive itself
-    result["member_facts"] = {"categories": sorted(cats), "systems": sorted(systems)}
+    result["member_facts"] = {"categories": sorted(cats), "systems": sorted(systems), "imports": imports}
 
 
 def analyze(

@@ -8,7 +8,7 @@ import socket
 from app.services.dynamic import emulation, strace
 from app.services.static_analysis import deadline
 from app.services.static_analysis.pipeline import _redact_tree
-from app.services.static_analysis.strings_iocs import _boring_ip, _boring_url, _trim, _valid_ip
+from app.services.static_analysis.strings_iocs import _boring_ip, _boring_url, _trim, _valid_ip, plain_host
 
 _URL = re.compile(r"https?://[^\s\"'<>\\|]{4,300}", re.I)
 _IP = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
@@ -36,9 +36,9 @@ def _indicators(events: list, texts: list, resolvers=()) -> list:
             if not _boring_url(u):
                 put(u, "url", seen, ref)
         for ip in _IP.findall(text):
-            if _valid_ip(ip) and not _boring_ip(ip) and not ip.startswith("127.") and ip != "10.1.2.3":
+            if _valid_ip(ip) and not (seen == "memory" and ip in resolvers) and not _boring_ip(ip) and not ip.startswith("127.") and ip != "10.1.2.3":
                 put(ip, "ip", seen, ref)
-        if _HOST.match(text.strip()):
+        if _HOST.match(text.strip()) and (seen == "used" or plain_host(text.strip())):
             put(text.strip().lower(), "host", seen, ref)
 
     for e in events:
@@ -60,6 +60,8 @@ def _indicators(events: list, texts: list, resolvers=()) -> list:
             host = re.sub(r":\d+$", "", e["target"])
             if "://" not in host and (_ANYHOST if e["act"] in ("look up a name", "open a connection", "connect") else _HOST).match(host):
                 put(host.lower(), "host", "used", e["ref"])
+        elif e["cat"] == "process" and e["act"].startswith("run") and e["detail"]:
+            scan(e["detail"], "used", e["ref"])  # a shell command that names its server
         elif e["cat"] == "mutex" and e["target"]:
             put(e["target"], "mutex", "used", e["ref"])
     for t in texts:

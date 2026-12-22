@@ -141,6 +141,7 @@ class Strings(BaseModel):
 class IOCs(BaseModel):
     urls: list[str]
     ipv4: list[str]
+    hosts: list[str] = []
     emails: list[str]
     registry_keys: list[str]
     file_paths: list[str]
@@ -214,6 +215,7 @@ class StaticResultOut(BaseModel):
     decoded_strings: Optional[dict] = None
     ml: Optional[dict] = None
     iocs_not_in_file: list[str] = []
+    member_facts: Optional[dict] = None
     imports: list[ImportEntry]
     import_indicators: list[ImportIndicator]
     exports: list[str]

@@ -71,11 +71,15 @@ def experiment_report(ids: str, title: str = "Static analysis experiment", db: S
         raise HTTPException(status_code=400, detail="ids must be a comma-separated list of analysis ids")
     if not 1 <= len(wanted) <= 100:
         raise HTTPException(status_code=400, detail="give between 1 and 100 analysis ids")
-    items = []
+    from app.services.evidence import store
+
+    items, ran = [], []
     for a in wanted:
         item, result = _result_for(db, a)
         items.append((item.filename, result))
-    body = report_docx.build_experiment(items, title[:120])
+        if store.load(item):
+            ran.append(item.filename)
+    body = report_docx.build_experiment(items, title[:120], tuple(ran))
     return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": 'attachment; filename="mamzo_experiment.docx"'})
 

@@ -6,6 +6,7 @@ Word/XML cannot hold are removed, and nothing is ever interpreted as markup, a f
 import io
 import re
 
+from app.services.static_analysis import explain
 from app.services.static_analysis.sanitize import defang_text
 from docx import Document
 from docx.shared import Pt, RGBColor
@@ -141,12 +142,16 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
 
     doc.add_heading("4. Imports", 1)
     doc.add_heading("API indicators", 2)
+    inside = (st.get("member_facts") or {}).get("imports") or []
+    if inside:
+        doc.add_paragraph("From the programs inside the archive:")
+        _table(doc, ["File", "Function", "Category", "Why it matters"], [[i["file"], i["function"], i["category"], i["note"]] for i in inside])
     _table(doc, ["DLL", "Function", "Category", "Why it matters"],
            [[i["dll"], i["function"], i["category"], i["note"]] for i in st["import_indicators"]])
     doc.add_paragraph("Indicators only: the API names suggest a capability, they do not prove the behavior ran.")
 
     doc.add_heading("5. Strings and IOCs", 1)
-    for label, key in (("URLs", "urls"), ("IPv4 addresses", "ipv4"), ("Emails", "emails"), ("Registry keys", "registry_keys"), ("File paths", "file_paths"),
+    for label, key in (("URLs", "urls"), ("IPv4 addresses", "ipv4"), ("Host names written alone", "hosts"), ("Emails", "emails"), ("Registry keys", "registry_keys"), ("File paths", "file_paths"),
                        ("Chat webhooks / bot endpoints", "exfil_endpoints"), ("Gateway-style URLs (.php .asp .bin)", "gateway_urls"),
                        ("Browser / chat-app data paths", "browser_data_paths"), ("Text typical of stealers / ransomware / onion services", "family_markers")):
         vals = st["iocs"].get(key, [])
@@ -243,19 +248,27 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     return buf.getvalue()
 
 
+def _light(st: dict) -> str:
+    risk = st.get("risk") or {}
+    score = risk.get("model_score_100")
+    if score is None:
+        return "NOT fully checked" if explain.not_read(st) else "no verdict"
+    return f"{(risk.get('verdict') or {}).get('label') or ''} {score}%".strip()
+
+
 _SIG_WORDS = {"valid_for_this_file": "fits the file (not trusted)", "file_modified_after_signing": "MODIFIED after signing",
               "signature_broken": "broken", "not_checked": "present, not checked"}
 _PK_WORDS = {"upx_marker": "UPX", "packer_section_name": "UPX", "pyinstaller_bundle": "PyInstaller", "high_section_entropy": "high entropy"}
 
 
-def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysis experiment") -> bytes:
+def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysis experiment", ran: tuple = ()) -> bytes:
     """One Word document for a set of samples (lab write-up). items = [(filename, analysis result)]."""
     doc = Document()
     doc.core_properties.title = clean(title, 120)
     doc.core_properties.author = "MAMZO"
     doc.add_heading(clean(title, 120), 0)
     p = doc.add_paragraph()
-    r = p.add_run("Static analysis only: no sample was executed. Findings are indicators, not a verdict.")
+    r = p.add_run("This report holds the static analysis only. " + (f"Recordings of a run also exist for {len(ran)} of the samples; they are in the report of each sample. " if ran else "No recording of a run was added. ") + "Rule findings are indicators, not a verdict.")
     r.italic = True
     r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
     doc.add_heading("1. Samples", 1)
@@ -266,13 +279,16 @@ def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysi
         sig = "none" if not sg.get("present") else _SIG_WORDS.get((sg.get("verification") or {}).get("integrity"), "present, not checked")
         pk = sorted({(i.get("packer") or _PK_WORDS.get(i.get("type"), i.get("type"))) for i in st["packing"]["indicators"]})
         rows.append([name, tri["file_type"]["format"], tri["hashes"]["sha256"][:16] + "…", tri["size_bytes"],
-                     f"{hits['strong']} / {hits['weak']}", ", ".join(pk) or "none", sig])
-    _table(doc, ["File", "Type", "SHA-256 (start)", "Bytes", "Strong / weak", "Packing", "Signature"], rows, limit=200)
+                     f"{hits['strong']} / {hits['weak']}", ", ".join(pk) or "none", sig, _light(st)])
+    _table(doc, ["File", "Type", "SHA-256 (start)", "Bytes", "Strong / weak", "Packing", "Signature", "Model verdict"], rows, limit=200)
     doc.add_heading("2. Per-sample findings", 1)
     for n, (name, st) in enumerate(items, 1):
         doc.add_heading(f"2.{n} {clean(name, 80)}", 2)
         _kv(doc, [("MD5", st["triage"]["hashes"]["md5"]), ("SHA-256", st["triage"]["hashes"]["sha256"]),
                   ("Entropy", st["packing"]["overall_entropy"]), ("Packing", st["packing"]["assessment"])])
+        gap = explain.not_read(st)
+        if gap:
+            doc.add_paragraph().add_run(gap[0]).bold = True
         if st.get("mitre"):
             _table(doc, ["ATT&CK", "Name", "Evidence"], [[m["technique_id"], m["name"], m.get("evidence_count", "")] for m in st["mitre"]], limit=40)
         else:

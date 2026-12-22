@@ -145,10 +145,10 @@ def parse(text: str) -> dict:
             if ret and ret.isdecimal() and not err:
                 if len(fds) < 20000:
                     fds[(pid, ret)] = (path, bool(write))
-                if write and not path.startswith("/dev/"):
+                if write and not (path.startswith("/dev/") and not path.startswith("/dev/shm/")):
                     wrote[path] = n
                     add(n, t, pid, "file", "create or open for writing", path)
-            elif write and err and err != "ENOENT" and not path.startswith("/dev/"):
+            elif write and err and err != "ENOENT" and not (path.startswith("/dev/") and not path.startswith("/dev/shm/")):
                 add(n, t, pid, "file", "try to write", path, err=err)  # the disk of the sandbox is read-only, so an attempt is all there can be
             if not write and not _NOISE.match(path):
                 add(n, t, pid, "file", "read", path, err=err)
@@ -176,10 +176,14 @@ def parse(text: str) -> dict:
             mode = re.search(r",\s*(0[0-7]+)", args)
             add(n, t, pid, "file", "make executable" if mode and int(mode[1], 8) & 0o111 else "change rights", path, mode[1] if mode else "", err)
         elif call in ("execve", "execveat"):
-            argv = re.search(r"\[(.*?)\]", args)
+            argv = re.search(r"""\[((?:"(?:[^"\\]|\\.)*"(?:\.\.\.)?|[^\]"])*)\]""", args[args.find('"', args.find('"') + 1) + 1:])  # a ] inside a quoted text does not end the list
             line_args = " ".join(_unescape(x) for x in _STR.findall(argv[1])) if argv else ""
             own = path in wrote
-            add(n, t, pid, "process", "run a file it wrote" if own else "run", path, line_args, err)
+            fd = re.match(r"(\d+)", args) if call == "execveat" and not path else re.match(r"/proc/(?:self|\d+)/fd/(\d+)$", path)
+            where = fd and _file(fds, pid, up, fd[1])
+            if where:
+                path = where[0]
+            add(n, t, pid, "process", "run a program that exists only in memory" if path.startswith("memory:") else "run a file it wrote" if own else "run", path, line_args, err)
         elif call in ("fork", "vfork", "clone", "clone3") and ret and ret.isdecimal() and "CLONE_THREAD" not in args:
             add(n, t, pid, "process", "start a child process", ret)
         elif call in ("connect", "sendto", "sendmsg", "sendmmsg", "bind"):
@@ -195,6 +199,8 @@ def parse(text: str) -> dict:
             add(n, t, pid, "memory", "ask for write+execute memory", args[:90], err=err)
         elif call == "memfd_create":
             add(n, t, pid, "memory", "create a file that exists only in memory", path, err=err)
+            if num and len(fds) < 20000:
+                fds[(pid, num)] = ("memory:" + path, True)
         elif call in ("nanosleep", "clock_nanosleep") and "TIMER_ABSTIME" not in args:  # an absolute time is not a length
             s = re.search(r"tv_sec=(\d{1,12})\b", args)
             if s and int(s[1]) >= 1:

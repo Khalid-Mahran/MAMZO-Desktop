@@ -50,13 +50,30 @@ _SIG = {
 }
 
 
-def explain(st: dict) -> dict:
+def not_read(st: dict) -> tuple | None:
+    """(English, Arabic) when a part of an archive was not read. A quiet result would look like a clean one."""
+    if (st.get("archive") or {}).get("parse_error"):
+        return "This ZIP is damaged and could not be opened. NOTHING in it was checked.", "ملف ZIP تالف ولم يمكن فتحه، ولم يُفحص أي شيء بداخله."
+    cut = [t.get("reason") for t in (st.get("graph") or {}).get("truncated") or []]
+    locked = sum(x in ("encrypted_member", "wrong_password") for x in cut)
+    if locked:
+        return f"{locked} file(s) inside need the right password and were NOT checked.", f"يوجد {locked} ملف بداخله يحتاج كلمة المرور الصحيحة، ولم يُفحص."
+    if cut:
+        return f"{len(cut)} part(s) inside were skipped or cut and were NOT fully checked.", f"يوجد {len(cut)} جزء بداخله تم تخطيه أو قصه، ولم يُفحص بالكامل."
+    return None
+
+
+def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
     ml = st.get("ml") or {}
     prob = ml.get("malicious_probability") if ml.get("available") else None
     light = inspector.light_for(prob)
     pct = inspector.percent_of(prob) if prob is not None else None
     en, ar = [], []
 
+    gap = not_read(st)
+    if gap:
+        en.append(gap[0])
+        ar.append(gap[1])
     if pct is not None:
         en.append(f"Model score: {pct}% (EMBER2024). It is a score, not the chance that the file is malware.")
         ar.append(f"درجة النموذج: {pct}% (EMBER2024). هي درجة وليست احتمال أن الملف خبيث.")
@@ -65,6 +82,16 @@ def explain(st: dict) -> dict:
     for h in caps[:6]:
         en.append(f"By its imported functions it can {_EN_CAP.get(h['rule_id'], h['name'])}. This says what it is able to do, not that it did it.")
         ar.append(f"من الدوال التي يستوردها: {_AR_CAP.get(h['rule_id'], h['name'])}. هذا ما يستطيع فعله وليس دليلًا على أنه فعله.")
+
+    strong = [h for h in (st.get("heuristics") or []) if h.get("strength") == "strong" and h not in caps]
+    if strong:
+        names = "; ".join(str(h["name"]) for h in strong[:5])
+        en.append(f"Strong rule(s) matched: {names}. A rule is a hint from the file, not proof.")
+        ar.append(f"قواعد قوية انطبقت على الملف: {names}. القاعدة مؤشر وليست دليلًا.")
+    did = [f"{t['name']} ({t['id']})" for t in (behavior or {}).get("techniques") or [] if t["level"] == "seen"]
+    if did:
+        en.append("While it ran, the recording showed: " + "; ".join(did[:10]) + ".")
+        ar.append("أثناء تشغيله ظهر في التسجيل: " + "؛ ".join(did[:10]) + ".")
 
     pk = st.get("packing") or {}
     kinds = {i["type"] for i in pk.get("indicators") or []}
@@ -94,7 +121,10 @@ def explain(st: dict) -> dict:
         ar.append("لا يحمل الملف توقيعًا رقميًا بداخله، فلا يوجد ناشر معروف يمكن التحقق منه. (يحفظ ويندوز توقيع كثير من ملفاته في كتالوج منفصل لا تقرؤه الأداة.)")
 
     iocs = st.get("iocs") or {}
-    n_urls, n_ips = len(iocs.get("urls") or []), len(iocs.get("ipv4") or [])
+    n_urls, n_ips, n_hosts = len(iocs.get("urls") or []), len(iocs.get("ipv4") or []), len(iocs.get("hosts") or [])
+    if n_hosts:
+        en.append(f"Its text contains {n_hosts} host name(s) written alone, for example {iocs['hosts'][0]}.")
+        ar.append(f"عدد أسماء الخوادم المكتوبة وحدها في نصه: {n_hosts}، مثل {iocs['hosts'][0]}.")
     if n_urls or n_ips:
         en.append(f"Its text contains {n_urls} web address(es) and {n_ips} IP address(es); check where they point before trusting it.")
         ar.append(f"عدد الروابط في نصه: {n_urls}، وعدد عناوين IP: {n_ips}. تحقق من وجهتها قبل أن تثق به.")
@@ -114,6 +144,6 @@ def explain(st: dict) -> dict:
         "reasons_ar": ar,
         "what_to_do_en": _ACTION[light][0],
         "what_to_do_ar": _ACTION[light][1],
-        "caution_en": "The file was only read, not run. No verdict does not mean safe." if light == "grey" else "The verdict comes from the bytes of the file, not from running it. It can miss new, packed or .NET malware.",
-        "caution_ar": "قُرئ الملف فقط ولم يُشغَّل. غياب الحكم لا يعني أن الملف آمن." if light == "grey" else "الحكم مبني على بايتات الملف وليس على تشغيله. قد تفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
+        "caution_en": "The light comes from the bytes of the file and does not use the recording. No verdict does not mean safe." if ran and light == "grey" else "The file was only read, not run. No verdict does not mean safe." if light == "grey" else "The verdict comes from the bytes of the file, not from running it. It can miss new, packed or .NET malware.",
+        "caution_ar": "المؤشر مبني على بايتات الملف ولا يستخدم التسجيل. غياب الحكم لا يعني أن الملف آمن." if ran and light == "grey" else "قُرئ الملف فقط ولم يُشغَّل. غياب الحكم لا يعني أن الملف آمن." if light == "grey" else "الحكم مبني على بايتات الملف وليس على تشغيله. قد تفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
     }

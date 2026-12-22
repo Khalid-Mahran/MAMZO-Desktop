@@ -440,7 +440,7 @@ def test_experiment_report_for_several_samples(tmp_path, monkeypatch):
     assert g.status_code == 200 and g.content[:2] == b"PK"
     text = "\n".join(p.text for p in Document(_io.BytesIO(g.content)).paragraphs) + "".join(
         cell.text for t in Document(_io.BytesIO(g.content)).tables for row in t.rows for cell in row.cells)
-    assert "Lab 3" in text and "s0.exe" in text and "s1.exe" in text and "no sample was executed" in text
+    assert "Lab 3" in text and "s0.exe" in text and "s1.exe" in text and "static analysis only" in text and "Model verdict" in text
     assert c.get("/api/reports/experiment", params={"ids": "nope"}).status_code == 400
     assert c.get("/api/reports/experiment", params={"ids": ""}).status_code == 400
     app.dependency_overrides.pop(get_db, None)

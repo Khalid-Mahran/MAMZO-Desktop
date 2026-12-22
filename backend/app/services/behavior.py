@@ -110,6 +110,8 @@ def event_techniques(e: dict) -> list:
         base = re.split(r"[\\/]", low)[-1]
         if act.startswith("run") and base == "crontab" and not re.search(r"\s-[lV]\b", e.get("detail") or ""):
             out.append("T1053.003")
+        elif "only in memory" in act:
+            out.append("T1620")
         elif act.startswith("run"):
             out.append("T1059.003" if base.startswith("cmd") else "T1059.001" if base.startswith(("powershell", "pwsh")) else "T1059.004" if base in ("sh", "bash", "dash", "zsh", "busybox") else None)
     elif cat == "inject":
@@ -304,7 +306,7 @@ def ioc_rows(st: dict, items: list) -> list:
     for k, v in st["triage"]["hashes"].items():
         put(k, v, "the sample", "")
     not_plain = set(st.get("iocs_not_in_file") or [])
-    for k, t in (("urls", "url"), ("ipv4", "ip"), ("emails", "email"), ("registry_keys", "registry"), ("file_paths", "path"), ("exfil_endpoints", "webhook"), ("browser_data_paths", "browser data"), ("family_markers", "marker")):
+    for k, t in (("urls", "url"), ("ipv4", "ip"), ("hosts", "host"), ("emails", "email"), ("registry_keys", "registry"), ("file_paths", "path"), ("exfil_endpoints", "webhook"), ("browser_data_paths", "browser data"), ("family_markers", "marker")):
         for v in (st.get("iocs") or {}).get(k) or []:
             put(t, v, "text in the file", ("compressed in the archive" if st.get("detected_type") == "zip" else "decoded") if v in not_plain else "yes")
     for it in items:

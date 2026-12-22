@@ -147,9 +147,9 @@ def programs(recorder):
 
 
 def left_files(path, data):
-    """What the sample left in its folder. Its names and file types are not trusted, and the time is limited."""
+    """What the sample left in the folders where it can write. Its names and file types are not trusted, and the time is limited."""
     left, total, end = [], 0, time.monotonic() + 8
-    for root, _, files in os.walk("/work"):
+    for root, _, files in (x for top in ("/work", "/tmp", "/var/tmp", "/dev/shm") for x in os.walk(top)):
         for name in files[:200]:
             p = os.path.join(root, name)
             if len(left) >= 200 or total > 256 << 20 or time.monotonic() > end:

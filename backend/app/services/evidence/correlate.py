@@ -30,6 +30,8 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
     for u in iocs.get("urls", []):
         put(net, _host(u), "sample", "string in the file")
         put(exact, u, "sample", "string in the file")
+    for name in iocs.get("hosts", []):
+        put(net, name, "sample", "string in the file")
     for ip in iocs.get("ipv4", []):
         put(net, ip, "sample", "string in the file")
     pids, out = {}, []

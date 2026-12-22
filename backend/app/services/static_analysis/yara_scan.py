@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 MAX_RULES = 4 * 1024 * 1024
+MAX_DATA = 256 * 1024 * 1024
 SECONDS = 40
 TOTAL_SECONDS = 60  # compiling hostile rules can take minutes and gigabytes, so all of it runs in a process of its own with limits
 MEMORY = 2 * 1024 ** 3
@@ -76,7 +77,7 @@ def scan(data, rules_text: str | None = None) -> dict:
     head = json.dumps(None if raw is None else len(raw)).encode() + b"\n" + (raw or b"")
     with tempfile.TemporaryDirectory() as cwd:
         try:
-            r = subprocess.run(cmd, input=head + bytes(data[:256 * 1024 * 1024]), capture_output=True, timeout=TOTAL_SECONDS, cwd=cwd, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            r = subprocess.run(cmd, input=head + bytes(data[:MAX_DATA]), capture_output=True, timeout=TOTAL_SECONDS, cwd=cwd, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             raise YaraError(f"The rules took longer than {TOTAL_SECONDS} seconds and were stopped.")
     try:

@@ -183,15 +183,30 @@ def _hashed(s: str) -> list:
     return out
 
 
+_PLAIN_HOST = re.compile(r"^(?=.{6,100}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)+(?:(com|net|org|info|biz|ru|cn|top|xyz|site|online|club|onion)|[a-z]*(?:io|co|me|su|cc|pw|tk|ws|in|br|de|uk|fr|nl|pl|ir|kr|jp|ua|eu|us|eg|to))$")
+_CODE_WORDS = re.compile(r"^(?:system|java|javax|sun|asp|vb|ado|dev|www|local|test|this|self|window|document)\.|^(?:[a-z]{1,2})\.[a-z]+$")
+
+
+def plain_host(s: str) -> bool:
+    """A string that is nothing but a host name. Programs often give the name of their server without http://.
+    Country endings are also file and package endings (a.pl, java.io), so they need a name of three parts."""
+    m = _PLAIN_HOST.match(s)
+    if not m or _CODE_WORDS.search(s) or not re.search(r"[a-z]", s.rsplit(".", 1)[0]):
+        return False
+    return (bool(m[1]) or (s.count(".") >= 2 and len(s.rsplit(".", 1)[1]) == 2)) and not _BORING_HOST.search(s) and not _DOC_HOST.search(s)
+
+
 def find_iocs(strings: dict, totals: dict | None = None) -> dict:
     text = [redact_secrets(x) for x in list(strings["ascii"]) + list(strings["utf16"])]  # idempotent: also covers strings from other readers
     urls, ips, emails, regs, paths = [], [], [], [], []
-    hooks, browser, marks = [], [], set()
+    hooks, browser, marks, hosts = [], [], set(), []
     for i, s in enumerate(text):
         if i % 2000 == 0 or len(s) > 2000:
             deadline.check()
         if "redacted:" in s:  # the pattern is slow on long runs of word characters, so only run it where a hashed secret can be
             hooks += [h if h.lower().startswith("http") else "https://" + h for h in _hashed(s) if re.search(r"discord|slack|bot\d", h, re.I)]  # a bare hashed token is not an endpoint
+        if len(s) <= 100 and "." in s and plain_host(s.strip()):
+            hosts.append(s.strip())
         marks.update(n for n, rx in _MARKERS.items() if rx.search(s))
         urls += [u for m in _URL.findall(s) for u in re.split(r"[;|,](?=https?://)", m, flags=re.I)]
         ips += [m for m in _IPV4.findall(s) if _valid_ip(m)]
@@ -203,10 +218,11 @@ def find_iocs(strings: dict, totals: dict | None = None) -> dict:
     urls = [u for u in urls if "%" not in u.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1] and not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
     ips = [i for i in ips if not _boring_ip(i)]
     if totals is not None:
-        totals.update({k: n for k, n in (("web addresses", len(set(urls))), ("IP addresses", len(set(ips))), ("e-mail addresses", len(set(emails))), ("registry keys", len(set(regs))), ("file paths", len(set(paths)))) if n > 200})
+        totals.update({k: n for k, n in (("web addresses", len(set(urls))), ("IP addresses", len(set(ips))), ("host names", len(set(hosts))), ("e-mail addresses", len(set(emails))), ("registry keys", len(set(regs))), ("file paths", len(set(paths)))) if n > 200})
     return {
         "urls": _uniq(urls),
         "ipv4": _uniq(ips),
+        "hosts": _uniq(hosts),
         "emails": _uniq(emails),
         "registry_keys": _uniq(regs),
         "file_paths": _uniq(paths),

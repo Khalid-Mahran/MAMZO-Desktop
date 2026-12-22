@@ -37,6 +37,7 @@ def build(st: dict) -> dict:
                      "name": "Analysed file", "pattern": pat, "pattern_type": "stix", "valid_from": ts,
                      "description": "File analysed statically by MAMZO. This is not a verdict that it is malware."})
     for kind, values, tmpl in (("urls", iocs.get("urls"), "[url:value = '{}']"), ("ipv4", iocs.get("ipv4"), "[ipv4-addr:value = '{}']"),
+                               ("hosts", iocs.get("hosts"), "[domain-name:value = '{}']"),
                                ("emails", iocs.get("emails"), "[email-addr:value = '{}']")):
         for v in (values or [])[:200]:
             objs.append({"type": "indicator", "spec_version": "2.1", "id": _id("indicator", aid + "|" + kind + "|" + v), "created": ts, "modified": ts,
