@@ -155,9 +155,9 @@ def sandbox_status():
 @router.post("/sandbox/prepare", status_code=202)
 def sandbox_prepare():
     st = sandbox.status()
-    if not st["running"]:
+    if not st["running"] and not st["can_start"]:
         raise HTTPException(status_code=409, detail=st["message"])
-    return sandbox.prepare()
+    return st if st["ready"] else sandbox.prepare()
 
 
 @router.post("/analysis/{analysis_id}/sandbox", status_code=201)

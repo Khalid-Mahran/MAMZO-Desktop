@@ -559,6 +559,7 @@ function Overview() {
     ...(DATA.answer && DATA.answer.step !== "quiet" ? AnswerBlock(DATA.answer, true) : []),
     h("h3", {}, "Verdict"),
     lampOfData(),
+    ...DynamicButton(),
     ...(((SESSIONS[CUR].BEH || {}).alarm || []).length ? [h("div", { class: "status warnbox" }, `The run showed that the program ${[...new Set(SESSIONS[CUR].BEH.alarm.map((x) => x.what))].join(", ")}. Treat it as suspicious, whatever colour the light has.`)] : []),
     h("div", {}, DATA.risk.model_score_100 === null || DATA.risk.model_score_100 === undefined ? "Risk score: not available for this file" + (DATA.ml && DATA.ml.reason ? " (" + DATA.ml.reason + ")" : "") : `Risk score: ${DATA.risk.model_score_100} / 100 (model score; it is not a probability)`),
     h("div", { class: "note" }, DATA.risk.verdict ? DATA.risk.verdict.basis : ""),
@@ -1594,8 +1595,31 @@ let BOX = null;  // state of the sandbox, shared by all tabs
 
 async function boxStatus() {
   try { BOX = await json(await fetch("/api/sandbox")); } catch { BOX = { message: "The sandbox state could not be read." }; }
+  if (BOX.build === "running") setTimeout(boxStatus, 3000);
+  else for (const s of SESSIONS) if (s.RUNWISH) {  // the user asked for a run before the box was ready
+    const wish = s.RUNWISH;
+    s.RUNWISH = null;
+    if (BOX.ready) sendRun(s, wish);
+    else { s.EVMSG = "The program was not run. " + (BOX.build === "failed" ? BOX.log || "Building the sandbox failed." : BOX.message); s.EVERR = true; }
+  }
   if (ACTIVE === "Behavior" && CUR >= 0) rerenderKeepScroll();
-  if (BOX && BOX.build === "running") setTimeout(boxStatus, 4000);
+}
+function sendRun(mine, wish) {
+  const fd = new FormData();
+  fd.append("seconds", wish.seconds); fd.append("confirm", "true"); fd.append("isolated_vm", wish.vm ? "true" : "false");
+  evidenceCall(mine, "POST", "", fd, `/api/analysis/${mine.id}/sandbox`);
+}
+// One press does everything: open Docker Desktop, build the box the first time, run the sample.
+async function askRun(mine, vm) {
+  const wish = { seconds: mine.BOXSEC || "30", vm: !!vm };
+  mine.EVMSG = null; mine.EVERR = false;
+  if (BOX && BOX.ready && BOX.running) return sendRun(mine, wish);
+  mine.RUNWISH = wish;
+  try {
+    const r = await fetch("/api/sandbox/prepare", { method: "POST" });
+    if (!r.ok) { mine.RUNWISH = null; mine.EVMSG = await detail(r); mine.EVERR = true; }
+  } catch { mine.RUNWISH = null; mine.EVMSG = NODEAD; mine.EVERR = true; }
+  boxStatus();
 }
 
 function evRun(f) {
@@ -1608,32 +1632,37 @@ function evRun(f) {
     ...(f.output ? [h("h3", {}, "What it printed"), h("pre", {}, f.output)] : [])];
 }
 
+// The same request from the Overview. Where a confirmation is needed, the Behavior tab asks for it.
+function DynamicButton() {
+  const mine = SESSIONS[CUR], t = DATA.detected_type;
+  if ((t !== "pe" && t !== "elf") || (mine.BEH && mine.BEH.dynamic)) return [];
+  return [h("div", { class: "row" }, h("button", { ...(mine.EVBUSY || mine.RUNWISH ? { disabled: "" } : {}), onclick: async () => {
+    ACTIVE = "Behavior"; render(); openPage("result");
+    await boxStatus();
+    if (mine.RUNWISH || mine.EVBUSY || !(BOX.ready || BOX.running || BOX.can_start) || (t === "elf" && BOX.running && !BOX.own_vm)) return;
+    askRun(mine, false);
+  } }, "Run dynamic analysis"), h("span", { class: "note" }, "Runs the program in a closed Docker container and lists what it does."))];
+}
+
 function SandboxPanel(mine) {
   const t = DATA.detected_type, win = t === "pe";
   if (!BOX) { BOX = {}; boxStatus(); }
-  const busy = !!mine.EVBUSY;
-  const out = [h("h3", {}, "Run it in the sandbox")];
+  const s = BOX, waiting = !!mine.RUNWISH, busy = !!mine.EVBUSY || waiting;
+  const out = [h("h3", {}, "Dynamic analysis")];
   if (t !== "pe" && t !== "elf") return [...out, h("div", { class: "note" }, "Only a single Windows or Linux program can run. Take it out of the archive and open it as its own file.")];
-  out.push(h("div", { class: "note" }, (win ? "The Windows program runs on a simulated processor with a simulated Windows (Speakeasy), inside a Docker container." : "The Linux program really runs, under strace, inside a Docker container.")
-    + " The container has no network, no folder of this computer, no privileges, 1 GB of memory, and is deleted afterwards. A program can notice a sandbox and stay quiet."));
-  const s = BOX;
-  if (!s.ready) {
-    out.push(h("div", { class: "row" }, h("span", {}, s.message || "Checking Docker…"), h("button", { class: "ghost", onclick: boxStatus }, "Check again"),
-      ...(s.running && s.build !== "running" ? [h("button", { onclick: async () => { try { const r = await fetch("/api/sandbox/prepare", { method: "POST" }); if (!r.ok) status(await detail(r), true); } catch { status("Request failed", true); } boxStatus(); } }, "Prepare the sandbox (downloads about 200 MB once)")] : [])));
-    if (s.build === "running") out.push(h("div", { class: "status" }, "Preparing the sandbox. This needs the internet once and takes a few minutes…"));
-    if (s.build === "failed") out.push(h("div", { class: "status err" }, "Preparing failed."), h("pre", {}, s.log || ""));
-    return out;
-  }
   mine.BOXSEC = mine.BOXSEC || "30";
-  const sel = h("select", { onchange: (e) => { mine.BOXSEC = e.target.value; } }, ["15", "30", "60", "120"].map((x) => h("option", { value: x, ...(x === mine.BOXSEC ? { selected: "" } : {}) }, `${x} seconds`)));
-  const needVm = !win && !s.own_vm;
+  const sel = h("select", { ...(busy ? { disabled: "" } : {}), onchange: (e) => { mine.BOXSEC = e.target.value; } }, ["15", "30", "60", "120"].map((x) => h("option", { value: x, ...(x === mine.BOXSEC ? { selected: "" } : {}) }, `${x} seconds`)));
+  const needVm = !win && s.running && !s.own_vm;
   const vm = h("input", { type: "checkbox" });
-  out.push(h("div", { class: "row" }, h("button", { ...(busy ? { disabled: "" } : {}), onclick: () => {
+  const can = s.ready || s.running || s.can_start;
+  if (s.docker === undefined || can) out.push(h("div", { class: "row" }, h("button", { ...(busy || !can ? { disabled: "" } : {}), onclick: () => {
     if (needVm && !vm.checked) { mine.EVMSG = "On a Linux computer the container shares the kernel of this machine. Tick the box only if this computer is an isolated VM."; mine.EVERR = true; return rerenderKeepScroll(); }
-    const fd = new FormData();
-    fd.append("seconds", mine.BOXSEC); fd.append("confirm", "true"); fd.append("isolated_vm", vm.checked ? "true" : "false");
-    evidenceCall(mine, "POST", "", fd, `/api/analysis/${mine.id}/sandbox`);
-  } }, win ? "Run in the emulator" : "Run in the container"), "for at most", sel, ...(needVm ? [h("label", { class: "sw" }, vm, "This computer is an isolated VM with a snapshot")] : [])));
+    askRun(mine, vm.checked);
+  } }, "Run dynamic analysis"), "for at most", sel, ...(needVm ? [h("label", { class: "sw" }, vm, "This computer is an isolated VM with a snapshot")] : [])));
+  else out.push(h("div", { class: "row" }, h("span", {}, s.message || "Docker was not found."), h("button", { class: "ghost", onclick: boxStatus }, "Check again")));
+  if (waiting) out.push(h("div", { class: "status" }, (s.build === "running" && s.step) || "Getting the sandbox ready…", " The program runs by itself after that."));
+  out.push(h("div", { class: "note" }, (win ? "The Windows program runs in a Docker container, on a simulated processor with a simulated Windows (Speakeasy)." : "The Linux program really runs in a Docker container, under strace.")
+    + " The container has no network, no folder of this computer, no privileges, 1 GB of memory, and is deleted afterwards. A program can notice a sandbox and stay quiet." + (can && !s.ready ? " The first run builds the sandbox (about 200 MB, once)." : "")));
   return out;
 }
 

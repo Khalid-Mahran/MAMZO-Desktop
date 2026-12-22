@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -22,7 +23,7 @@ MAX_SAMPLE = 100 * 1024 * 1024
 MAX_OUTPUT = 80 * 1024 * 1024
 _one = threading.Lock()  # one sample at a time
 _start = threading.Lock()
-_build = {"state": "idle", "log": ""}
+_build = {"state": "idle", "log": "", "step": ""}
 _ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SystemRoot", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ProgramData", "ProgramFiles", "TEMP", "TMP", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
@@ -110,7 +111,7 @@ _NAME = "Docker" if sys.platform.startswith("linux") else "Docker Desktop"
 
 
 def status() -> dict:
-    out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": False, "build": _build["state"], "log": _build["log"][-1500:]}
+    out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": False, "can_start": False, "build": _build["state"], "step": _build["step"], "log": _build["log"][-1500:]}
     if not out["docker"]:
         return {**out, "message": f"Docker is not installed. Install {_NAME}, start it, then press Check again. All other tabs work without it."}
     try:
@@ -118,7 +119,8 @@ def status() -> dict:
         if r.returncode or b"/" not in r.stdout:
             if b"permission denied" in r.stderr.lower():
                 return {**out, "message": "Docker is running, but this user may not use it. An administrator can add the user to the docker group (that group has the same power as root), or set up rootless Docker."}
-            return {**out, "message": f"Docker is installed but not running. Start {_NAME}."}
+            out["can_start"] = _starter() is not None
+            return {**out, "message": "Docker is installed but not running." + (" It is started when you press the button." if out["can_start"] else f" Start {_NAME}.")}
         out["running"] = True
         out["own_vm"] = sys.platform in ("darwin", "win32") and _local()
         out["platform"] = r.stdout.decode("utf-8", "replace").strip()
@@ -136,17 +138,47 @@ def _local() -> bool:
     return r.returncode == 0 and r.stdout.decode("utf-8", "replace").strip().startswith(("unix://", "npipe://"))
 
 
+def _starter() -> list | None:
+    """The command that opens Docker Desktop. On Linux Docker is a service that only an administrator starts."""
+    if sys.platform == "darwin" and Path("/Applications/Docker.app").is_dir():
+        return ["/usr/bin/open", "-g", "-a", "/Applications/Docker.app"]
+    exe = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Docker" / "Docker" / "Docker Desktop.exe"
+    return [str(exe)] if sys.platform == "win32" and exe.is_file() else None
+
+
+def _wake() -> None:
+    """Open Docker Desktop and wait until it answers."""
+    subprocess.Popen(_starter() or [], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_env())
+    end = time.monotonic() + 240
+    while time.monotonic() < end:
+        time.sleep(3)
+        if status()["running"]:
+            return
+    raise SandboxError("Docker Desktop was opened but did not become ready in four minutes. Look at its window: it may ask for something.")
+
+
 def prepare() -> dict:
-    """Build the image in the background. This is the only step that uses the internet."""
+    """Make the box ready in the background: open Docker Desktop if it is closed, and build the image if it is missing. Building is the only
+    step that uses the internet, and it happens once."""
     with _start:
         busy = _build["state"] == "running"
         if not busy:
-            _build.update(state="running", log="")
+            _build.update(state="running", log="", step="")
     if busy:
         return status()
 
     def work():
         try:
+            st = status()
+            if not st["running"]:
+                _build["step"] = "Starting Docker Desktop…"
+                _wake()
+                st = status()
+            if st["ready"]:
+                return _build.update(state="idle", step="")
+            if not st.get("platform", "").startswith("linux/"):
+                raise SandboxError(st["message"])
+            _build["step"] = "Building the sandbox, only this first time. It downloads about 200 MB and takes a few minutes…"
             args = ["build", "--platform", "linux/amd64", "-t", image()]
             if os.environ.get("MAMZO_SANDBOX_BASE"):
                 args += ["--build-arg", "BASE=" + os.environ["MAMZO_SANDBOX_BASE"]]
@@ -156,6 +188,7 @@ def prepare() -> dict:
             _build.update(state="failed", log="Building took longer than 30 minutes.")
         except Exception as e:  # noqa: BLE001
             _build.update(state="failed", log=str(e)[:500])
+        return None
 
     threading.Thread(target=work, daemon=True, name="mamzo-sandbox-build").start()
     return status()

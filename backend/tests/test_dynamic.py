@@ -390,3 +390,34 @@ def test_hostile_sizes_stay_fast():
 
 def test_csv_leaves_empty_cells_empty():
     assert behavior.to_csv([["a", "=1", "", ""]]).splitlines()[1] == "a,'=1,,"
+
+
+def _wait_build():
+    import time
+    for _ in range(100):
+        if sandbox._build["state"] != "running":
+            return sandbox._build
+        time.sleep(0.05)
+    pytest.fail("the build did not end")
+
+
+@pytest.mark.parametrize("awake,ready,steps", [(True, True, []), (True, False, ["build"]), (False, True, ["wake"]), (False, False, ["wake", "build"])])
+def test_one_request_makes_the_box_ready(monkeypatch, awake, ready, steps):
+    did, st = [], {"running": awake, "ready": ready and awake, "platform": "linux/amd64", "message": "x"}
+    monkeypatch.setattr(sandbox, "status", lambda: dict(st))
+    monkeypatch.setattr(sandbox, "_wake", lambda: (did.append("wake"), st.update(running=True, ready=ready)))
+    monkeypatch.setattr(sandbox, "_call", lambda a, *x, **k: did.append(a[0]) or _Done(b""))
+    sandbox.prepare()
+    assert _wait_build()["state"] == "idle" and did == steps
+
+
+def test_a_box_that_cannot_be_made_says_why(monkeypatch, client):  # noqa: F811
+    monkeypatch.setattr(sandbox, "status", lambda: {"running": False, "ready": False, "can_start": True, "message": "off"})
+    monkeypatch.setattr(sandbox, "_wake", lambda: (_ for _ in ()).throw(sandbox.SandboxError("Docker Desktop was opened but did not become ready")))
+    assert client.post("/api/sandbox/prepare").status_code == 202
+    b = _wait_build()
+    assert b["state"] == "failed" and "did not become ready" in b["log"]
+    monkeypatch.setattr(sandbox, "status", lambda: {"running": False, "ready": False, "can_start": False, "message": "Docker is not installed."})
+    r = client.post("/api/sandbox/prepare")
+    assert r.status_code == 409 and "not installed" in r.json()["detail"]
+    sandbox._build.update(state="idle", log="", step="")

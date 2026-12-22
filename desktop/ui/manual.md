@@ -99,9 +99,7 @@ Every report has a section that explains the verdict in simple English: the mode
 ### Behavior
 This tab answers "what does it do", and it is the only place in MAMZO that can start a sample.
 
-**Prepare once.** Install Docker Desktop and start it. In the tab press **Prepare the sandbox**. This downloads about 200 MB, one time. Later runs need no internet.
-
-**Run.** Press the run button and wait. Files up to 100 MB; a run lasts 5 to 120 seconds.
+**Run.** Press **Run dynamic analysis**, here or on the Overview, and wait. MAMZO does the rest: it opens Docker Desktop if it is closed (on macOS and Windows), builds the sandbox the first time, and then runs the program. You only need Docker Desktop installed. Building the sandbox downloads about 200 MB, one time; later runs need no internet. Files up to 100 MB; a run lasts 15 to 120 seconds at most.
 
 - A Windows program is run by an emulator (Speakeasy): a simulated processor and a simulated Windows. .NET programs are not supported by it.
 - A Linux program (x86-64) really runs, and strace records its system calls. MAMZO also looks in its memory for addresses.
@@ -182,7 +180,7 @@ Without the window: `python -m app.cli scan FILE` (from the `backend` folder), o
 
 ## 4. Get the API keys (optional)
 
-MAMZO uses the network in three cases only: when you press Prepare the sandbox (one download), when you press Look at the page for a link, and when you add a lookup key (only the SHA-256 hash is sent, when you press Check; while the key is switched on MAMZO also opens an empty connection now and then to see whether the service can be reached). The window on Linux is started without internet access; if MAMZO opens in a tab of your own browser instead, that browser follows its own settings. Otherwise the header says Local only. The keys below are optional and free. Both services see only the hash.
+MAMZO uses the network in three cases only: when you run the first dynamic analysis (the sandbox is downloaded once), when you press Look at the page for a link, and when you add a lookup key (only the SHA-256 hash is sent, when you press Check; while the key is switched on MAMZO also opens an empty connection now and then to see whether the service can be reached). The window on Linux is started without internet access; if MAMZO opens in a tab of your own browser instead, that browser follows its own settings. Otherwise the header says Local only. The keys below are optional and free. Both services see only the hash.
 
 ### VirusTotal
 1. Open https://www.virustotal.com and press Join us (or continue with Google, GitHub or Microsoft).
@@ -304,8 +302,8 @@ The log file mamzo.log is in the same folder.
 
 Upgrade on Linux: close MAMZO, unpack the new version and run its install.sh. The older version is kept beside it and can be deleted. Uninstall on Linux: delete ~/.local/share/MAMZO-app, ~/.local/share/applications/mamzo.desktop and ~/.local/bin/mamzo.
 
-- Files are only read as bytes. A sample runs only when you press the run button in the **Behavior** tab, and only inside the Docker container.
-- No network use unless you add a lookup key (only the SHA-256 hash is sent), prepare the sandbox (one download) or press **Look at the page** for a link.
+- Files are only read as bytes. A sample runs only when you press **Run dynamic analysis**, and only inside the Docker container.
+- No network use unless you add a lookup key (only the SHA-256 hash is sent), run the first dynamic analysis (one download) or press **Look at the page** for a link.
 - Quarantined samples, history and keys stay in the folder above.
 - The local API listens on 127.0.0.1 only, on a random port, and needs a per-session token.
 - Analyze real malware only on a machine you are comfortable with, and never double-click a sample. For education and authorized analysis.
@@ -314,7 +312,7 @@ Upgrade on Linux: close MAMZO, unpack the new version and run its install.sh. Th
 
 | | Sandbox container | AI assistant (MCP) |
 |---|---|---|
-| Starts a sample | Only after you press the run button | Never; it has no tool for it |
+| Starts a sample | Only after you press Run dynamic analysis | Never; it has no tool for it |
 | Network | None: no card, no route | None through MAMZO |
 | Files of your computer | None; the sample goes in as bytes, text comes out | Reads samples only in the allowed folder; links that lead out of it are refused |
 | Disk | Read-only, with small memory disks that disappear | Writes only MAMZO's own results |
