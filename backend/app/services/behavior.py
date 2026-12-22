@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 LEVELS = ("seen", "can", "hint")
 NAMES = {
     "T1055": "Process Injection", "T1055.012": "Process Hollowing", "T1622": "Debugger Evasion", "T1027": "Obfuscated Files or Information", "T1027.002": "Software Packing", "T1140": "Deobfuscate/Decode Files or Information",
-    "T1071.001": "Web Protocols", "T1105": "Ingress Tool Transfer", "T1112": "Modify Registry", "T1547.001": "Registry Run Keys / Startup Folder", "T1053.003": "Cron", "T1543.003": "Windows Service", "T1543.002": "Systemd Service",
+    "T1071.001": "Web Protocols", "T1105": "Ingress Tool Transfer", "T1112": "Modify Registry", "T1547.001": "Registry Run Keys / Startup Folder", "T1053.003": "Cron", "T1547.004": "Winlogon Helper DLL", "T1543.003": "Windows Service", "T1543.002": "Systemd Service",
     "T1056.001": "Keylogging", "T1113": "Screen Capture", "T1115": "Clipboard Data", "T1057": "Process Discovery", "T1082": "System Information Discovery", "T1033": "System Owner/User Discovery", "T1087.001": "Local Account Discovery",
     "T1016": "System Network Configuration Discovery", "T1614.001": "System Language Discovery", "T1497.003": "Time Based Evasion", "T1059.003": "Windows Command Shell", "T1059.001": "PowerShell", "T1059.004": "Unix Shell",
     "T1070.004": "File Deletion", "T1036": "Masquerading", "T1036.005": "Match Legitimate Resource Name or Location", "T1222.002": "Linux and Mac File and Directory Permissions Modification", "T1567": "Exfiltration Over Web Service", "T1555.003": "Credentials from Web Browsers",
@@ -31,6 +31,7 @@ ADVICE = {
     "T1105": ("Sysmon 11 (file created) for programs and scripts written by a program that also uses the network.", "Block program downloads for normal users at the proxy."),
     "T1112": ("Sysmon 12 to 14 (registry) for the keys in the evidence.", "Limit who can change machine keys."),
     "T1547.001": ("Sysmon 13 on ...\\CurrentVersion\\Run and the Startup folder.", "Remove the value and the file it points to; list the autostart entries of all machines with Autoruns."),
+    "T1547.004": ("Sysmon 13 on ...\\Winlogon\\Shell and Userinit.", "Set the value back to the one of a clean machine and remove the file it points to."),
     "T1053.003": ("Changes in /etc/cron*, /var/spool/cron and in the crontab of each user.", "Remove the line; allow cron only for named users (cron.allow)."),
     "T1543.003": ("System log event 7045 (a service was installed).", "Remove the service; do not give normal users administrator rights."),
     "T1543.002": ("New files in /etc/systemd/system and ~/.config/systemd.", "Disable and remove the unit."),
@@ -92,7 +93,9 @@ def event_techniques(e: dict) -> list:
             out += ["T1105", "T1071.001"]
     elif cat == "process":
         base = re.split(r"[\\/]", low)[-1]
-        if act.startswith("run"):
+        if act.startswith("run") and base == "crontab" and not re.search(r"\s-[lV]\b", e.get("detail") or ""):
+            out.append("T1053.003")
+        elif act.startswith("run"):
             out.append("T1059.003" if base.startswith("cmd") else "T1059.001" if base.startswith(("powershell", "pwsh")) else "T1059.004" if base in ("sh", "bash", "dash", "zsh", "busybox") else None)
     elif cat == "inject":
         out.append("T1055.008" if "ptrace" in act else "T1055")
@@ -180,7 +183,8 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
                 if e["cat"] in ("process", "file") and imitates(e["target"]):
                     put("T1036.005", "seen", tag, f"{e['act']}: {e['target'][:140]}, almost {imitates(e['target'])} ({_ref(k, f, e)})")
                 row = {"source": tag, "what": e["act"], "target": e["target"], "ref": _ref(k, f, e), "times": e.get("times", 1)}
-                (line if isinstance(e["time"], float) else steps).append({**row, "time": _iso(e["time"]) if isinstance(e["time"], float) else None})
+                when = _iso(e["time"]) if isinstance(e["time"], float) else None
+                (line if when else steps).append({**row, "time": when})
             own = [e for e in f["events"] if e["act"] == "delete" and any(w["target"] == e["target"] and w["act"] in ("create", "write", "create or open for writing") for w in f["events"])]
             if own:
                 put("T1070.004", "seen", tag, f"it deletes a file it had written: {own[0]['target'][:140]} ({_ref(k, f, own[0])})")
@@ -197,7 +201,8 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
                 box += [{"source": tag, "text": n} for n in f["notes"][:6]]
         elif k == "trace":
             for e in f["autostart_writes"]:
-                put("T1547.001", "seen", tag, f"{e['operation']} {e['path'][:140]} (record {e['record']})")
+                low = e["path"].lower()
+                put("T1543.003" if "\\services\\" in low else "T1547.004" if "\\winlogon\\" in low else "T1547.001", "seen", tag, f"{e['operation']} {e['path'][:140]} (record {e['record']})")
             for g, rows in f["events"].items():
                 for e in rows:
                     if g == "processes" and e["operation"] == "Process Create":
@@ -209,8 +214,8 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
             for x in f["urls"] + f["ips"]:
                 if x.get("in_file") is False:
                     hidden.setdefault(x["value"], {"value": x["value"], "type": "url" if "://" in x["value"] else "ip", "where": f"{tag}: text in its memory", "ref": x["address"]})
-            if f["unlisted_images"]:
-                put("T1620", "seen", tag, f"a program image at {f['unlisted_images'][0]['address']} is not in the module list; normal software can do this too")
+            if f["unlisted_images"] and f.get("module_count"):
+                put("T1620", "hint", tag, f"a program image at {f['unlisted_images'][0]['address']} is not in the module list; normal software can do this too")
         elif k == "pcap":
             for r in f["http"]:
                 if r["request_utc"]:
@@ -221,12 +226,12 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
             for r in f["tls"]:
                 if r["time_utc"]:
                     line.append({"time": r["time_utc"], "source": tag, "what": "TLS connection", "target": r["server_name"], "ref": f"frame {r['first_frame']}", "times": 1})
-    used = [h for h in hidden.values() if "used by" in h["where"]]
+    used = [h for h in hidden.values() if "used by" in h["where"] and h["type"] != "ip"]  # a bare address can also come from DNS or from the settings of the machine
     if used:
         put("T1140", "seen", "comparison", f"{used[0]['value']} is used by the program but is not written in its file ({used[0]['where']})")
     elif hidden:
         h = next(iter(hidden.values()))
-        put("T1140", "hint", "comparison", f"{h['value']} is in memory but not in the file; a library or Windows itself can be the source")
+        put("T1140", "hint", "comparison", f"{h['value']} is not found in the file; it can also come from DNS, from a library or from the system")
     if any(t.startswith("T1055.0") for t in tech) and "T1055" in tech and "seen" not in tech["T1055"]["levels"] and "T1055.012" in tech:
         tech.pop("T1055")  # the more exact technique says it already
     rows = []
@@ -238,16 +243,26 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
     line.sort(key=lambda r: r["time"])
     return {
         "techniques": rows, "counts": {x: sum(1 for r in rows if r["level"] == x) for x in LEVELS}, "hidden": list(hidden.values())[:200], "timeline": line[:1000], "timeline_total": len(line), "steps": steps[:1000], "steps_total": len(steps), "notes": box[:20],
-        "dynamic": any(i["kind"] in ("sandbox", "strace", "speakeasy", "trace") for i in items),
+        "dynamic": any(i["kind"] in ("sandbox", "strace", "speakeasy", "trace") and i["findings"].get("how") != "did not start" for i in items),
         "meaning": "seen = a recording shows it. can = the program has the functions for it. hint = only text or a code pattern points to it. The verdict light does not change.",
     }
+
+
+def _inside(h: dict) -> bool:
+    """An address of a private network: blocking it would hit the user's own router."""
+    import ipaddress
+
+    try:
+        return h["type"] == "ip" and not ipaddress.ip_address(h["value"].split(":")[0]).is_global
+    except ValueError:
+        return False
 
 
 def action_list(b: dict) -> dict:
     """What to do, from the best supported findings only."""
     seen = [r for r in b["techniques"] if r["level"] == "seen"]
     can = [r for r in b["techniques"] if r["level"] == "can"]
-    now = [f"Block and search for: {h['value']}" for h in b["hidden"][:10] if "used by" in h["where"]]
+    now = [f"Block and search for: {h['value']}" for h in b["hidden"][:20] if "used by" in h["where"] and not _inside(h)][:10]
     now += [f"{r['id']} {r['name']}: {r['protect']}" for r in seen if r["protect"] and not r["protect"].startswith("No direct")]
     return {"now": now[:20], "watch": [f"{r['id']} {r['name']}: {r['watch']}" for r in (seen + can) if r["watch"] and not r["watch"].startswith(("Little", "Useful", "Normal"))][:25]}
 
@@ -304,5 +319,5 @@ def to_csv(rows: list) -> str:
     w = csv.writer(out, lineterminator="\n")
     w.writerow(["type", "value", "where", "in_file"])
     for r in rows:
-        w.writerow([("'" + str(c)) if str(c)[:1] in "=+-@\t\r" else c for c in r])  # a value of the sample must not become a formula
+        w.writerow([("'" + str(c)) if str(c)[:1] and str(c)[:1] in "=+-@\t\r" else c for c in r])  # a value of the sample must not become a formula
     return out.getvalue()

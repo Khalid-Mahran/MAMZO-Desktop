@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+import socket
 
 from app.services.dynamic import emulation, strace
 from app.services.static_analysis.pipeline import _redact_tree
@@ -36,6 +37,8 @@ def _indicators(events: list, texts: list) -> list:
 
     for e in events:
         if e["cat"] == "network":
+            if e["target"].endswith(":53"):
+                continue  # the name server of the machine, not an address of the program
             scan(e["target"], "used", e["ref"])
             host = re.sub(r":\d+$", "", e["target"])
             if "://" not in host and _HOST.match(host):
@@ -50,7 +53,12 @@ def _indicators(events: list, texts: list) -> list:
 def mark_hidden(found: dict, sample) -> None:
     """in_file: is the value written in the sample as plain text (ASCII or UTF-16)? None when the sample is not at hand."""
     low = None if sample is None else bytes(sample).lower()  # host names are the same in any case
-    for x in found.get("indicators", []) + found.get("urls", []) + found.get("ips", []):
+    rows = found.get("indicators", []) + found.get("urls", []) + found.get("ips", [])
+    if sample is not None and len(sample) > 20 << 20:
+        for x in rows[100:]:
+            x["in_file"] = None  # searching a large file for hundreds of values takes minutes
+        rows = rows[:100]
+    for x in rows:
         v = x["value"]
         if sample is None:
             x["in_file"] = None
@@ -59,6 +67,16 @@ def mark_hidden(found: dict, sample) -> None:
         else:
             has = lambda s: low.find(s.lower().encode("utf-8", "replace")) >= 0 or low.find(s.lower().encode("utf-16-le", "replace")) >= 0  # noqa: E731
             host = re.sub(r":\d+$", "", v.split("://", 1)[1].split("/", 1)[0]) if "://" in v else None
+            ip = re.fullmatch(r"((?:\d{1,3}\.){3}\d{1,3})(?::\d+)?", v)
+            if ip:
+                host = ip[1]
+                try:
+                    raw = socket.inet_aton(host)  # a program can hold an address as four bytes
+                    if sample.find(raw) >= 0 or sample.find(raw[::-1]) >= 0:
+                        x["in_file"] = True
+                        continue
+                except OSError:
+                    pass
             x["in_file"] = has(v) or bool(host and has(host))  # programs build an address from a host and a path: the host decides
 
 
@@ -68,7 +86,7 @@ def from_speakeasy(rep: dict) -> dict:
     if not p["events"]:
         notes.append("The emulator saw no notable action. Packed, .NET and very new programs often end like this.")
     if p["truncated"]:
-        notes.append(f"Only the first {emulation.MAX_EVENTS} events are listed; the counts are complete.")
+        notes.append("The list of events is cut; the counts are complete.")
     return _redact_tree({"how": "emulated", "engine": "Speakeasy", "arch": p["arch"], "events": p["events"], "counts": p["counts"], "runs": p["runs"], "instructions": p["instructions"],
                          "indicators": _indicators(p["events"], p["texts"]), "odd_memory": [], "files_left": [], "notes": notes, "caution": CAUTION_EMU})
 
@@ -82,21 +100,42 @@ def from_strace(text: str, guest: dict | None = None) -> dict:
     if g.get("exit_code") in (-9, 137) and not g.get("stopped"):
         notes.append("The program was killed by the sandbox, because it used too much memory or because it stopped the recorder itself. The list below ends there.")
     if p["truncated"]:
-        notes.append(f"Only the first {strace.MAX_EVENTS} events are listed; the counts are complete.")
+        notes.append("The list of events is cut; the counts are complete.")
     if not p["events"]:
         notes.append("No notable action was recorded.")
+    started = True
+    if guest:
+        first = next((e for e in p["events"] if e["cat"] == "process" and e["target"] in ("", strace._clip(str(g.get("program") or "")))), None)  # the closed recorder cannot read the name in the first line
+        started = bool(first and not first["failed"])
+        if first:
+            first["act"] = "start the sample"
+            first["target"] = strace._clip(str(g.get("program") or ""))
+        if not started:
+            notes = ["The program did NOT start" + (f" ({first['failed']})" if first else "") + ", so nothing is known about its behaviour. It may be made for another processor or need libraries that the sandbox does not have."] + [n for n in notes if "No notable" not in n]
+            if g.get("output"):
+                notes.append("Message: " + strace._clip(str(g["output"]), 250))
     texts = [str(m.get("text"))[:400] for m in g.get("memory") or [] if isinstance(m, dict)]
     ind = _indicators(p["events"], texts)
     where = {str(m.get("text")): m.get("address") for m in g.get("memory") or [] if isinstance(m, dict)}
     for x in ind:
         if x["seen"] == "memory":
             x["ref"] = next((a for t, a in where.items() if x["value"] in t), None)
-    return _redact_tree({"how": "ran in the sandbox" if guest else "recorded elsewhere", "engine": "strace", "arch": None, "events": p["events"], "counts": p["counts"], "runs": [], "instructions": None, "lines": p["lines"],
+    return _redact_tree({"how": ("ran in the sandbox" if started else "did not start") if guest else "recorded elsewhere", "engine": "strace", "arch": None, "events": p["events"], "counts": p["counts"], "runs": [], "instructions": None, "lines": p["lines"],
                          "indicators": ind, "odd_memory": g.get("odd_memory") or [], "files_left": g.get("files_left") or [], "output": strace._clip(g.get("output") or "", 1500), "exit_code": g.get("exit_code"),
-                         "notes": notes, "caution": CAUTION_RUN if guest else "Recorded with strace on another machine. MAMZO only reads the file."})
+                         "notes": notes, "caution": (CAUTION_RUN if started else "The program did not start.") if guest else "Recorded with strace on another machine. MAMZO only reads the file."})
+
+
+def _plain(o):
+    """Names from the sample can hold characters that no text file can store."""
+    if isinstance(o, str):
+        return o.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(o, list):
+        return [_plain(x) for x in o]
+    return {_plain(k) if isinstance(k, str) else k: _plain(v) for k, v in o.items()} if isinstance(o, dict) else o
 
 
 def from_guest(mode: str, out: dict) -> dict:
+    out = _plain(out)
     if mode == "emulate":
         f = from_speakeasy(out.get("speakeasy") or {})
         if out.get("problem"):

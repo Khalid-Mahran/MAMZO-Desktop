@@ -130,7 +130,7 @@ def build(data, fmt: str) -> dict:
                 a, _, b = op.partition(", ")
                 k = _XORK.match(op)
                 if a != b and (k and int(k[1], 0) not in (0, 1, 0xFF, 0xFFFFFFFF) or _XOR.match(op)):
-                    xors.append((addr, op))
+                    xors = [x for x in xors[-400:] if addr - x[0] < 400] + [(addr, op)]
             elif mn[0] == "j" and op.startswith("0x"):
                 t = int(op, 16)
                 hit = next((x for x in xors if t <= x[0] < addr), None)

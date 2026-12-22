@@ -2,6 +2,7 @@
 import json
 import os
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -24,6 +25,17 @@ def load(item: Investigation) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def replace(tmp, path) -> None:
+    for i in range(20):  # Windows refuses while another request is reading the file
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.05)
+
+
 def _save(item: Investigation, rows: list[dict]) -> None:
     path = _path(item)
     if not rows:
@@ -33,7 +45,7 @@ def _save(item: Investigation, rows: list[dict]) -> None:
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as out:
         json.dump(rows, out, ensure_ascii=False)
-    os.replace(tmp, path)
+    replace(tmp, path)
 
 
 def add(item: Investigation, found: dict) -> dict:

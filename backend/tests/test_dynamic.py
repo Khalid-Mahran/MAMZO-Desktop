@@ -327,3 +327,66 @@ def test_a_flood_from_the_sandbox_is_cut(monkeypatch):
 def test_a_refused_write_is_kept_as_an_attempt():
     e = strace.parse('1 1700000000.1 openat(AT_FDCWD, "/etc/cron.d/x", O_WRONLY|O_CREAT, 0644) = -1 EROFS (Read-only file system)\n')["events"]
     assert [(x["act"], x["failed"]) for x in e] == [("try to write", "EROFS")] and behavior.event_techniques(e[0]) == ["T1053.003"]
+
+
+# ---- faults found by the second review ----
+def _ids(text, guest=None):
+    f = findings.from_strace(text, guest)
+    return {t["id"]: t["level"] for t in behavior.build({}, [{"kind": "sandbox", "name": "s", "findings": f}])["techniques"]}, f
+
+
+def test_numbers_in_a_table_and_a_reused_descriptor_are_not_cron():
+    assert "T1053.003" not in _ids('1 1700000000.1 openat(AT_FDCWD, "/work/d.txt", O_WRONLY|O_CREAT, 0644) = 3\n1 1700000000.2 write(3, "10 20 30 40 50 60\\n", 18) = 18\n')[0]
+    assert "T1053.003" not in _ids('1 1700000000.1 openat(AT_FDCWD, "/etc/crontab", O_RDONLY) = 3\n1 1700000000.2 close(3) = 0\n1 1700000000.3 socket(AF_INET, SOCK_STREAM, 0) = 3\n1 1700000000.4 write(3, "* * * * * root /bin/x\\n", 22) = 22\n')[0]
+    assert _ids('1 1700000000.1 openat(AT_FDCWD, "/etc/cron.d/x", O_WRONLY|O_CREAT, 0644) = 3\n1 1700000000.2 dup2(3, 7) = 7\n1 1700000000.3 write(7, "* * * * * root sh x\\n", 22) = 22\n')[0]["T1053.003"] == "seen"
+
+
+def test_noise_does_not_push_out_what_matters():
+    t = "".join(f'1 1700000000.1 openat(AT_FDCWD, "/work/{i}", O_RDONLY) = 3\n' for i in range(4000))
+    ids, f = _ids(t + '1 1700000001.1 openat(AT_FDCWD, "/etc/cron.d/x", O_WRONLY|O_CREAT, 0644) = -1 EROFS (x)\n1 1700000001.2 connect(3, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("45.77.12.9")}, 16) = -1 ENETUNREACH (x)\n')
+    assert ids["T1053.003"] == "seen" and [x["value"] for x in f["indicators"]] == ["45.77.12.9"] and any("cut" in n for n in f["notes"])
+
+
+def test_an_impossible_time_does_not_break_the_view():
+    for when in ("999999999999.5", "9" * 400 + ".5"):
+        f = findings.from_strace(f'1 {when} openat(AT_FDCWD, "/tmp/a", O_WRONLY|O_CREAT, 0644) = 3\n')
+        json.dumps(f, allow_nan=False)
+        assert behavior.build({}, [{"kind": "strace", "name": "s", "findings": f}])["timeline"] == []
+
+
+def test_an_address_held_as_bytes_or_used_for_dns_is_not_called_hidden():
+    f = {"indicators": [{"value": "45.77.12.9", "type": "ip", "seen": "used", "ref": 1}], "ips": [{"value": "45.77.12.9:4444"}]}
+    findings.mark_hidden(f, b"zz" + bytes([45, 77, 12, 9]) + b"zz")
+    assert f["indicators"][0]["in_file"] is True and f["ips"][0]["in_file"] is True
+    assert _ids('1 1700000000.2 connect(3, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("192.168.1.1")}, 16) = 0\n')[1]["indicators"] == []
+    b = {"techniques": [], "hidden": [{"value": v, "type": "ip", "where": "s: used by the program"} for v in ("192.168.1.1", "45.77.12.9")]}
+    assert behavior.action_list(b)["now"] == ["Block and search for: 45.77.12.9"]
+
+
+def test_a_program_that_never_started_is_not_called_quiet():
+    ids, f = _ids('9 1700000000.1 execve("/work/a", ["/work/a"], 0x1) = -1 ENOEXEC (Exec format error)\n', {"program": "/work/a", "exit_code": 1})
+    assert f["how"] == "did not start" and "did NOT start" in f["notes"][0] and ids == {}
+    assert not behavior.build({}, [{"kind": "sandbox", "name": "s", "findings": f}])["dynamic"]
+    ids, f = _ids('9 1700000000.1 execve("/work/bash", ["/work/bash"], 0x1) = 0\n9 1700000000.2 clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, {tv_sec=86401, tv_nsec=0}, NULL) = 0\n', {"program": "/work/bash", "exit_code": 0})
+    assert f["how"] == "ran in the sandbox" and ids == {}
+
+
+def test_names_no_text_file_can_hold_are_cleaned():
+    f = findings.from_guest("trace", {"strace": "", "program": "/work/a", "files_left": [{"path": "/work/\udcff", "size": 1, "sha256": "0" * 64}]})
+    json.dumps(f, ensure_ascii=False).encode()
+
+
+def test_hostile_sizes_stay_fast():
+    t0 = time.monotonic()
+    code = b"\x80\x30\x55" * 200000 + b"\x75\x00" * 19000
+    e = bytearray(struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 62, 1, 0x400000, 64, 0, 0, 64, 56, 1, 64, 0, 0)) + struct.pack("<IIQQQQQQ", 1, 5, 0, 0x400000, 0x400000, 120 + len(code), 120 + len(code), 4096) + code
+    codemap.build(bytes(e), "elf")
+    n, body = 300, bytes(range(256)) * (4 << 12)
+    head = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01", 2, 62, 1, 0, 0, 64, 0, 64, 56, 0, 64, n, 0)
+    elf = head + b"".join(struct.pack("<IIQQQQIIQQ", 0, 1, 0, 0, 64 + 64 * n, len(body), 0, 0, 1, 0) for _ in range(n)) + body
+    assert len(elf_parse.describe(elf)["sections"]) == n
+    assert time.monotonic() - t0 < 25
+
+
+def test_csv_leaves_empty_cells_empty():
+    assert behavior.to_csv([["a", "=1", "", ""]]).splitlines()[1] == "a,'=1,,"

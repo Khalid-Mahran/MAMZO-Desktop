@@ -144,7 +144,7 @@ def parse(buf, opts: dict) -> dict:
                 if far and (len(remotes) < MAX_NAMES or far in remotes):
                     r = remotes.setdefault(far, {"remote": _clip(far, 260), "events": 0, "first_record": total, "first_time": when})
                     r["events"] += 1
-            if op in ("RegSetValue", "RegCreateKey", "WriteFile") and result.upper() == "SUCCESS" and _RUN.search(path[:2000]) and len(persist) < 50:
+            if op in ("RegSetValue", "WriteFile") and result.upper() == "SUCCESS" and _RUN.search(path[:2000]) and len(persist) < 50:
                 persist.append(ev)
             if len(groups[g]) < MAX_ROWS:
                 groups[g].append(ev)

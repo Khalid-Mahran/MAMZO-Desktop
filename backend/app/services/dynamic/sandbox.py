@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 MAX_SAMPLE = 100 * 1024 * 1024
 MAX_OUTPUT = 80 * 1024 * 1024
 _one = threading.Lock()  # one sample at a time
+_start = threading.Lock()
 _build = {"state": "idle", "log": ""}
 _ENV = ("PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SystemRoot", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "ProgramData", "ProgramFiles", "TEMP", "TMP", "TMPDIR", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
@@ -106,7 +107,7 @@ def _run_box(args: list, timeout: float, data: bytes):
 
 
 def status() -> dict:
-    out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": sys.platform in ("darwin", "win32") and not os.environ.get("DOCKER_HOST", "").startswith(("tcp:", "ssh:", "http")), "build": _build["state"], "log": _build["log"][-1500:]}
+    out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": False, "build": _build["state"], "log": _build["log"][-1500:]}
     if not out["docker"]:
         return {**out, "message": "Docker is not installed."}
     try:
@@ -114,6 +115,7 @@ def status() -> dict:
         if r.returncode or b"/" not in r.stdout:
             return {**out, "message": "Docker is installed but not running. Start Docker Desktop."}
         out["running"] = True
+        out["own_vm"] = sys.platform in ("darwin", "win32") and _local()
         out["platform"] = r.stdout.decode("utf-8", "replace").strip()
         if not out["platform"].startswith("linux/"):
             return {**out, "message": "Docker is set to Windows containers. Switch it to Linux containers."}
@@ -123,11 +125,20 @@ def status() -> dict:
     return {**out, "message": "Ready." if out["ready"] else "The sandbox is not prepared yet."}
 
 
+def _local() -> bool:
+    """Is Docker on this computer? A context can point to a server, and there the sample would share the kernel of that server."""
+    r = _call(["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], 15)
+    return r.returncode == 0 and r.stdout.decode("utf-8", "replace").strip().startswith(("unix://", "npipe://"))
+
+
 def prepare() -> dict:
     """Build the image in the background. This is the only step that uses the internet."""
-    if _build["state"] == "running":
+    with _start:
+        busy = _build["state"] == "running"
+        if not busy:
+            _build.update(state="running", log="")
+    if busy:
         return status()
-    _build.update(state="running", log="")
 
     def work():
         try:
@@ -159,7 +170,7 @@ def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = Fal
     if not st["ready"]:
         raise SandboxError(st["message"])
     if mode == "trace" and not st["own_vm"] and not isolated_vm:
-        raise SandboxError("On a Linux computer the container shares the kernel of this machine. Confirm that this computer is an isolated VM with a snapshot first.")
+        raise SandboxError("Here the container shares the kernel of the machine Docker runs on. Confirm that this machine is an isolated VM with a snapshot first.")
     if not _one.acquire(blocking=False):
         raise SandboxError("Another sample is in the sandbox. Wait until it ends.")
     box = "mamzo-" + uuid.uuid4().hex[:16]

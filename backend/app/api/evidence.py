@@ -17,7 +17,7 @@ from app.services import behavior, evidence
 from app.services.analysis_runner import _open_sample
 from app.services.dynamic import findings, sandbox
 from app.services.evidence import EvidenceError, correlate, store
-from app.services.static_analysis import codemap, reference, yara_scan
+from app.services.static_analysis import codemap, deadline, elf_parse, reference, yara_scan
 from app.services.static_analysis.deadline import AnalysisTimeout
 from app.services.static_analysis.pipeline import SCHEMA_VERSION, _redact_tree
 from app.services.validation import ValidationError, sanitize_filename
@@ -112,7 +112,7 @@ def _code(item) -> dict:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             json.dump({"schema": SCHEMA_VERSION, "map": got}, out)
-        os.replace(tmp, _code_path(item))
+        store.replace(tmp, _code_path(item))
     return got
 
 
@@ -163,6 +163,8 @@ def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), c
         with _sample(item) as data:
             if len(data) > sandbox.MAX_SAMPLE:
                 raise sandbox.SandboxError("The sandbox takes files up to 100 MB.")
+            if mode == "trace" and elf_parse.load(data)["machine"] not in (3, 62):
+                raise sandbox.SandboxError("The sandbox runs Linux programs for Intel and AMD processors only. This one is made for another processor.")
             found = findings.from_guest(mode, sandbox.run(mode, item.filename, bytes(data), seconds, isolated_vm))
             findings.mark_hidden(found, data)
         store.add(item, {"kind": "sandbox", "kind_label": evidence.KINDS["sandbox"], "name": "sandbox", "sha256": item.sha256, "size_bytes": item.size_bytes, "findings": found})
@@ -208,6 +210,9 @@ def compare_original(analysis_id: uuid.UUID, file: UploadFile = File(...), db: S
         kind = "other"
     try:
         with _open_sample(item.stored_path) as data:
+            deadline.start(60)
             return _redact_tree(reference.compare(bytes(data), trusted, item.detected_type, kind))
+    except AnalysisTimeout:
+        raise HTTPException(status_code=504, detail="The comparison took too long and was stopped")
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Sample file not found in quarantine")

@@ -3,15 +3,22 @@ import hashlib
 
 import pefile
 
-from app.services.static_analysis import elf_parse, pe_parse
+from app.services.static_analysis import deadline, elf_parse, pe_parse
+
+
+def _hash(data, off: int, size: int, known: dict) -> str:
+    if (off, size) not in known:  # many sections can point at the same bytes
+        deadline.check()
+        known[(off, size)] = hashlib.sha256(bytes(data[off:off + size])).hexdigest()
+    return known[(off, size)]
 
 
 def _facts(data, kind: str) -> dict:
     if kind == "elf":
         d = elf_parse.describe(data)
         imp, _, exp = elf_parse.imports_exports(data)
-        raw = elf_parse.load(data)
-        secs = {s["name"] or f"#{i}": (s["size"], hashlib.sha256(bytes(data[s["offset"]:s["offset"] + s["size"]])).hexdigest() if s["type"] != 8 else "", bool(s["flags"] & 4)) for i, s in enumerate(raw["sections"])}
+        raw, known = elf_parse.load(data), {}
+        secs = {s["name"] or f"#{i}": (s["size"], _hash(data, s["offset"], s["size"], known) if s["type"] != 8 else "", bool(s["flags"] & 4)) for i, s in enumerate(raw["sections"])}
         return {"sections": secs, "imports": {f for i in imp for f in i["functions"]}, "exports": set(exp), "resources": {}, "signature": None, "entry": d["entry_point"], "overlay": 0, "time": None}
     pe = pe_parse.load(data)
     try:

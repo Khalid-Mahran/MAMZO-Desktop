@@ -4,7 +4,12 @@ import re
 from app.services.static_analysis import deadline
 from app.services.static_analysis.sanitize import scrub
 
-MAX_EVENTS = 1500
+MAX_EVENTS = 1500  # of ordinary events, and as many again of those that matter: noise must not push them out
+KEEP = {"persist", "network", "inject", "process", "evasion", "privilege", "memory", "input", "mutex"}
+AUTOSTART = re.compile(r"(?i)/etc/cron|/var/spool/cron|crontab|systemd/(?:system|user)/|/etc/rc\.local|/etc/ld\.so\.preload|\.bashrc|\.profile|/autostart/|\\currentversion\\run|\\start menu\\programs\\startup\\")
+_JOB = re.compile(r"(?m)^\s*(?:@(?:reboot|hourly|daily|weekly)|(?=[^\n/A-Za-z]*\*)(?:[\d*/,-]+\s+){4}[\d*/,-]+)\s+(?:root\s+)?/[A-Za-z]")  # in any other file: with a star and a full path, or numbers in a table would match
+_CRONFILE = re.compile(r"/etc/cron|/var/spool/cron|crontab")
+_NEWFD = {"socket", "accept", "accept4", "eventfd", "eventfd2", "epoll_create", "epoll_create1", "memfd_create", "inotify_init", "inotify_init1", "timerfd_create", "signalfd", "signalfd4", "pidfd_open", "userfaultfd"}
 _HEAD = re.compile(r"^(?:\[pid\s+(\d+)\]\s+|(\d+)\s+)?(?:(\d{9,}\.\d+|\d{1,2}:\d{2}:\d{2}(?:\.\d+)?|\d+\.\d+)\s+)?(.*)$")
 _CALL = re.compile(r"^([a-z_][a-z0-9_]{1,40})\((.*)$")
 _RET = re.compile(r"\)\s*=\s*(-?\d+|0x[0-9a-f]+|\?)(?:<[^>]*>)?(?:\s+([A-Z][A-Z0-9]{1,20})\b.*|\s+\(.*)?\s*$")
@@ -12,7 +17,7 @@ _STR = re.compile(r'"((?:[^"\\]|\\.)*)"')
 _FAMILY = re.compile(r"sin6?_port=htons\((\d+)\)")
 _ADDR = re.compile(r'inet_addr\("([\d.]+)"\)|inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"')
 _NOISE = re.compile(r"^/(?:etc/ld\.so|lib|usr/lib|usr/share/(?:locale|zoneinfo)|usr/local/lib|proc/self/maps$|dev/(?:null|urandom|tty)$|etc/localtime$|etc/nsswitch\.conf$|sys/devices/system/cpu)")
-_CRON = re.compile(r"(?m)^\s*(?:@(?:reboot|hourly|daily|weekly)|[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+)\s+(?:root\s+)?/?\S")
+_CRON = re.compile(r"(?m)^\s*(?:@(?:reboot|hourly|daily|weekly)|[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+)\s+(?:root\s+)?[/A-Za-z]")
 
 
 def looks_like(head: bytes) -> bool:
@@ -33,9 +38,14 @@ def _clip(s, n=300) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def _file(fds: dict, pid: str, root: str, fd: str):
+    """(path, opened for writing). A child has the files its parent had, until it closes them."""
+    return fds[(pid, fd)] if (pid, fd) in fds else fds.get((root, fd))
+
+
 def parse(text: str) -> dict:
     """{events, counts, lines, first, last, truncated}. Event: {ref, time, pid, cat, act, target, detail, failed}."""
-    events, counts, waiting, fds, wrote = [], {}, {}, {}, {}
+    events, counts, waiting, fds, wrote, used = [], {}, {}, {}, {}, [0, 0]
     first = last = None
     total = 0
     root = None
@@ -44,8 +54,11 @@ def parse(text: str) -> dict:
         ev = {"ref": n, "time": t, "pid": pid, "cat": cat, "act": act, "target": _clip(target), "detail": _clip(detail, 200), "failed": err}
         if events and all(events[-1][k] == ev[k] for k in ("pid", "cat", "act", "target", "failed")):
             events[-1]["times"] = events[-1].get("times", 1) + 1
-        elif len(events) < MAX_EVENTS:
-            events.append(ev)
+        else:
+            k = int(cat in KEEP or bool(AUTOSTART.search(ev["target"])))
+            used[k] += 1
+            if used[k] <= MAX_EVENTS:
+                events.append(ev)
         counts[act] = counts.get(act, 0) + 1
 
     for n, line in enumerate(text.splitlines(), 1):
@@ -56,9 +69,10 @@ def parse(text: str) -> dict:
         pid, t, rest = h[1] or h[2] or "", h[3], h[4]
         root = root or pid
         if t and "." in t and ":" not in t and len(t.split(".")[0]) >= 9:
-            t = float(t)
-            first = t if first is None else first
-            last = t
+            t = float(t) if 0 < float(t) < 4102444800 else None  # a damaged or invented time is no time
+            if t:
+                first = t if first is None else first
+                last = t
         if rest.startswith("<... "):
             m = re.match(r"<\.\.\. ([a-z0-9_]+) resumed>\s?(.*)$", rest)
             begin = waiting.pop((pid, m[1]), None) if m else None
@@ -79,11 +93,27 @@ def parse(text: str) -> dict:
         ret, err = (r[1], r[2]) if r else (None, None)
         strs = [_unescape(x) for x in _STR.findall(args)]
         path = strs[0] if strs else ""
+        num = ret if ret and ret.isdecimal() and not err else None
+        if call == "close":
+            fd = re.match(r"(\d+)", args)
+            if fd and len(fds) < 20000:
+                fds[(pid, fd[1])] = None  # the number is free; the next socket often gets it
+        elif call in ("dup", "dup2", "dup3") or (call == "fcntl" and "F_DUPFD" in args):
+            fd = re.match(r"(\d+)", args)
+            if fd and num and len(fds) < 20000:
+                fds[(pid, num)] = _file(fds, pid, root, fd[1])
+        elif call in ("pipe", "pipe2", "socketpair"):
+            for x in re.findall(r"\[(\d+), (\d+)\]", args)[:1]:
+                fds[(pid, x[0])] = fds[(pid, x[1])] = None
+        if num and call in _NEWFD and len(fds) < 20000:
+            fds[(pid, num)] = None
+        if path.startswith(("/proc/1/", "/tmp/trace")) or re.match(r"/proc/\d+/(?:fd|mem)", path) and call in ("open", "openat") and re.search(r"O_(?:WRONLY|RDWR)", args):
+            add(n, t, pid, "evasion" if not path.endswith("/mem") else "inject", "try to reach the recorder" if not path.endswith("/mem") else "open the memory of another process for writing", path, err=err)
         if call in ("open", "openat", "creat"):
             write = call == "creat" or re.search(r"O_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)", args)
             if ret and ret.isdecimal() and not err:
                 if len(fds) < 20000:
-                    fds[(pid, ret)] = path
+                    fds[(pid, ret)] = (path, bool(write))
                 if write and not path.startswith("/dev/"):
                     wrote[path] = n
                     add(n, t, pid, "file", "create or open for writing", path)
@@ -93,9 +123,12 @@ def parse(text: str) -> dict:
                 add(n, t, pid, "file", "read", path, err=err)
         elif call in ("write", "pwrite64") and not err:
             fd = re.match(r"(\d+)", args)
-            where = fds.get((pid, fd[1])) or fds.get((root, fd[1])) if fd else None
+            where, may = (fd and _file(fds, pid, root, fd[1])) or (None, False)
+            where = where if may else None  # a number left over from a file that was only read
             body = path
-            if where and _CRON.search(body):
+            if where and re.match(r"/proc/\d+/mem$", where):
+                add(n, t, pid, "inject", "write into another process", where)
+            elif where and (_CRON if _CRONFILE.search(where) else _JOB).search(body):
                 add(n, t, pid, "persist", "write a scheduled-job line", where, body)
             elif where:
                 add(n, t, pid, "file", "write", where)
@@ -120,13 +153,13 @@ def parse(text: str) -> dict:
         elif call == "ptrace":
             me = "TRACEME" in args
             add(n, t, pid, "evasion" if me else "inject", "ask to be traced (finds a debugger)" if me else "ptrace another process", re.sub(r"\).*", "", args)[:80], err=err)
-        elif call == "process_vm_writev" or (call == "pwrite64" and "/mem" in str(fds.get((pid, args.split(",")[0])))):
+        elif call == "process_vm_writev":
             add(n, t, pid, "inject", "write into another process", args[:60], err=err)
         elif call in ("mmap", "mmap2", "mprotect", "pkey_mprotect") and "PROT_WRITE" in args and "PROT_EXEC" in args:
             add(n, t, pid, "memory", "ask for write+execute memory", args[:90], err=err)
         elif call == "memfd_create":
             add(n, t, pid, "memory", "create a file that exists only in memory", path, err=err)
-        elif call in ("nanosleep", "clock_nanosleep"):
+        elif call in ("nanosleep", "clock_nanosleep") and "TIMER_ABSTIME" not in args:  # an absolute time is not a length
             s = re.search(r"tv_sec=(\d+)", args)
             if s and int(s[1]) >= 1:
                 add(n, t, pid, "time", "sleep", f"{int(s[1])} s")
@@ -145,4 +178,4 @@ def parse(text: str) -> dict:
     if len(others) >= 5:
         e0 = next(e for e in events if e["target"] in others)
         events.append({"ref": e0["ref"], "time": e0["time"], "pid": e0["pid"], "cat": "discovery", "act": "list running processes", "target": f"{len(others)} files under /proc", "detail": "", "failed": None})
-    return {"events": events, "counts": counts, "lines": total, "first": first, "last": last, "truncated": sum(counts.values()) > MAX_EVENTS}
+    return {"events": events, "counts": counts, "lines": total, "first": first, "last": last, "truncated": max(used) > MAX_EVENTS}

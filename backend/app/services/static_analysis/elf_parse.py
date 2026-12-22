@@ -1,6 +1,7 @@
 """ELF (Linux) programs: header, sections, segments, libraries, imported and exported names, odd things. Plain Python, bytes only."""
 import struct
 
+from app.services.static_analysis import deadline
 from app.services.static_analysis.entropy import shannon
 
 MACHINES = {3: "x86", 8: "MIPS", 20: "PowerPC", 21: "PowerPC64", 40: "ARM", 42: "SuperH", 2: "SPARC", 62: "x64", 183: "ARM64", 243: "RISC-V"}
@@ -152,15 +153,24 @@ def plt_names(data, elf, sym: dict) -> dict:
 def describe(data) -> dict:
     elf = load(data)
     sym = symbols(data, elf)
-    secs = []
+    secs, known, budget = [], {}, [96 << 20]
+
+    def entropy(off, size):  # many sections can point at the same bytes
+        size = min(size, SAMPLE)
+        if (off, size) not in known:
+            deadline.check()
+            budget[0] -= size
+            known[(off, size)] = round(shannon(bytes(data[off:off + size])), 2) if budget[0] >= 0 else None
+        return known[(off, size)]
+
     for s in elf["sections"]:
         if s["type"] in (0, 8) or not s["size"]:
             ent = None
         else:
-            ent = round(shannon(bytes(data[s["offset"]:s["offset"] + min(s["size"], SAMPLE)])), 2)
+            ent = entropy(s["offset"], s["size"])
         secs.append({"name": s["name"], "address": hex(s["va"]), "size": s["size"], "entropy": ent, "executable": bool(s["flags"] & 4), "writable": bool(s["flags"] & 1)})
     segs = [{"address": hex(s["va"]), "file_size": s["file_size"], "memory_size": s["mem_size"], "rights": ("r" if s["flags"] & 4 else "-") + ("w" if s["flags"] & 2 else "-") + ("x" if s["flags"] & 1 else "-"),
-             "entropy": round(shannon(bytes(data[s["offset"]:s["offset"] + min(s["file_size"], SAMPLE)])), 2) if s["file_size"] else None} for s in elf["segments"] if s["type"] == 1]
+             "entropy": entropy(s["offset"], s["file_size"]) if s["file_size"] else None} for s in elf["segments"] if s["type"] == 1]
     interp = next((s for s in elf["segments"] if s["type"] == 3), None)
     odd = [{"type": "damaged_table", "detail": n} for n in dict.fromkeys(elf["notes"])]
     if any(s["type"] == 1 and s["flags"] & 3 == 3 for s in elf["segments"]):

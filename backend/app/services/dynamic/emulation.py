@@ -1,14 +1,14 @@
 """A Speakeasy report (from our sandbox, or added as a file) to the same event list the strace reader gives."""
 import re
 
+from app.services.dynamic.strace import AUTOSTART, KEEP, MAX_EVENTS
 from app.services.static_analysis import deadline
 from app.services.static_analysis.sanitize import scrub
 
-MAX_EVENTS = 1500
 # What an API call tells, when the emulator gives no event of its own. name (without A, W, Ex) -> (category, action)
 CALLS = {
     "IsDebuggerPresent": ("evasion", "check for a debugger"), "CheckRemoteDebuggerPresent": ("evasion", "check for a debugger"), "NtQueryInformationProcess": ("evasion", "ask about its own process (can find a debugger)"),
-    "OutputDebugString": ("evasion", "send debugger text"), "CreateMutex": ("mutex", "create a mutex"), "OpenMutex": ("mutex", "look for a mutex"),
+    "OutputDebugString": ("evasion", "send debug text"), "CreateMutex": ("mutex", "create a mutex"), "OpenMutex": ("mutex", "look for a mutex"),
     "GetComputerName": ("discovery", "read the computer name"), "GetVersion": ("discovery", "read the Windows version"), "GetSystemInfo": ("discovery", "read system information"), "GetNativeSystemInfo": ("discovery", "read system information"),
     "GetUserName": ("discovery", "read the user name"), "GetVolumeInformation": ("discovery", "read the disk serial number"), "GetAdaptersInfo": ("discovery", "read the network cards"), "GetAdaptersAddresses": ("discovery", "read the network cards"),
     "CreateToolhelp32Snapshot": ("discovery", "list running processes"), "EnumProcesses": ("discovery", "list running processes"), "GetLogicalDrives": ("discovery", "list the drives"), "GetDriveType": ("discovery", "list the drives"),
@@ -83,7 +83,7 @@ def _clean(e) -> dict:
 
 def parse(rep: dict) -> dict:
     events, counts, runs, ends = [], {}, [], []
-    names, at = [], None
+    names, at, used = [], None, [0, 0]
     tick0 = 0
 
     def add(e, cat, act, target, detail=""):
@@ -93,8 +93,11 @@ def parse(rep: dict) -> dict:
         same = events and all(events[-1][k] == ev[k] for k in ("cat", "act", "target"))
         if same:
             events[-1]["times"] = events[-1].get("times", 1) + times
-        elif len(events) < MAX_EVENTS:
-            events.append({**ev, **({"times": times} if times > 1 else {})})
+        else:
+            k = int(cat in KEEP or bool(AUTOSTART.search(ev["target"])))
+            used[k] += 1
+            if used[k] <= MAX_EVENTS:
+                events.append({**ev, **({"times": times} if times > 1 else {})})
         counts[act] = counts.get(act, 0) + times
 
     total = 0
@@ -131,7 +134,7 @@ def parse(rep: dict) -> dict:
                     if found and len(names) < 2000:
                         if not names:
                             add(e, cat, act, "", name)
-                            at = len(events) - 1
+                            at = next((i for i in range(len(events) - 1, -1, -1) if events[i]["act"] == act), None)
                         if found not in names:
                             names.append(found)
                     continue
@@ -197,4 +200,4 @@ def parse(rep: dict) -> dict:
     mem = (rep.get("strings") or {}).get("in_memory") if isinstance(rep.get("strings"), dict) else None
     for vals in (mem or {}).values() if isinstance(mem, dict) else []:
         texts += [str(x)[:400] for x in vals if isinstance(x, str) and not _NOTE.search(x)] if isinstance(vals, list) else []
-    return {"events": events, "counts": counts, "runs": runs[:60], "ends": ends[:60], "texts": texts[:8000], "instructions": tick0, "arch": _s(rep.get("arch"), 20), "truncated": sum(counts.values()) > MAX_EVENTS}
+    return {"events": events, "counts": counts, "runs": runs[:60], "ends": ends[:60], "texts": texts[:8000], "instructions": tick0, "arch": _s(rep.get("arch"), 20), "truncated": max(used) > MAX_EVENTS}
