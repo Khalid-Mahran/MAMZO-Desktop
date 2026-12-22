@@ -76,7 +76,7 @@ An x86 or x64 listing from the entry point, with a note when a call goes to an i
 Similar compares a new file only with analyses saved on this computer. A match is a lead, not proof of the same attack. History lists past analyses; Open brings one back and Delete removes one with its sample. **Compare with earlier files** switches this comparison on or off. **Delete history** removes every analysis with its samples, results and evidence from this computer.
 
 ### ATT&CK
-MITRE ATT&CK techniques suggested by the rules and the evidence. These are hints, not evidence: 47% of 222 clean Python-package files triggered a weak rule. Techniques from weak rules that are known to be noisy (injection, debugger checks, registry writes, downloads, process discovery, keylogging, services, packing, browser credentials, exfiltration over web services, run-key persistence) are left out.
+MITRE ATT&CK techniques suggested by the rules and the evidence. These are hints, not evidence: 47% of 222 clean Python-package files triggered a weak rule. Techniques from weak rules that are known to be noisy (injection, debugger checks, registry writes, downloads, process discovery, keylogging, services, packing, browser credentials, exfiltration over web services, run-key persistence) are left out of this tab; the Behavior tab shows them as hints.
 
 ### YARA
 **Scan this file with YARA rules** uses MAMZO's own ten rules or your own rule file. Rules marked `hint` also match some clean software. Below it is the draft rule made from this file.
@@ -142,18 +142,18 @@ The **Inspect any file** button (next to **Choose files**) opens a file that is 
 - every Windows program (PE) found inside or after the file, with where it starts, its size and its model score; a program is accepted only if its headers are valid, so random bytes that happen to read "MZ" are ignored;
 - Linux programs (ELF), which are found but not scored;
 - ZIP, RAR or 7z archives hidden in pictures, media or unknown files;
-- the verdict light for the worst program found. A file with no program is green with no percentage. An archive is grey, because its contents are compressed and were not checked; a script is grey, because the model cannot score it.
+- the verdict light for the worst program found. A picture, sound, video or plain text file with no program in it is green with no percentage. A document (PDF, Office, RTF, HTML) is grey, because macros, scripts and links in it are not checked. An archive is grey, because its contents are compressed and were not checked; a script is grey, because the model cannot score it.
 
 Press **Open full analysis** next to a program to cut it out in memory and open it in the normal tabs. Limits: files up to 200 MB; data hidden in pixels or sound (steganography) and programs that are compressed or encrypted inside the file cannot be seen. The normal **Choose files** button still accepts only programs and ZIP files; for anything else it tells you to use **Inspect any file**.
 
 ### Command line and STIX
 `python -m app.cli evidence run.pcap trace.csv --sample bad.exe --process bad.exe` reads recorded evidence without the window. Add `--json` for the full result.
 
-Without the window: `python -m app.cli scan FILE` (from the `backend` folder), or `mamzo scan FILE` after the Linux installer. Files up to 200 MB. The command line cannot take a ZIP password; it lists the parts that were not checked. Options: `--lang ar` for Arabic, `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
+Without the window: `python -m app.cli scan FILE` (from the `backend` folder), or `mamzo scan FILE` after the Linux installer (log out and in once if the command is not found). Files up to 200 MB. The command line cannot take a ZIP password; it lists the parts that were not checked. Options: `--lang ar` for Arabic, `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
 
 ## 4. Get the API keys (optional)
 
-MAMZO uses the network in two cases only: when you press Prepare the sandbox (one download), and when you add a lookup key (only the SHA-256 hash is sent). Otherwise the header says Local only. The keys below are optional and free. Both services see only the hash.
+MAMZO uses the network in two cases only: when you press Prepare the sandbox (one download), and when you add a lookup key (only the SHA-256 hash is sent, when you press Check; while the key is switched on MAMZO also opens an empty connection now and then to see whether the service can be reached). The window on Linux is started without internet access; if MAMZO opens in a tab of your own browser instead, that browser follows its own settings. Otherwise the header says Local only. The keys below are optional and free. Both services see only the hash.
 
 ### VirusTotal
 1. Open https://www.virustotal.com and press Join us (or continue with Google, GitHub or Microsoft).
@@ -185,7 +185,7 @@ The AI client launches this command: the MAMZO program with --mcp, and talks to 
 
 ### Claude Desktop
 1. Open the config file. macOS: ~/Library/Application Support/Claude/claude_desktop_config.json. Windows: %APPDATA%\Claude\claude_desktop_config.json (see the Windows note below).
-2. Add MAMZO under mcpServers (on Linux use the path of the unpacked MAMZO/MAMZO file):
+2. Add MAMZO under mcpServers (on Linux use ~/.local/share/MAMZO-app/MAMZO after the installer):
 
 ```
 {
@@ -269,7 +269,11 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 |---|---|
 | macOS | ~/Library/Application Support/MAMZO |
 | Windows | %APPDATA%\MAMZO |
-| Linux | ~/.local/share/MAMZO |
+| Linux | ~/.local/share/MAMZO (or $XDG_DATA_HOME/MAMZO) |
+
+The log file mamzo.log is in the same folder.
+
+Upgrade on Linux: close MAMZO, unpack the new version and run its install.sh. The older version is kept beside it and can be deleted. Uninstall on Linux: delete ~/.local/share/MAMZO-app, ~/.local/share/applications/mamzo.desktop and ~/.local/bin/mamzo.
 
 - Files are only read as bytes. A sample runs only when you press the run button in the **Behavior** tab, and only inside the Docker container.
 - No network use unless you add a lookup key (only the SHA-256 hash is sent) or prepare the sandbox (one download).

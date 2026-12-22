@@ -640,6 +640,7 @@ function Mitre() {
   return out;
 }
 
+const downloaded = (name) => `Downloaded ${name} (in the Downloads folder of your browser)`;
 function saver(name, text, label) {
   return h("button", { class: "ghost", onclick: async () => {
     if (window.pywebview && window.pywebview.api) {
@@ -652,7 +653,7 @@ function saver(name, text, label) {
       a.download = name;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      status("Downloaded " + name);
+      status(downloaded(name));
     }
   } }, label || "Save…");
 }
@@ -744,7 +745,7 @@ async function saveDocx(url, name, busy) {
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    status("Downloaded " + name);
+    status(downloaded(name));
   }
 }
 
@@ -902,7 +903,7 @@ function drawServices() {
     const help = h("div", { class: "note" }, HELP[free[0].id] || "");
     kind.addEventListener("change", () => { help.textContent = HELP[kind.value] || ""; });
     const name = h("input", { type: "text", placeholder: "Name (optional)", maxlength: "40" });
-    const key = h("input", { type: "password", placeholder: "Paste the API key", autocomplete: "off", spellcheck: "false" });
+    const key = h("input", { type: "text", class: "secret", placeholder: "Paste the API key", autocomplete: "off", spellcheck: "false" });
     parts.push(h("h3", {}, "Add a service"),
       help,
       h("div", { class: "row" }, kind, name),
@@ -1166,6 +1167,14 @@ refreshNet();
 setInterval(refreshNet, 30000);
 // Only when MAMZO runs in an ordinary browser tab: closing the tab would leave the program running.
 fetch("/api/quit").then((r) => (r.ok ? r.json() : null)).then((j) => {
+  if (j && j.app_window) {  // this window has no internet: links open in the normal browser
+    document.addEventListener("click", (e) => {
+      const a = e.target.closest && e.target.closest('a[target="_blank"]');
+      if (!a) return;
+      e.preventDefault();
+      fetch("/api/open-link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: a.href }) }).then((r) => { if (!r.ok) status("Open this address in your browser: " + a.href); });
+    });
+  }
   if (!j || !j.available) return;
   const b = h("button", { class: "ghost", onclick: async () => { await fetch("/api/quit", { method: "POST" }); document.body.replaceChildren(h("p", { class: "note", style: "padding:40px" }, "MAMZO has stopped. You can close this tab.")); } }, "Quit MAMZO");
   $("manualbtn").after(b);
@@ -1424,9 +1433,10 @@ async function saveCsv(id) {
     const r = await fetch(`/api/analysis/${id}/iocs.csv`);
     if (!r.ok) return status(`Could not make the CSV: ${await detail(r)}`, true);
     const text = await r.text(), name = `mamzo_iocs_${id.slice(0, 8)}.csv`;
-    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_text) { await window.pywebview.api.save_text(name, text); return; }
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.save_text) { await window.pywebview.api.save_text(name, text).then((x) => status(x.saved ? "Saved to " + x.path : "")); return; }
     const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: name });
     a.click();
+    status(downloaded(name));
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   } catch { status("Could not make the CSV: request did not complete.", true); }
 }

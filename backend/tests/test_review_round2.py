@@ -123,4 +123,4 @@ def test_command_line_never_ends_with_the_code_of_a_crash(tmp_path):
     p = tmp_path / "x.bin"
     p.write_bytes(b"hello\n" * 9)
     r = subprocess.run([sys.executable, "-m", "app.cli", "scan", str(p), "--json"], cwd=here, capture_output=True, env={**__import__("os").environ, "PYTHONIOENCODING": "cp1252"})
-    assert r.returncode == 0 and json.loads(r.stdout)
+    assert r.returncode == 3 and json.loads(r.stdout)  # not a program, and nobody checked what it is

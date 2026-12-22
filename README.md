@@ -42,21 +42,21 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 - **Report:** a Word (.docx) report, a Markdown report and the full JSON result.
 - **Several files at once:** choose or drop many files to get a results table (saved as CSV) and one tab per file.
 - **Inspect any file:** the button next to **Choose files** takes any file (a picture, a PDF, a document, an archive, a program). It names the real format from the first bytes, finds where that format ends, and looks for a program hidden inside or appended after it (a Windows program is recognised by its real headers, not by two letters). A program that is found is cut out in memory and scored with the same model; **Open full analysis** sends it to the normal tabs. Files up to 200 MB. It cannot see data hidden in pixels or sound (steganography) or programs that are compressed or encrypted inside the file, and Linux programs are found but not scored.
-- **Behavior (sandbox):** runs the sample in a throw-away Docker container without network, folders, privileges or a writable disk. A Windows program runs in an emulator (Speakeasy); a Linux program really runs under strace. The tab lists what the program did, ATT&CK techniques graded as *seen*, *can* or *hint*, addresses that are not written in the file, what to block and what to watch, and one time line. Needs Docker Desktop. It never starts by itself, an AI assistant cannot start it, and it does not change the verdict light.
+- **Behavior (sandbox):** runs the sample in a throw-away Docker container without network, folders, privileges or a writable disk. A Windows program runs in an emulator (Speakeasy); a Linux program really runs under strace. The tab lists what the program did, ATT&CK techniques graded as *seen*, *can* or *hint*, addresses that are not written in the file, what to block and what to watch, and one time line. Needs Docker (Docker Desktop on macOS and Windows; on Linux your user must be allowed to use Docker, and the docker group has the same power as root). It never starts by itself, an AI assistant cannot start it, and it does not change the verdict light.
 - **Code map:** where interesting functions are called, which functions to read first, decode loops and text built in memory (x86 and x64).
 - **YARA scan** with your own rule file or ten built-in rules, **comparison with a trusted original** for supply-chain cases, and **all indicators as CSV**.
 - **Evidence:** add what was recorded while the sample ran in an isolated VM: a packet capture (`.pcap`, `.pcapng`), a Procmon CSV, a process dump (`.dmp`) or MalConfScan text. MAMZO pairs HTTP requests with their answers, lists what one process did, finds URLs, programs and a chosen text in memory with their addresses, and shows which values appear in more than one source. Every finding keeps its frame, record, address or line number. MAMZO only reads the recording, keeps the findings and not the file, and the verdict light does not change. Also `python -m app.cli evidence FILES --sample SAMPLE`.
 - **Verdict light:** a red, amber or green light with a percentage, at the top of the Overview and at the bottom of every report (Word, Markdown, JSON). Red from 90%, amber from 50%, green below 50%, grey when there is no model score. The percentage is the model score, not a probability; green means no strong sign, not safe.
 - **In plain words:** every report explains the verdict in simple English and Arabic, built only from what the analysis found ("it can inject code", never "it injected code"), with what to do next.
-- **Command line and STIX:** `python -m app.cli scan FILE [--lang ar] [--json] [--stix OUT.json]` prints the light and the reasons, and exits with 0 (green), 1 (amber), 2 (red) or 3 (no verdict), so scripts can use it. `--stix` writes a STIX 2.1 bundle of the hashes, the indicators found as text and the ATT&CK hints for threat-intelligence tools (also `GET /api/analysis/{id}/stix`).
+- **Command line and STIX:** `python -m app.cli scan FILE [--lang ar] [--json] [--stix OUT.json]` prints the light and the reasons, and exits with 0 (green: the model saw no strong sign, or a picture, sound, video or plain text file with no program in it; this does not mean safe), 1 (amber), 2 (red), 3 (no verdict, also for documents, scripts and archives, which are not checked) or 64 (the file could not be read, or a wrong command), so scripts can use it. `--stix` writes a STIX 2.1 bundle of the hashes, the indicators found as text and the ATT&CK hints for threat-intelligence tools (also `GET /api/analysis/{id}/stix`).
 - **History and Similar:** every analysis and its sample stay on your computer until you delete them (**Delete** or **Delete history**). New files are compared with them; **Compare with earlier files** switches only that comparison off.
 - Files up to 5 GB.
 
 ## Optional online lookups (off until you add a key)
 
-MAMZO uses the network only when you press **Prepare the sandbox** (one download) or add a lookup key; otherwise the header shows **Local only**. In **Services** you can add your own
+MAMZO uses the network only when you press **Prepare the sandbox** (one download) or add a lookup key; otherwise the header shows **Local only**. While a key is switched on, MAMZO also opens an empty connection to that service now and then, to show whether it can be reached. On Linux the window is drawn by an installed Chrome, Chromium, Edge or Brave; MAMZO starts it with a temporary profile and without internet access. Without one of them MAMZO opens a tab in your own browser, and what that browser sends is up to its settings. In **Services** you can add your own
 free API key for **VirusTotal** and/or **Hybrid Analysis**. Then each analysis gets a **Check** button that looks up the
-file's SHA-256 hash and shows what those services already know. Only the hash is sent, never the file, and the keys stay in
+file's SHA-256 hash and shows what those services already know. Only the hash is sent, when you press **Check**, never the file, and the keys stay in
 your own data folder. Results come from those services and are shown as theirs; MAMZO adds no score of its own.
 
 ## Use MAMZO from an AI assistant (MCP)
@@ -71,7 +71,7 @@ analyze a sample for you and read the results, instead of you copying text into 
   ```json
   { "mcpServers": { "mamzo": { "command": "/Applications/MAMZO.app/Contents/MacOS/MAMZO", "args": ["--mcp"] } } }
   ```
-  On Linux use the path of the unpacked `MAMZO/MAMZO` file. Restart the client, then ask it to call `mamzo_info`.
+  On Linux use `~/.local/share/MAMZO-app/MAMZO` after the installer. Restart the client, then ask it to call `mamzo_info`.
 
 **Windows:** the packaged Windows app has no console, so `--mcp` does not work there. From source it does: `python desktop/launcher.py --mcp`.
 
@@ -87,7 +87,7 @@ analyze a sample for you and read the results, instead of you copying text into 
 
 ## What it does not do
 
-It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; Linux programs, ZIP files and larger files get no verdict. Measured by the author: 222 clean Windows files from Python packages, none reached 0.90 and 2 reached 0.50; 258 malware files from the course set, 211 reached 0.90; 46 more clean files from real tools, 1 reached 0.90 (WinSW, a false positive). The 211 of 258 is 82% of that malware set; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. The sets are small, were not checked for duplicates between them beyond SHA-256, and do not cover packed, .NET or commercial software. The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
+It gives evidence and, when the bundled EMBER2024 model can score the file, a verdict: **Likely malicious** (model estimate 0.90 or more), **Suspicious** (0.50 to 0.90) or **No strong sign (this does not mean safe)**. The model is pre-trained and public, not trained by MAMZO, and not calibrated. The **Risk score** (0 to 100) is the model estimate times 100; it is not a probability and not proof, and the rules are not mixed into it. Only single PE files up to 50 MB are scored; Linux programs, ZIP files and larger files get no verdict. Measured by the author: 222 clean Windows files from Python packages, none reached 0.90 and 2 reached 0.50; 258 malware files from the course set, 211 reached 0.90; 46 more clean files from real tools, 1 reached 0.90 (WinSW, a false positive). The 211 of 258 is 82% of that malware set; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. The sets are small, were not checked for duplicates between them beyond SHA-256, and do not cover packed, .NET or commercial software. The rules were measured by the author on 222 clean Windows files from Python packages (1 had a strong hit, win32process.pyd from pywin32; 104, 47%, had at least one weak hit; on a larger set of 643 files from about 30 packages 74% had a weak hit and 4 files a strong one) and on 123 course malware PE files (106 had any rule, 9 a strong rule). So a weak hit is background noise on ordinary software, a strong hit is rare in both sets, and a missing hit means nothing. The rules are not part of the verdict.
 The sandbox has no internet and a program can notice it, so use an isolated VM for a full picture. A packed or
 encrypted payload shows up as high entropy and packing hints, not as a confirmed detection.
 
@@ -99,7 +99,11 @@ Results and quarantined samples stay on your machine:
 |---|---|
 | macOS | `~/Library/Application Support/MAMZO` |
 | Windows | `%APPDATA%\MAMZO` |
-| Linux | `~/.local/share/MAMZO` |
+| Linux | `~/.local/share/MAMZO` (or `$XDG_DATA_HOME/MAMZO`) |
+
+The log file `mamzo.log` is in the same folder. Reports go where you save them; on Linux that is the download folder of the browser.
+
+**Upgrade on Linux:** unpack the new version and run its `install.sh`; close MAMZO first. The older version is kept beside it and can be deleted. **Uninstall on Linux:** delete `~/.local/share/MAMZO-app`, `~/.local/share/applications/mamzo.desktop` and `~/.local/bin/mamzo`; delete `~/.local/share/MAMZO` too if you do not want to keep your analyses.
 
 ## Build from source
 
@@ -123,7 +127,7 @@ smoke-test each one and attach them to a draft release (publish it after checkin
 
 The local API listens on 127.0.0.1 only, on a random port, and every request needs a per-session token, so other programs
 and web pages on the same computer cannot use it. Damaged archives or members are reported as notes instead of stopping the analysis.
-Tests: `cd backend && python -m pytest tests -q`.
+Tests: `pip install pytest httpx`, then `cd backend && python -m pytest tests -q`.
 
 ## Safety
 
@@ -132,7 +136,7 @@ This project is for education and authorized analysis.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The packaged apps hold the licence texts of the software they contain in `THIRD-PARTY-NOTICES.txt`.
 
 ## Credits
 

@@ -195,7 +195,7 @@ def build(data, fmt: str) -> dict:
                 t = nxt + (int(m[3], 0) if m[2] == "+" else -int(m[3], 0)) if m else int(op.rsplit("0x", 1)[1], 16) if mn != "lea" and re.search(r"(?:^|, )0x[0-9a-f]+$", op) else None
                 if t and len(taken) < 200000 and code_at(t):
                     taken.add(t)
-            elif mn == "push" and op in ("ebp", "rbp") and before in _PAD[1:]:
+            elif mn == "push" and op in ("ebp", "rbp") and before in ("jmp", "nop", "ret", "retn", "int3", "hlt", "ud2"):
                 targets.add(addr)
             if mn == "call" or mn == "jmp":
                 name = slot_of(op, nxt)

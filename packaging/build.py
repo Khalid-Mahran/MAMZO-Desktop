@@ -7,6 +7,7 @@ PyInstaller cannot cross-compile, so run this on each OS (the GitHub Actions wor
 """
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,36 @@ def run(cmd, **kw):
     subprocess.run(cmd, check=True, **kw)
 
 
+def notices() -> Path:
+    """The licence texts of every Python package in this environment, for the people who get the app."""
+    from importlib import metadata
+
+    out = ["MAMZO is under the MIT licence (see LICENSE). It is built with the software below; each part keeps its own licence.",
+           f"Python {platform.python_version()}: Python Software Foundation License, https://docs.python.org/3/license.html",
+           "EMBER2024 model (when it is in this build): https://github.com/FutureComputing4AI/EMBER2024, see the licence there.", ""]
+    for d in sorted(metadata.distributions(), key=lambda d: (d.metadata["Name"] or "").lower()):
+        m = d.metadata
+        if not m["Name"]:
+            continue
+        kind = m.get("License-Expression") or (m.get("License") or "").strip().split("\n")[0][:120] or "; ".join(c.split(" :: ")[-1] for c in m.get_all("Classifier") or [] if c.startswith("License")) or "see its project page"
+        out += ["=" * 78, f"{m['Name']} {m['Version']}: {kind}"]
+        for f in d.files or []:
+            if re.search(r"(?i)(?:^|/)(?:licen[cs]e|copying|notice)[^/]*$", str(f)) and not str(f).endswith((".py", ".pyc")):
+                try:
+                    out += ["", Path(d.locate_file(f)).read_text(encoding="utf-8", errors="replace").strip()]
+                except OSError:
+                    pass
+        out.append("")
+    path = ROOT / "build" / "THIRD-PARTY-NOTICES.txt"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("\n".join(out), encoding="utf-8")
+    return path
+
+
 def main() -> None:
+    tag = os.environ.get("GITHUB_REF_NAME", "")
+    if os.environ.get("GITHUB_REF_TYPE") == "tag" and re.fullmatch(r"v[0-9][0-9A-Za-z.-]*", tag):
+        (ROOT / "backend" / "app" / "version.py").write_text(f'VERSION = "{tag[1:]}"\n', encoding="utf-8")
     for d in (DIST, ROOT / "build"):
         shutil.rmtree(d, ignore_errors=True)
 
@@ -51,6 +81,8 @@ def main() -> None:
         "--name", "MAMZO", "--icon", str(icon),
         "--paths", str(ROOT / "backend"),
         "--add-data", f"{ROOT / 'desktop' / 'ui'}{SEP}desktop/ui",
+        "--add-data", f"{ROOT / 'LICENSE'}{SEP}.",
+        "--add-data", f"{notices()}{SEP}.",
         "--add-data", f"{ROOT / 'backend' / 'app' / 'services' / 'dynamic' / 'Dockerfile'}{SEP}app/services/dynamic",
         "--add-data", f"{ROOT / 'backend' / 'app' / 'services' / 'dynamic' / 'guest.py'}{SEP}app/services/dynamic",
         "--hidden-import", "yara",
@@ -78,6 +110,7 @@ def main() -> None:
         shutil.make_archive(str(out), "zip", DIST, "MAMZO")
         out = out.with_suffix(".zip")
     else:
+        shutil.copy(ROOT / "LICENSE", DIST / "MAMZO" / "LICENSE")
         shutil.copy(ICONS / "MAMZO.png", DIST / "MAMZO" / "MAMZO.png")
         shutil.copy(ROOT / "packaging" / "linux" / "install.sh", DIST / "MAMZO" / "install.sh")
         (DIST / "MAMZO" / "install.sh").chmod(0o755)

@@ -61,7 +61,7 @@ def _env() -> dict:
 def _call(args: list, timeout: float, data: bytes | None = None):
     exe = docker()
     if not exe:
-        raise SandboxError("Docker is not installed. Install Docker Desktop, start it, and try again.")
+        raise SandboxError(f"Docker is not installed. Install {_NAME}, start it, and try again.")
     return subprocess.run([exe, *args], input=data, stdin=subprocess.DEVNULL if data is None else None, capture_output=True, timeout=timeout, env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
@@ -69,7 +69,7 @@ def _run_box(args: list, timeout: float, data: bytes):
     """Like _call, but stops reading at a limit: the sample must not be able to fill the memory of this computer."""
     exe = docker()
     if not exe:
-        raise SandboxError("Docker is not installed. Install Docker Desktop, start it, and try again.")
+        raise SandboxError(f"Docker is not installed. Install {_NAME}, start it, and try again.")
     p = subprocess.Popen([exe, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     got = {"out": bytearray(), "err": bytearray()}
     over = []
@@ -106,14 +106,19 @@ def _run_box(args: list, timeout: float, data: bytes):
     return subprocess.CompletedProcess(args, p.returncode, bytes(got["out"]), bytes(got["err"]))
 
 
+_NAME = "Docker" if sys.platform.startswith("linux") else "Docker Desktop"
+
+
 def status() -> dict:
     out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": False, "build": _build["state"], "log": _build["log"][-1500:]}
     if not out["docker"]:
-        return {**out, "message": "Docker is not installed. Install Docker Desktop, start it, then press Check again. All other tabs work without it."}
+        return {**out, "message": f"Docker is not installed. Install {_NAME}, start it, then press Check again. All other tabs work without it."}
     try:
         r = _call(["version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"], 15)
         if r.returncode or b"/" not in r.stdout:
-            return {**out, "message": "Docker is installed but not running. Start Docker Desktop."}
+            if b"permission denied" in r.stderr.lower():
+                return {**out, "message": "Docker is running, but this user may not use it. An administrator can add the user to the docker group (that group has the same power as root), or set up rootless Docker."}
+            return {**out, "message": f"Docker is installed but not running. Start {_NAME}."}
         out["running"] = True
         out["own_vm"] = sys.platform in ("darwin", "win32") and _local()
         out["platform"] = r.stdout.decode("utf-8", "replace").strip()
