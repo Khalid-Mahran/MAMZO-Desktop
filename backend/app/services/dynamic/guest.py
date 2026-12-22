@@ -36,8 +36,11 @@ def safe_to_run():
         return "not inside the sandbox container"
     if os.geteuid() == 0:
         return "the sandbox runs as root"
-    if sorted(os.listdir("/sys/class/net")) != ["lo"]:
-        return "the sandbox has a network card"
+    for card in os.listdir("/sys/class/net"):  # Docker Desktop shows a few empty tunnel devices; they are off, and nothing here may switch them on
+        if card != "lo" and int(open(f"/sys/class/net/{card}/flags").read(), 16) & 1:
+            return "the sandbox has a network card"
+    if len(open("/proc/net/route").read().split("\n")) > 2:
+        return "the sandbox has a way to a network"
     status = open("/proc/self/status").read()
     if int(re.search(r"CapEff:\s*(\w+)", status)[1], 16) or int(re.search(r"CapBnd:\s*(\w+)", status)[1], 16) or "NoNewPrivs:\t1" not in status:
         return "the sandbox has privileges"
