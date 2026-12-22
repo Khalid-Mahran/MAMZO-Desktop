@@ -181,7 +181,7 @@ def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), c
             findings.mark_hidden(found, data)
         _keep(db, item, result, {"kind": "sandbox", "kind_label": evidence.KINDS["sandbox"], "name": "sandbox", "sha256": item.sha256, "size_bytes": item.size_bytes, "findings": found})
     except sandbox.SandboxError as err:
-        raise HTTPException(status_code=409, detail=str(err))
+        raise HTTPException(status_code=409, detail=f"{err} The behaviour of this file was not checked, which says nothing about whether it is safe.")
     except EvidenceError as err:
         raise HTTPException(status_code=422, detail=str(err))
     except AnalysisTimeout:

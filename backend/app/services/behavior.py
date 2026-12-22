@@ -13,6 +13,11 @@ from datetime import datetime, timezone
 from app.services.evidence import pcap
 
 LEVELS = ("seen", "can", "hint")
+# Actions that ordinary programs rarely take. A recording that shows one is reported beside the light as a warning; there is no weight and no
+# second score. The list was chosen by meaning, not fitted: no file system, process list, web request or registry write alone is in it.
+ALARM = {"T1547": "starts itself again after a restart", "T1053": "starts itself again after a restart", "T1543": "starts itself again after a restart", "T1546": "starts itself again after a restart",
+         "T1055": "puts code into another program", "T1056.001": "watches the keyboard", "T1070.004": "deletes its own file", "T1490": "removes backups or recovery",
+         "T1486": "encrypts files", "T1036.005": "names itself like a Windows program", "T1140": "uses an address that is not written in its file"}
 NAMES = {
     "T1055": "Process Injection", "T1055.012": "Process Hollowing", "T1622": "Debugger Evasion", "T1027": "Obfuscated Files or Information", "T1027.002": "Software Packing", "T1140": "Deobfuscate/Decode Files or Information",
     "T1071.001": "Web Protocols", "T1105": "Ingress Tool Transfer", "T1112": "Modify Registry", "T1547.001": "Registry Run Keys / Startup Folder", "T1053.003": "Cron", "T1547.004": "Winlogon Helper DLL", "T1546.004": "Unix Shell Configuration Modification", "T1547.013": "XDG Autostart Entries", "T1543.003": "Windows Service", "T1543.002": "Systemd Service",
@@ -305,7 +310,14 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
         rows.append({**t, "level": lv, "watch": w, "protect": p, "evidence": sorted(t["evidence"], key=lambda e: LEVELS.index(e["level"]))[:8]})
     rows.sort(key=lambda r: (LEVELS.index(r["level"]), r["id"]))
     line.sort(key=lambda r: r["time"])
+    alarm = []
+    for t in rows:
+        k = t["id"] if t["id"] in ALARM else t["id"].split(".")[0]
+        if t["level"] == "seen" and k in ALARM:
+            e = next(e for e in t["evidence"] if e["level"] == "seen")
+            alarm.append({"id": t["id"], "name": t["name"], "what": ALARM[k], "evidence": f"{e['source']}: {e['text']}"})
     return {
+        "alarm": alarm,
         "contacted": list(contacted.values())[:50], "techniques": rows, "counts": {x: sum(1 for r in rows if r["level"] == x) for x in LEVELS}, "hidden": list(hidden.values())[:200], "timeline": line[:1000], "timeline_total": len(line), "steps": steps[:1000], "steps_total": len(steps), "notes": box[:20],
         "dynamic": any(i["kind"] in ("sandbox", "strace", "speakeasy", "trace") and i["findings"].get("how") != "did not start" for i in items),
         "meaning": "seen = a recording shows it. can = the program has the functions for it. hint = one function, text or a code pattern points to it. The verdict light does not change.",

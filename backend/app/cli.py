@@ -81,6 +81,24 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
     return _EXIT[lamp["light"]]
 
 
+def _selftest(files) -> int:
+    from app.services import selftest
+
+    own = []
+    for path in files:
+        try:
+            with open(path, "rb") as f:
+                data = f.read(inspector.MAX_BYTES + 1)
+        except OSError as e:
+            print(f"cannot read {path}: {e.strerror}", file=sys.stderr)
+            return 64
+        if len(data) > inspector.MAX_BYTES:
+            print(f"{path} is larger than 200 MB", file=sys.stderr)
+            return 64
+        own.append((validation.sanitize_filename(path), data))
+    return selftest.run(own)
+
+
 def _evidence(a) -> int:
     import mmap
 
@@ -139,7 +157,11 @@ def main(argv=None) -> int:
     e.add_argument("--utc-offset", type=float, help="time zone of the recording machine, for example 2")
     e.add_argument("--marker", default="", help="exact text to look for in the dump")
     e.add_argument("--json", action="store_true")
+    t = sub.add_parser("selftest", help="check MAMZO from end to end with small harmless files; nothing is run")
+    t.add_argument("files", nargs="*", help="own files to check as well, for example a clean and a malicious sample; they are only read")
     a = ap.parse_args(argv)
+    if a.cmd == "selftest":
+        return _selftest(a.files)
     if a.cmd == "evidence":
         return _evidence(a)
     return _scan(a.file, a.lang, a.json, a.stix)

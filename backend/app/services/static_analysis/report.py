@@ -92,7 +92,8 @@ def _chosen(events: list, most: int) -> list:
 
 def _behavior(b: dict) -> dict:
     """Section 9b: every ATT&CK technique with its level of support, and what to do."""
-    out = {"meaning": b["meaning"], "techniques": {f"{r['level'].upper()} {r['id']} {r['name']}": [f"{e['level']} ({e['source']}): {e['text']}" for e in r["evidence"][:4]] for r in b["techniques"]} or "none"}
+    warn = {"warning_from_the_recording": [f"The program {a['what']}: {a['id']} {a['name']} ({a['evidence']})" for a in b["alarm"]] or "none"} if b.get("dynamic") else {}
+    out = {**warn, "meaning": b["meaning"], "techniques": {f"{r['level'].upper()} {r['id']} {r['name']}": [f"{e['level']} ({e['source']}): {e['text']}" for e in r["evidence"][:4]] for r in b["techniques"]} or "none"}
     if b["hidden"]:
         out["not_written_in_the_file"] = [f"{h['value']} ({h['where']}, {h['ref']})" for h in b["hidden"][:40]]
     if b["actions"]["now"]:

@@ -218,6 +218,11 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     bh = rep["sections"].get("9b_behavior_and_protection")
     if bh:
         doc.add_heading("9b. Behavior and protection", 1)
+        if bh.get("warning_from_the_recording"):
+            doc.add_heading("Warning from the recording", 2)
+            w = bh["warning_from_the_recording"]
+            _bullets(doc, w if isinstance(w, list) else ["None of the actions on the warning list was seen."])
+            doc.add_paragraph("It stands beside the light and does not change it.")
         doc.add_paragraph(clean(bh["meaning"]))
         tech = bh["techniques"]
         _table(doc, ["Technique", "Support"], [[k, "\n".join(v)] for k, v in tech.items()] if isinstance(tech, dict) else [])

@@ -36,6 +36,7 @@ _AR_CAP = {
 }
 
 
+_AR_ALARM = {"starts itself again after a restart": "يشغّل نفسه من جديد بعد إعادة التشغيل", "puts code into another program": "يضع شيفرة داخل برنامج آخر", "watches the keyboard": "يراقب لوحة المفاتيح", "deletes its own file": "يحذف ملفه", "removes backups or recovery": "يحذف النسخ الاحتياطية أو الاستعادة", "encrypts files": "يشفّر الملفات", "names itself like a Windows program": "يسمّي نفسه مثل برنامج من ويندوز", "uses an address that is not written in its file": "يستخدم عنوانًا غير مكتوب في ملفه"}
 _AR_RULE = {"H-PACKER": "قسم باسم أداة الضغط UPX (تستخدمها برامج سليمة أيضًا)", "H-PERSIST": "كتابة في سجل ويندوز مع مفتاح يشغّل البرامج عند تسجيل الدخول", "H-MARKERS": "نصوص تظهر في برامج السرقة والفدية (وفي برامج الحماية والنسخ الاحتياطي أيضًا)", "H-EXFIL": "عنوان لإرسال البيانات إلى تطبيق محادثة"}
 _EN_CAP = {
     "C-INJECT": "inject code into another program", "C-HOLLOW": "empty another program and run its own code in it (process hollowing)", "C-KEYLOG": "watch the keyboard (key loggers use these functions, and so do some normal window programs)",
@@ -113,6 +114,10 @@ def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
         names_ar = "؛ ".join(_AR_RULE.get(h["rule_id"], str(h["name"])) for h in strong[:5])
         en.append(f"Strong rule(s) matched: {names}. A rule is a hint from the file, not proof.")
         ar.append(f"قواعد قوية انطبقت على الملف: {names_ar}. القاعدة مؤشر وليست دليلًا.")
+    alarm = list(dict.fromkeys(a["what"] for a in (behavior or {}).get("alarm") or []))
+    if alarm:
+        en.append("Warning from the recording: the program " + ", ".join(alarm) + ". Most ordinary programs do not do this (installers and updaters can). Treat the file as suspicious, whatever colour the light has.")
+        ar.append("تحذير من التسجيل: البرنامج " + "، ".join(_AR_ALARM.get(a, a) for a in alarm) + ". معظم البرامج العادية لا تفعل هذا (وقد تفعله برامج التثبيت والتحديث). تعامل مع الملف على أنه مشبوه أيًّا كان لون الضوء.")
     did = [f"{t['name']} ({t['id']})" for t in (behavior or {}).get("techniques") or [] if t["level"] == "seen"]
     if did:
         en.append("While it ran, the recording showed: " + "; ".join(did[:10]) + ".")
@@ -172,14 +177,18 @@ def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
         en.append("It contains another program inside its resources.")
         ar.append("يحتوي على برنامج آخر داخل موارده.")
 
+    if not en:
+        en.append("The rules found nothing that stands out in this file, and there is no model score for it.")
+        ar.append("لم تجد القواعد شيئًا لافتًا في هذا الملف، ولا توجد له درجة من النموذج.")
+    act = "amber" if alarm and light in ("green", "grey") else light
     return {
         "light": light,
         "summary_en": _HEAD[light][0],
         "summary_ar": _HEAD[light][1],
         "reasons_en": en,
         "reasons_ar": ar,
-        "what_to_do_en": _ACTION[light][0],
-        "what_to_do_ar": _ACTION[light][1],
+        "what_to_do_en": _ACTION[act][0],
+        "what_to_do_ar": _ACTION[act][1],
         "caution_en": "The light comes from the bytes of the file and does not use the recording. No verdict does not mean safe." if ran and light == "grey" else "The file was only read, not run. No verdict does not mean safe." if light == "grey" else "The verdict comes from the bytes of the file, not from running it. It can miss new, packed or .NET malware.",
         "caution_ar": "المؤشر مبني على بايتات الملف ولا يستخدم التسجيل. غياب الحكم لا يعني أن الملف آمن." if ran and light == "grey" else "قُرئ الملف فقط ولم يُشغَّل. غياب الحكم لا يعني أن الملف آمن." if light == "grey" else "الحكم مبني على بايتات الملف وليس على تشغيله. قد تفوته البرمجيات الخبيثة الجديدة أو المضغوطة أو المكتوبة بـ .NET.",
     }

@@ -115,6 +115,10 @@ Both happen in a Docker container that has no network, no folder of your compute
 - **Do now** and **Watch for** say how to react. They come only from techniques that were found.
 - **Time line** joins captures, traces and Linux runs in UTC order.
 
+**Warning from the run.** When a recording shows an action that most ordinary programs do not take, MAMZO says so beside the light, at the top of this tab and in the report: it starts itself again after a restart, puts code into another program, watches the keyboard, deletes its own file, removes backups, encrypts files, takes the name of a Windows program, or uses an address that is not written in its file. The warning has no number and does not change the light, because there is no weight that could be defended. Treat such a file as suspicious even when the light is green. Installers and updaters can do some of these things too.
+
+**When a run fails.** MAMZO says why: .NET, a processor that is not supported, a damaged file, too much memory, or no time left. A part that stopped early is listed under the result. None of this says that the file is safe. What to do then: read the static tabs, or run the file in an isolated VM and add the recording in the Evidence tab.
+
 A program can notice a sandbox and stay quiet, and the emulator does not know every Windows call. An empty result does not mean the file is safe. The verdict light never changes because of this tab.
 
 ### Evidence
@@ -182,7 +186,7 @@ Keys stay in a private file in your MAMZO data folder and are never shown again.
 MCP (Model Context Protocol) lets an AI assistant call tools on your computer. MAMZO includes an MCP server, so an assistant that supports MCP (Claude Desktop, Claude Code, and other MCP clients) can analyze a sample and read the results itself, instead of you copying text into the chat. The AI client starts MAMZO by itself with the argument --mcp. Nothing runs in the background and no port is opened.
 
 ### The easy way: the AI (MCP) button
-Press **AI (MCP)** in the top bar. It shows the folder the AI may read and the exact settings for your copy of MAMZO. **Add MAMZO to Claude Desktop** writes the entry into Claude Desktop's config file for you (after asking, and after making a backup copy); then quit and reopen Claude Desktop and ask it to call mamzo_info. The panel also gives the Claude Code command and an example prompt. MAMZO has no chat of its own: the AI is the client you connect, with its own account.
+Press **AI (MCP)** in the list on the left. It shows the folder the AI may read and the exact settings for your copy of MAMZO. **Add MAMZO to Claude Desktop** writes the entry into Claude Desktop's config file for you (after asking, and after making a backup copy); then quit and reopen Claude Desktop and ask it to call mamzo_info. The panel also gives the Claude Code command and an example prompt. MAMZO has no chat of its own: the AI is the client you connect, with its own account.
 
 ### How it is connected
 The AI client launches this command: the MAMZO program with --mcp, and talks to it over standard input and output. You only tell the client what the command is.
@@ -254,7 +258,7 @@ Only files inside allowed folders. The default is the samples folder inside your
 
 ## 6. The ML estimate behind the verdict
 
-When the pre-trained public EMBER2024 PE model is available (it is inside the packaged apps), the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. Measured by the author: on 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 46 more clean files from real tools 1 reached 0.90 (WinSW, a false positive); on 258 malware files from the course set 211 reached 0.90. The 211 of 258 is 82%; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on commercial or packed software it is unknown. These sets are small and do not include packed, .NET or commercial programs, so a high score on such a file still needs checking, and a low score does not mean safe. ZIP files and files over 50 MB get no verdict, and a PE inside a ZIP is not scored separately. It is never merged into the rule results. The packaged apps include the model, so the verdict and the Risk score appear there too; the optional steps below are only for running from source.
+When the pre-trained public EMBER2024 PE model is available (it is inside the packaged apps), the Overview shows a raw model estimate for PE files up to 50 MB. It is not trained by this project and not calibrated. The verdict uses it: 0.90 or more is Likely malicious, 0.50 or more is Suspicious. Measured by the author: on 222 clean Windows files from Python packages none reached 0.90 and 2 reached 0.50; on 46 more clean files from real tools 1 reached 0.90 (WinSW, a false positive); on 258 malware files from the course set 211 reached 0.90. The 211 of 258 is 82%; 25 of the 258 scored below 0.50 and the other 22 scored between 0.50 and 0.90. The course malware is public and was not checked against the model's training data, so 82% is probably an upper bound for new malware. The 0.90 line was suggested before these sets were measured and was not tuned on them. With 0 of 222 and 1 of 46 clean files at 0.90 or more, the false-positive rate is below about 1.4% on the Python-package set and about 2% (1 file) on real tools; on 62 other small developer and admin programs, mostly unsigned, 4 reached 0.90 and 22 reached 0.50, so an amber or red light on a small unsigned tool needs a second look; on commercial or packed software it is unknown. These sets are small and do not include packed, .NET or commercial programs, so a high score on such a file still needs checking, and a low score does not mean safe. ZIP files and files over 50 MB get no verdict, and a PE inside a ZIP is not scored separately. It is never merged into the rule results. The packaged apps include the model, so the verdict and the Risk score appear there too; the optional steps below are only for running from source.
 
 1. Install the packages in the same Python that runs MAMZO. thrember is not on PyPI, so take it from its repository:
 
@@ -284,6 +288,23 @@ Upgrade on Linux: close MAMZO, unpack the new version and run its install.sh. Th
 - Quarantined samples, history and keys stay in the folder above.
 - The local API listens on 127.0.0.1 only, on a random port, and needs a per-session token.
 - Analyze real malware only on a machine you are comfortable with, and never double-click a sample. For education and authorized analysis.
+
+### What the sandbox and the AI may do
+
+| | Sandbox container | AI assistant (MCP) |
+|---|---|---|
+| Starts a sample | Only after you press the run button | Never; it has no tool for it |
+| Network | None: no card, no route | None through MAMZO |
+| Files of your computer | None; the sample goes in as bytes, text comes out | Reads samples only in the allowed folder; links that lead out of it are refused |
+| Disk | Read-only, with small memory disks that disappear | Writes only MAMZO's own results |
+| Rights | User nobody, all capabilities dropped, no new privileges, system-call filter | The rights of your user, limited to MAMZO's eight tools |
+| Limits | 1 GB memory, 1 processor, 128 processes, 5 to 120 seconds | 60,000 characters for each answer |
+| Can change the light | No | No |
+
+What is left: a fault in Docker or in the kernel could let a sample out, so use a computer or VM that you can lose. Text from a sample can try to give orders to an AI: do not give that AI other tools that change files or run commands.
+
+### Check everything before a demonstration
+`python -m app.cli selftest` (from the `backend` folder), or `mamzo selftest` after the Linux installer, builds a clean program, a program with injection functions, a Linux program, a ZIP inside a ZIP and a damaged file, analyses them and checks the findings, the light, the Markdown and Word report and the STIX bundle. Nothing is run and nothing is downloaded. Add your own files behind it, for example a clean and a malicious sample: `mamzo selftest clean.exe bad.exe`. It ends with ALL CHECKS PASSED and exit code 0, or names what is wrong.
 
 ## 8. Troubleshooting
 

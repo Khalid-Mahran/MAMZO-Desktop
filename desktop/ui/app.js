@@ -298,6 +298,26 @@ function drawTabs() {
 // The head of the open file: name, light, and the file from its first byte to its last. A part is as wide as its share of the file
 // and as strong in colour as its entropy.
 let FILTER = "";
+// What a run showed stands beside the light. It never changes the light and has no number.
+function alarmTag() {
+  const mine = SESSIONS[CUR];
+  if (!mine.ASKED) {
+    mine.ASKED = true;
+    fetch(`/api/analysis/${mine.id}/evidence`).then((r) => (r.ok ? json(r) : null)).then(async (j) => {
+      if (!j || !j.items.some((e) => ["sandbox", "strace", "speakeasy", "trace"].includes(e.kind)) || (mine.BEH && mine.BEH !== "loading")) return;
+      const r = await fetch(`/api/analysis/${mine.id}/behavior`);
+      if (r.ok) { mine.BEH = await json(r); if (SESSIONS[CUR] === mine && PAGE === "result") rerenderKeepScroll(); }
+    }).catch(() => {});
+  }
+  const a = (mine.BEH && mine.BEH.alarm) || [];
+  return a.length ? [h("button", { class: "alarm", title: a.map((x) => `${x.id} ${x.name}: ${x.what}`).join("\n"), onclick: () => { ACTIVE = "Behavior"; render(); openPage("result"); } }, `Run: ${a.length} warning${a.length > 1 ? "s" : ""}`)] : [];
+}
+function alarmBlock(b) {
+  if (!b || !b.dynamic) return [];
+  return [h("h3", {}, "Warning from the run"), b.alarm.length ? table(["What it did", "Technique", "Where it was seen"], b.alarm.map((x) => [`The program ${x.what}`, `${x.id}\n${x.name}`, x.evidence]))
+    : h("div", {}, "None of the actions on the warning list was seen: automatic start, code in another program, key logging, deleting itself or backups, encrypting files, a Windows name, a decoded address."),
+  h("div", { class: "note" }, "This stands beside the light and does not change it: there is no weight that could be defended. " + (b.alarm.length ? "Treat the file as suspicious, whatever colour the light has; installers and updaters can do some of this too." : "A quiet run does not mean that the file is safe."))];
+}
 function fileParts() {
   const size = DATA.triage.size_bytes, s = DATA.structure, e = DATA.elf;
   let at = 0;
@@ -322,7 +342,7 @@ function drawHead() {
   const find = h("input", { type: "text", "data-f": "filter", placeholder: "Filter this page", "aria-label": "Filter the rows of this page", value: FILTER });
   find.addEventListener("input", () => { FILTER = find.value; filterPage(); });
   $("filehead").replaceChildren(h("div", { class: "who" }, h("h2", { title: full }, full), h("span", { class: "facts" }, `${t.file_type.format}, ${fmtBytes(t.size_bytes)}`),
-    h("span", { class: "light" }, h("span", { class: "bulb " + light }), light === "green" ? "No strong sign, not proof of safety" : LAMP_TEXT[light], pct == null ? null : h("span", { class: "facts" }, `${pct}%`)), find),
+    h("span", { class: "light" }, h("span", { class: "bulb " + light }), light === "green" ? "No strong sign, not proof of safety" : LAMP_TEXT[light], pct == null ? null : h("span", { class: "facts" }, `${pct}%`)), ...alarmTag(), find),
   ...(parts.length ? [h("div", { class: "map", role: "img", "aria-label": "The parts of the file in order: " + parts.filter((x) => x.name).map((x) => `${x.name} ${fmtBytes(x.size)}`).join(", ") },
     parts.map((x) => { const d = h("div", { class: x.run ? "x" : "", style: `flex:${x.size} 1 0`, title: `${x.what}\n${fmtBytes(x.size)}${x.ent == null ? "" : `, entropy ${x.ent} of 8`}${x.run ? "\nHolds code" : ""}` });
       if (x.ent != null) d.append(h("i", { style: `opacity:${(0.06 + 0.84 * Math.pow(Math.min(8, x.ent) / 8, 2.2)).toFixed(2)}` }));
@@ -520,6 +540,7 @@ function Overview() {
     ...Unread(),
     h("h3", {}, "Verdict"),
     lampOfData(),
+    ...(((SESSIONS[CUR].BEH || {}).alarm || []).length ? [h("div", { class: "status warnbox" }, `The run showed that the program ${[...new Set(SESSIONS[CUR].BEH.alarm.map((x) => x.what))].join(", ")}. Treat it as suspicious, whatever colour the light has.`)] : []),
     h("div", {}, DATA.risk.model_score_100 === null || DATA.risk.model_score_100 === undefined ? "Risk score: not available for this file" + (DATA.ml && DATA.ml.reason ? " (" + DATA.ml.reason + ")" : "") : `Risk score: ${DATA.risk.model_score_100} / 100 (model score; it is not a probability)`),
     h("div", { class: "note" }, DATA.risk.verdict ? DATA.risk.verdict.basis : ""),
     h("h3", {}, "Sample"),
@@ -1560,13 +1581,13 @@ function Behavior() {
   if (!mine.BEH) {
     mine.BEH = "loading";
     fetch(`/api/analysis/${mine.id}/behavior`).then(async (r) => { mine.BEH = r.ok ? await json(r) : { error: await detail(r) }; }).catch(() => { mine.BEH = { error: "Request failed" }; })
-      .finally(() => { if (SESSIONS[CUR] === mine && ACTIVE === "Behavior") rerenderKeepScroll(); });
+      .finally(() => { if (SESSIONS[CUR] === mine) rerenderKeepScroll(); });
   }
   const b = mine.BEH;
   if (b === "loading") return [...top, h("div", { class: "note" }, "Reading the code and putting the findings together…")];
   if (b.error) return [...top, h("div", { class: "note" }, b.error), retry(() => { mine.BEH = null; rerenderKeepScroll(); })];
   const run = ((mine.EV || {}).items || []).filter((e) => ["sandbox", "strace", "speakeasy"].includes(e.kind));
-  return [...top,
+  return [...top, ...alarmBlock(b),
     h("h3", {}, `ATT&CK techniques: ${b.counts.seen} seen, ${b.counts.can} can, ${b.counts.hint} hint`),
     b.techniques.length ? table(["Level", "Technique", "Why"], b.techniques.map((t) => [h("span", { class: "tag lv-" + t.level }, LEVEL_WORD[t.level]), `${t.id}\n${t.name}`, t.evidence.slice(0, 4).map((e) => `${LEVEL_WORD[e.level]}, ${e.source}: ${e.text}`).join("\n")])) : h("div", {}, "none"),
     h("div", { class: "note" }, b.meaning + (b.dynamic ? "" : " Nothing was run or recorded yet, so nothing can be \"seen\".")),
