@@ -201,7 +201,7 @@ def parse(text: str, folder: str = "") -> dict:
                     born(num, pid)
         if path in ("/proc", "/proc/") and call in ("open", "openat", "openat2") and num:
             in_proc = n
-        if re.match(r"/proc/1/(?:fd|mem|maps|environ|root|cwd|exe)(?:/|$)|/tmp/trace", path) or re.match(r"/proc/\d+/(?:fd|mem)", path) and call in ("open", "openat", "openat2") and re.search(r"O_(?:WRONLY|RDWR)", bare):
+        if re.match(r"/proc/1/(?:fd|mem)(?:/|$)|/tmp/trace", path) or re.match(r"/proc/\d+/(?:fd|mem)", path) and call in ("open", "openat", "openat2") and re.search(r"O_(?:WRONLY|RDWR)", bare):
             add(n, t, pid, "evasion" if not path.endswith("/mem") else "inject", "try to reach the recorder" if not path.endswith("/mem") else "open the memory of another process for writing", path, err=err)
         if call in ("open", "openat", "openat2", "creat"):
             write = call == "creat" or re.search(r"O_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)", bare)

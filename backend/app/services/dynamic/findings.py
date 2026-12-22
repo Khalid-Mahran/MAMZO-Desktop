@@ -42,7 +42,7 @@ def _indicators(events: list, texts: list, resolvers=()) -> list:
             put(text.strip().lower(), "host", seen, ref)
 
     for e in events:
-        if e["cat"] == "network":
+        if e["cat"] == "network" and e["act"] not in ("listen on", "accept a connection from"):
             at, _, port = e["target"].rpartition(":")
             if port == "53" and (at.strip("[]") in resolvers or re.match(r"(?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.", at)):
                 continue  # the name server of the machine, not an address of the program
@@ -58,7 +58,7 @@ def _indicators(events: list, texts: list, resolvers=()) -> list:
                 continue
             scan(e["target"], "used", e["ref"])
             host = re.sub(r":\d+$", "", e["target"])
-            if "://" not in host and (_ANYHOST if e["act"] in ("look up a name", "open a connection", "connect") else _HOST).match(host):
+            if "://" not in host and (_ANYHOST if e["act"] in ("look up a name", "open a connection", "connect", "send to") else _HOST).match(host):
                 put(host.lower(), "host", "used", e["ref"])
         elif e["cat"] == "process" and e["act"].startswith("run") and e["detail"]:
             scan(e["detail"], "used", e["ref"])  # a shell command that names its server
@@ -131,6 +131,8 @@ def from_speakeasy(rep: dict) -> dict:
     notes = [f"A part of the program stopped early: {x}." for x in p["ends"][:12]]
     if not p["events"]:
         notes.append("The emulator saw no notable action. Packed, .NET and very new programs often end like this.")
+    if any(e.get("origin") for e in p["events"]):
+        notes.append("The emulator called the exports of this DLL by itself, with invented arguments. What they did shows what they can do; another program has to call them first.")
     if p["truncated"]:
         notes.append("The list of events is cut; the counts are complete.")
     return _redact_tree({"how": "emulated", "engine": "Speakeasy", "arch": p["arch"], "events": p["events"], "counts": p["counts"], "runs": p["runs"], "instructions": p["instructions"],

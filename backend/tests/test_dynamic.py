@@ -359,7 +359,7 @@ def test_an_address_held_as_bytes_or_used_for_dns_is_not_called_hidden():
     findings.mark_hidden(f, b"zz" + bytes([45, 77, 12, 9]) + b"zz")
     assert f["indicators"][0]["in_file"] is True and f["ips"][0]["in_file"] is True
     assert _ids('1 1700000000.2 connect(3, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr("192.168.1.1")}, 16) = 0\n')[1]["indicators"] == []
-    b = {"techniques": [], "hidden": [{"value": v, "type": "ip", "where": "s: used by the program"} for v in ("192.168.1.1", "45.77.12.9")]}
+    b = {"techniques": [], "hidden": [], "contacted": [{"value": v, "type": "ip"} for v in ("192.168.1.1", "45.77.12.9")]}
     assert behavior.action_list(b)["now"] == ["Block and search for: 45.77.12.9"]
 
 

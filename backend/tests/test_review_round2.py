@@ -25,7 +25,8 @@ def test_debugger_check_counts_although_it_fails_under_a_recorder():
 def test_file_deletion_looks_at_the_order_and_the_result():
     w = 'openat(AT_FDCWD, "a.pid", O_WRONLY|O_CREAT, 0644) = 3'
     assert "T1070.004" not in ran('unlink("a.pid") = -1 ENOENT (x)', w)[1] and "T1070.004" not in ran('unlink("a.pid") = 0', w)[1]
-    assert ran(w, 'unlink("a.pid") = 0')[1]["T1070.004"] == "seen" and ran('unlink("/work/x") = 0')[1]["T1070.004"] == "seen"
+    assert "T1070.004" not in ran(w, 'unlink("a.pid") = 0')[1]  # its own temporary file
+    assert ran(w, 'chmod("a.pid", 0755) = 0', 'unlink("a.pid") = 0')[1]["T1070.004"] == "seen" and ran('unlink("/work/x") = 0')[1]["T1070.004"] == "seen"
 
 
 def test_failed_steps_say_so():

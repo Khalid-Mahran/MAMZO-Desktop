@@ -16,8 +16,8 @@ LEVELS = ("seen", "can", "hint")
 NAMES = {
     "T1055": "Process Injection", "T1055.012": "Process Hollowing", "T1622": "Debugger Evasion", "T1027": "Obfuscated Files or Information", "T1027.002": "Software Packing", "T1140": "Deobfuscate/Decode Files or Information",
     "T1071.001": "Web Protocols", "T1105": "Ingress Tool Transfer", "T1112": "Modify Registry", "T1547.001": "Registry Run Keys / Startup Folder", "T1053.003": "Cron", "T1547.004": "Winlogon Helper DLL", "T1546.004": "Unix Shell Configuration Modification", "T1547.013": "XDG Autostart Entries", "T1543.003": "Windows Service", "T1543.002": "Systemd Service",
-    "T1056.001": "Keylogging", "T1113": "Screen Capture", "T1115": "Clipboard Data", "T1057": "Process Discovery", "T1082": "System Information Discovery", "T1033": "System Owner/User Discovery", "T1087.001": "Local Account Discovery",
-    "T1016": "System Network Configuration Discovery", "T1614.001": "System Language Discovery", "T1497.003": "Time Based Evasion", "T1059.003": "Windows Command Shell", "T1059.001": "PowerShell", "T1059.004": "Unix Shell",
+    "T1056.001": "Keylogging", "T1113": "Screen Capture", "T1115": "Clipboard Data", "T1057": "Process Discovery", "T1082": "System Information Discovery", "T1033": "System Owner/User Discovery", "T1087.001": "Local Account",
+    "T1016": "System Network Configuration Discovery", "T1614.001": "System Language Discovery", "T1497.003": "Time Based Checks", "T1678": "Delay Execution", "T1053.005": "Scheduled Task", "T1055.004": "Asynchronous Procedure Call", "T1490": "Inhibit System Recovery", "T1059.003": "Windows Command Shell", "T1059.001": "PowerShell", "T1059.004": "Unix Shell",
     "T1070.004": "File Deletion", "T1036": "Masquerading", "T1036.005": "Match Legitimate Resource Name or Location", "T1222.002": "Linux and Mac File and Directory Permissions Modification", "T1567": "Exfiltration Over Web Service", "T1555.003": "Credentials from Web Browsers",
     "T1106": "Native API", "T1027.007": "Dynamic API Resolution", "T1055.008": "Ptrace System Calls", "T1620": "Reflective Code Loading",
 }
@@ -48,7 +48,11 @@ ADVICE = {
     "T1087.001": ("Reads of /etc/passwd by a program that does not need it.", "No direct protection; keep /etc/shadow readable by root only."),
     "T1016": ("Useful together with other signs.", "No direct protection."),
     "T1614.001": ("A language check followed by an early exit.", "Analyse it again with another language setting."),
-    "T1497.003": ("Long sleeps at the start.", "Record for longer, or use a sandbox that shortens sleeps."),
+    "T1497.003": ("Many reads of the clock in a short time.", "Analyse it again on a real machine that is kept for this."),
+    "T1678": ("Long sleeps at the start.", "Record for longer, or use a sandbox that shortens sleeps."),
+    "T1053.005": ("Security log event 4698 (a scheduled task was created) and Sysmon 1 for schtasks.exe.", "Remove the task and the file it starts; list the tasks of all machines."),
+    "T1055.004": ("Sysmon 10 (ProcessAccess) from a program that is not a debugger.", "Turn on the memory protection rules of the endpoint product."),
+    "T1490": ("Sysmon 1 for vssadmin, wmic, wbadmin and bcdedit.", "Keep a copy of the data that this machine cannot change, and test it."),
     "T1059.003": ("Sysmon 1: cmd.exe started by the sample or by a document.", "Block scripts and shells for users that do not need them."),
     "T1059.001": ("PowerShell script block logging (event 4104).", "Use constrained language mode and signed scripts."),
     "T1059.004": ("Shells started by a program that is not a terminal or a service.", "Mount /tmp and user upload folders with noexec."),
@@ -61,7 +65,7 @@ ADVICE = {
     "T1620": ("A program image in memory that no file on disk explains.", "Take the image from the dump and analyse it as its own file."),
     "T1106": ("Useful together with other signs.", "No direct protection."), "T1027.007": ("Useful together with other signs.", "No direct protection."), "T1055.012": ("Sysmon 1 and 10: a normal program started suspended by the sample.", "Turn on the memory protection of the endpoint product."),
 }
-_RUN = re.compile(r"\\currentversion\\run(?:once|services|onceex)?(?:\\|$)|\\start menu\\programs\\startup\\", re.I)
+_RUN = re.compile(r"\\currentversion\\(?:policies\\explorer\\)?run(?:onceex|once|servicesonce|services)?(?:\\|$)|\\start menu\\programs\\startup\\", re.I)
 _WINLOGON = re.compile(r"\\winlogon\\(?:shell|userinit|notify)", re.I)
 _SERVICE = re.compile(r"\\services\\[^\\]+\\(?:imagepath|servicedll|parameters\\servicedll)", re.I)
 _CRONDIR = re.compile(r"/etc/cron|/var/spool/cron|crontabs", re.I)
@@ -81,6 +85,16 @@ def autostart_id(path: str):
     return None
 
 
+def command_techniques(text: str) -> list:
+    """What a command line does, also behind cmd /c."""
+    out = []
+    for rx, tid in ((r"\bschtasks(?:\.exe)?\b.*\s/create\b", "T1053.005"), (r"\breg(?:\.exe)?\s+add\b.*\\currentversion\\(?:policies\\explorer\\)?run", "T1547.001"), (r"\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?create\b", "T1543.003"),
+                    (r"\b(?:powershell|pwsh)(?:\.exe)?\b", "T1059.001"), (r"\bvssadmin(?:\.exe)?\b.*\bdelete\b|\bwbadmin(?:\.exe)?\b.*\bdelete\b|\bbcdedit(?:\.exe)?\b.*\brecoveryenabled\s+no\b|\bshadowcopy\b.*\bdelete\b", "T1490")):
+        if re.search(rx, text[:2000], re.I | re.S):
+            out.append(tid)
+    return out
+
+
 def event_techniques(e: dict) -> list:
     """ATT&CK ids that ONE recorded event supports by itself."""
     cat, act, tgt = e["cat"], e["act"], e["target"] or ""
@@ -90,12 +104,13 @@ def event_techniques(e: dict) -> list:
     out = []
     if cat == "registry" and act in ("write a value", "create a key"):
         if act == "write a value":
-            out.append(autostart_id(tgt) or "T1112")
+            own = re.match(r"(?i)(?:HKEY_CURRENT_USER|HKCU|HKEY_USERS\\[^\\]+)\\Software\\(?!Microsoft\\|Classes\\|Policies\\)", tgt)  # a program that keeps its own settings
+            out.append(autostart_id(tgt) or (None if own else "T1112"))
     elif cat == "persist":
         out.append({"write a scheduled-job line": "T1053.003", "install a service": "T1543.003"}.get(act))
     elif cat == "file":
         if act in ("write", "create", "create or open for writing", "copy", "rename", "create a link", "try to write"):
-            to = re.sub(r"^to ", "", e.get("detail") or "") if act == "rename" else tgt
+            to = e["detail"][3:] if act in ("rename", "copy") and (e.get("detail") or "").startswith("to ") else tgt
             out.append(autostart_id(to))
         if act == "make executable":
             out.append("T1222.002")
@@ -107,7 +122,9 @@ def event_techniques(e: dict) -> list:
         if act == "download to a file":
             out += ["T1105", "T1071.001"]
     elif cat == "process":
-        base = re.split(r"[\\/]", low)[-1]
+        base = "cmd" if (e.get("detail") or "") in ("system", "_wsystem", "_popen", "_wpopen") else re.split(r"[\\/]", low)[-1]
+        if act.startswith("run"):
+            out += command_techniques(f"{tgt} {e.get('detail') or ''}")
         if act.startswith("run") and base == "crontab" and not re.search(r"\s-[lV]\b", e.get("detail") or ""):
             out.append("T1053.003")
         elif "only in memory" in act:
@@ -115,7 +132,7 @@ def event_techniques(e: dict) -> list:
         elif act.startswith("run"):
             out.append("T1059.003" if base.startswith("cmd") else "T1059.001" if base.startswith(("powershell", "pwsh")) else "T1059.004" if base in ("sh", "bash", "dash", "zsh", "busybox") else None)
     elif cat == "inject":
-        out.append("T1055.008" if "ptrace" in act else "T1055")
+        out.append("T1055.008" if "ptrace" in act else "T1055.004" if act.startswith("queue code") else "T1055")
     elif cat == "evasion" and ("debugger" in act):
         out.append("T1622")
     elif cat == "input":
@@ -123,10 +140,14 @@ def event_techniques(e: dict) -> list:
     elif cat == "discovery":
         out.append("T1057" if "processes" in act else "T1033" if "user" in act else "T1016" if "network cards" in act else "T1614.001" if "language" in act else "T1082")
     elif cat == "time" and act == "sleep":
-        s = re.match(r"(\d+) s", tgt)
-        if tgt == "forever" or (s and int(s[1]) >= 60):
-            out.append("T1497.003")
-    return [t for t in out if t]
+        if tgt == "forever" or _slept(e) >= 60:
+            out.append("T1678")
+    return list(dict.fromkeys(t for t in out if t))
+
+
+def _slept(e: dict) -> float:
+    s = re.match(r"([\d.]+) s$", e["target"] or "") if e["act"] == "sleep" else None
+    return float(s[1]) * e.get("times", 1) if s and s[1].count(".") < 2 else 0
 
 
 def _near(a: str, b: str) -> bool:
@@ -190,30 +211,39 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
         if real:
             put("T1036.005", "hint", "file", f"the name {n[-80:]} is almost {real}")
 
-    line, steps, hidden, box = [], [], {}, []
+    line, steps, hidden, box, contacted = [], [], {}, [], {}
     for it in items:
         f, k, tag = it["findings"], it["kind"], it["name"]
         if k in ("sandbox", "strace", "speakeasy"):
             for e in f["events"]:
                 for tid in event_techniques(e):
-                    put(tid, "seen", tag, f"{e['act']}: {e['target'][:140]}" + (f", refused with {e['failed']}" if e.get("failed") else "") + f" ({_ref(k, f, e)})")
+                    put(tid, "can" if e.get("origin") else "seen", tag, (f"in {e['origin']}, called by the emulator: " if e.get("origin") else "") + f"{e['act']}: {e['target'][:140]}" + (f", refused with {e['failed']}" if e.get("failed") else "") + f" ({_ref(k, f, e)})")
                 if e["cat"] in ("process", "file") and imitates(e["target"]):
                     put("T1036.005", "seen", tag, f"{e['act']}: {e['target'][:140]}, almost {imitates(e['target'])} ({_ref(k, f, e)})")
                 row = {"source": tag, "what": e["act"], "target": e["target"], "ref": _ref(k, f, e), "times": e.get("times", 1)}
-                if e["act"] == "rename" and e.get("detail"):
+                if e["act"] in ("rename", "copy") and e.get("detail"):
                     row["target"] += " " + e["detail"]
                 if e.get("failed"):
                     row["what"] += f" (failed: {e['failed']})"
                 when = _iso(e["time"]) if isinstance(e["time"], float) else None
                 (line if when else steps).append({**row, "time": when})
-            made, name = set(), (st.get("filename") or "").lower()
+            made, name = {e["target"] for e in f["events"] if e["act"].startswith("run") or e["act"] == "make executable"}, (st.get("filename") or "").lower()
             for e in f["events"]:
                 base = re.split(r"[\\/]", e["target"].lower())[-1]
-                if e["act"] in ("create", "write", "create or open for writing", "start the sample"):
+                if e["act"] == "start the sample":
                     made.add(e["target"])
-                elif e["act"] == "delete" and not e.get("failed") and (e["target"] in made or (name and base == name)):
-                    put("T1070.004", "seen", tag, f"it deletes {'its own file' if name and base == name else 'a file it had written'}: {e['target'][:140]} ({_ref(k, f, e)})")
+                elif e["act"] in ("delete", "delete at the next start") and not e.get("failed") and (e["target"] in made or (name and base == name)):
+                    put("T1070.004", "seen", tag, f"it deletes {'its own file' if name and base == name else 'a program it had placed'}: {e['target'][:140]} ({_ref(k, f, e)})")
                     break
+            mine = [e for e in f["events"] if not e.get("origin")]
+            waited = sum(_slept(e) for e in mine)
+            if waited >= 60 and "T1678" not in tech:
+                put("T1678", "seen", tag, f"it sleeps {waited:g} seconds in all")
+            if sum(e.get("times", 1) for e in mine if e["act"] == "read the state of a key") >= 50 and "seen" not in (tech.get("T1056.001") or {"levels": {}})["levels"]:
+                put("T1056.001", "seen", tag, "it reads the state of many keys again and again")
+            acts = {e["act"] for e in mine}
+            if {"write into another process", "change a thread of another process"} <= acts:
+                put("T1055.012", "seen", tag, "it writes into another process and then changes where the thread of that process goes on" + (", after removing the image of the process" if "remove the image of a process" in acts else ""))
             clock = f["counts"].get("read the clock", 0)
             if clock >= 1000:
                 put("T1497.003", "seen", tag, f"it reads the clock {clock} times")
@@ -221,6 +251,8 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
             if odd:
                 put("T1620", "seen", tag, f"a program image in memory without a file at {odd[0]['region']}")
             for x in f["indicators"]:
+                if x["seen"] == "used" and x["type"] in ("url", "host", "ip"):
+                    contacted.setdefault(x["value"], {"value": x["value"], "type": x["type"]})
                 if x.get("in_file") is False and x["type"] in ("url", "host", "ip"):
                     hidden.setdefault(x["value"], {"value": x["value"], "type": x["type"], "where": f"{tag}: " + ("used by the program" if x["seen"] == "used" else "text in its memory"), "ref": str(x["ref"] or "")})
             if f.get("notes"):
@@ -231,7 +263,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
             for g, rows in f["events"].items():
                 for e in rows:
                     if g == "processes" and e["operation"] == "Process Create":
-                        for tid in event_techniques({"cat": "process", "act": "run", "target": e["path"]}):
+                        for tid in event_techniques({"cat": "process", "act": "run", "target": e["path"], "detail": e.get("detail") or ""}):
                             put(tid, "seen", tag, f"started {e['path'][:140]} (record {e['record']})")
                     if g != "modules":
                         ok = (e["result"] or "").upper() in ("SUCCESS", "")
@@ -269,7 +301,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
     rows.sort(key=lambda r: (LEVELS.index(r["level"]), r["id"]))
     line.sort(key=lambda r: r["time"])
     return {
-        "techniques": rows, "counts": {x: sum(1 for r in rows if r["level"] == x) for x in LEVELS}, "hidden": list(hidden.values())[:200], "timeline": line[:1000], "timeline_total": len(line), "steps": steps[:1000], "steps_total": len(steps), "notes": box[:20],
+        "contacted": list(contacted.values())[:50], "techniques": rows, "counts": {x: sum(1 for r in rows if r["level"] == x) for x in LEVELS}, "hidden": list(hidden.values())[:200], "timeline": line[:1000], "timeline_total": len(line), "steps": steps[:1000], "steps_total": len(steps), "notes": box[:20],
         "dynamic": any(i["kind"] in ("sandbox", "strace", "speakeasy", "trace") and i["findings"].get("how") != "did not start" for i in items),
         "meaning": "seen = a recording shows it. can = the program has the functions for it. hint = only text or a code pattern points to it. The verdict light does not change.",
     }
@@ -289,19 +321,24 @@ def action_list(b: dict) -> dict:
     """What to do, from the best supported findings only."""
     seen = [r for r in b["techniques"] if r["level"] == "seen"]
     can = [r for r in b["techniques"] if r["level"] == "can"]
-    now = [f"Block and search for: {h['value']}" for h in b["hidden"][:20] if "used by" in h["where"] and not _inside(h)][:10]
+    now = [f"Block and search for: {h['value']}" for h in b.get("contacted") or [] if not _inside(h)][:10]
     now += [f"{r['id']} {r['name']}: {r['protect']}" for r in seen if r["protect"] and not r["protect"].startswith("No direct")]
     return {"now": now[:20], "watch": [f"{r['id']} {r['name']}: {r['watch']}" for r in (seen + can) if r["watch"] and not r["watch"].startswith(("Little", "Useful", "Normal"))][:25]}
 
 
 def ioc_rows(st: dict, items: list) -> list:
     """[type, value, where, in the file?] for the CSV."""
-    rows, seen = [], set()
+    rows, seen = [], {}
 
     def put(t, v, where, infile):
-        if v and (t, v) not in seen and len(rows) < 5000:
-            seen.add((t, v))
-            rows.append([t, v, where, infile])
+        old = seen.get((t, v))
+        if old is not None:  # the same value from another source: both are named
+            if where not in old[2] and len(old[2]) < 300:
+                old[2] += "; " + where
+            old[3] = old[3] or infile
+        elif v and len(rows) < 5000:
+            seen[(t, v)] = [t, v, where, infile]
+            rows.append(seen[(t, v)])
 
     for k, v in st["triage"]["hashes"].items():
         put(k, v, "the sample", "")
@@ -315,6 +352,10 @@ def ioc_rows(st: dict, items: list) -> list:
         if k in ("sandbox", "strace", "speakeasy"):
             for x in f["indicators"]:
                 put(x["type"], x["value"], f"{tag}: {'used' if x['seen'] == 'used' else 'in memory'}", yes(x))
+            for e in f["events"] if f.get("how") == "emulated" else []:
+                if e["cat"] == "file" and e["act"] in ("create", "write", "copy", "rename"):
+                    to = (e.get("detail") or "")[3:] if e["act"] in ("copy", "rename") else e["target"]
+                    put("path", to, f"{tag}: file it makes", "")
             for x in f.get("files_left") or []:
                 put("sha256", x.get("sha256"), f"{tag}: file left at {x.get('path')}", "")
         elif k == "pcap":

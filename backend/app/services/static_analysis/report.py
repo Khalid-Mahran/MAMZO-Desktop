@@ -57,8 +57,9 @@ def _evidence(ev: dict) -> dict:
                      "urls": [f"{x['address']} {x['value']}" for x in f["urls"][:60]], "ip_like_values": [f"{x['address']} {x['value']}" for x in f["ips"][:60]],
                      "program_images_not_in_module_list": [f"{x['address']} ({x['sections']} sections, {x['image_size']} bytes)" for x in f["unlisted_images"]]}
         elif k in ("sandbox", "strace", "speakeasy"):
-            body |= {"how": f"{f['how']} ({f['engine']})", "events": [f"{'step' if f['how'] == 'emulated' else 'line'} {x['ref']} {x['act']}: {x['target']}" + (f" [{x['detail']}]" if x["detail"] else "") + (f" x{x['times']}" if x.get("times", 1) > 1 else "")
-                                                                              + (f" (failed: {x['failed']})" if x["failed"] else "") for x in f["events"][:80]],
+            shown = _chosen(f["events"], 120)
+            body |= {"how": f"{f['how']} ({f['engine']})", "events_listed": f"{len(shown)} of {len(f['events'])}" + ("; those that matter most were kept" if len(shown) < len(f["events"]) else ""), "events": [f"{'step' if f['how'] == 'emulated' else 'line'} {x['ref']} {x['act']}: {x['target']}" + (f" [{x['detail']}]" if x["detail"] else "") + (f" [in {x['origin']}, called by the emulator]" if x.get("origin") else "") + (f" x{x['times']}" if x.get("times", 1) > 1 else "")
+                                                                              + (f" (failed: {x['failed']})" if x["failed"] else "") for x in shown],
                      "indicators": [f"{x['value']} ({x['type']}, {'used' if x['seen'] == 'used' else 'in memory'}" + (", NOT written in the file" if x.get("in_file") is False else "") + ")" for x in f["indicators"][:60]],
                      "odd_memory": [f"{x.get('region')} {x.get('rights')}" + (" holds a program" if x.get("program_header") else "") for x in f["odd_memory"][:20]],
                      "files_left": [f"{x.get('path')} {x.get('sha256')}" for x in f["files_left"][:40]]}
@@ -67,6 +68,21 @@ def _evidence(ev: dict) -> dict:
         out[f"evidence_{n}_{k}"] = {**body, "notes": f["notes"], "caution": f["caution"]}
     out["links_between_sources"] = [f"{x['value']}: " + "; ".join(f"{s['where']} ({s['ref']})" for s in x["seen"]) + f". {x['meaning']}" for x in ev["links"][:60]] or "no value appears in more than one source"
     return out
+
+
+def _chosen(events: list, most: int) -> list:
+    """At most `most` events in their order. When some must go, those that point to a technique stay."""
+    if len(events) <= most:
+        return events
+    from app.services.behavior import event_techniques
+
+    first = [i for i, e in enumerate(events) if e["cat"] not in ("discovery", "time", "api") and event_techniques(e)][:most]
+    keep = set(first)
+    for i in range(len(events)):
+        if len(keep) >= most:
+            break
+        keep.add(i)
+    return [events[i] for i in sorted(keep)]
 
 
 def _behavior(b: dict) -> dict:
@@ -79,9 +95,9 @@ def _behavior(b: dict) -> dict:
     if b["actions"]["watch"]:
         out["watch_for"] = b["actions"]["watch"]
     if b["timeline"]:
-        out["time_line_utc"] = [f"{r['time']} {r['source']} ({r['ref']}): {r['what']} {r['target']}" for r in b["timeline"][:80]]
+        out["time_line_utc"] = [f"{r['time']} {r['source']} ({r['ref']}): {r['what']} {r['target']}" for r in b["timeline"][:80]] + ([f"… and {b['timeline_total'] - 80} more; the program shows them"] if b["timeline_total"] > 80 else [])
     if b["steps"]:
-        out["order_of_steps"] = [f"{r['source']} ({r['ref']}): {r['what']} {r['target']}" for r in b["steps"][:80]]
+        out["order_of_steps"] = [f"{r['source']} ({r['ref']}): {r['what']} {r['target']}" for r in b["steps"][:80]] + ([f"… and {b['steps_total'] - 80} more; the program shows them"] if b["steps_total"] > 80 else [])
     return out
 
 
