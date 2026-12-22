@@ -138,8 +138,10 @@ def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = Fal
         try:
             out = json.loads(r.stdout)
         except ValueError:
-            raise SandboxError("The sample ended the sandbox before it could report (it may have used too much memory)." if r.returncode in (137, 139, -9) or not r.stdout
-                               else "The answer of the sandbox could not be read.")
+            if r.returncode in (137, -9):
+                raise SandboxError("The sandbox was stopped by Docker, most likely because the sample used too much memory.")
+            why = " ".join(r.stderr.decode("utf-8", "replace").split())[-250:]
+            raise SandboxError("The sandbox gave no readable answer" + (f": {why}" if why else "."))
         if not isinstance(out, dict):
             raise SandboxError("The answer of the sandbox could not be read.")
         if out.get("error"):
