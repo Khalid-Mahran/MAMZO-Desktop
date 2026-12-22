@@ -54,7 +54,7 @@ def test_a_sorted_trace_gets_no_invented_day():
 
 
 def test_bytes_behind_the_end_are_judged_by_what_they_are():
-    say = lambda **ov: " ".join(explain.explain({"detected_type": "elf", "elf": {"overlay": {"present": True, "offset": "0x1", **ov}}})["reasons_en"])  # noqa: E731
+    say = lambda **ov: " ".join(explain.explain({"detected_type": "elf", "elf": {"overlay": {"present": True, "offset": "0x1", **ov}}})["reasons"])  # noqa: E731
     assert "stand behind" not in say(size=9000, entropy=0) and "stand behind" in say(size=9000, entropy=7.9, looks_like=None)
     good = b"".join(struct.pack("<8sIhHBB", b"name", 0, 1, 0, 2, 0) for _ in range(5))
     assert pe_parse._symbols(good, 0, 5) and not pe_parse._symbols(os.urandom(0) + b"PK\x03\x04" + b"\xee" * 100, 0, 5)
@@ -68,11 +68,11 @@ def rule(rid, name, strength, *files):
 def test_an_injector_among_downloaders_is_named():
     st = {"detected_type": "zip", "heuristics": [rule("C-DLEXEC", "d", "weak", f"d{i}.exe") for i in range(7)] + [rule("C-INJECT", "i", "strong", "zinj.exe")]}
     e = explain.explain(st)
-    can = [x for x in e["reasons_en"] if " can " in x]
+    can = [x for x in e["reasons"] if " can " in x]
     assert can[0].startswith("By imported functions, zinj.exe can inject") and "d0.exe, d1.exe, d2.exe and 4 more" in can[1] and len(can) == 2
-    assert any("zinj.exe" in x and "حقن" in x for x in e["reasons_ar"])
+    assert any("zinj.exe" in x for x in e["reasons"])
     e = explain.explain({"detected_type": "pe", "heuristics": [rule("H-PERSIST", "p", "weak", "a.exe")]})
-    assert any("starts programs at logon" in x for x in e["reasons_en"]) and any("تسجيل الدخول" in x for x in e["reasons_ar"])
+    assert any("starts programs at logon" in x for x in e["reasons"])
 
 
 def test_one_keyboard_function_is_a_hint():

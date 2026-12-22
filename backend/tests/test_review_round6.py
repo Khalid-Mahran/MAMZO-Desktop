@@ -125,7 +125,7 @@ def test_a_file_without_a_start_and_bytes_behind_the_end():
     ov = elf_parse.describe(tiny_elf() + b"PK\x03\x04" + b"x" * 3000)["overlay"]
     assert ov["size"] == 3004 and ov["looks_like"] == "ZIP archive" and not elf_parse.describe(tiny_elf())["overlay"]["present"]
     say = explain.explain({"detected_type": "elf", "elf": {"overlay": ov}})
-    assert any("3004 bytes stand behind" in x for x in say["reasons_en"]) and any("3004" in x for x in say["reasons_ar"])
+    assert any("3004 bytes stand behind" in x for x in say["reasons"])
 
 
 # ---- damaged and hostile input ----

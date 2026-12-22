@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.version import VERSION
 
-from app.api import aiconnect, analysis, evidence, files, health, history, inspectfile, intel, modelinfo
+from app.api import aiconnect, analysis, evidence, files, health, history, inspectfile, intel, link, modelinfo
 
 _desktop = bool(os.environ.get("MAMZO_SETTINGS"))
 BODY_LIMITS = (("/api/inspect", 201), ("/api/inspect/extract", 201), ("/evidence", 501), ("/compare-original", 201), ("/yara/scan", 5))  # MB, path ends
@@ -146,6 +146,7 @@ app.include_router(files.router, prefix="/api", tags=["files"])
 app.include_router(inspectfile.router, prefix="/api", tags=["inspect"])
 app.include_router(analysis.router, prefix="/api", tags=["analysis"])
 app.include_router(evidence.router, prefix="/api", tags=["evidence"])
+app.include_router(link.router, prefix="/api", tags=["links"])
 app.include_router(history.router, prefix="/api", tags=["history"])
 app.include_router(intel.router, prefix="/api", tags=["online"])
 app.include_router(aiconnect.router, prefix="/api", tags=["ai"])

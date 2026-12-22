@@ -94,7 +94,7 @@ Optional outside lookups. Only the SHA-256 hash is sent, never the file. They sh
 At the top of the Overview and at the bottom of the Report tab (and of every Word, Markdown and JSON report) a light shows the model's answer: red from 90%, amber from 50%, green below 50%, grey when there is no model score for the file. The percentage is the EMBER2024 model score. It is not a probability and not proof: green means no strong sign, not safe, and packed, .NET and new malware can score low. A file with no model score (a ZIP, a file over 50 MB, or a build without the model) gets a grey light and no percentage.
 
 ### In plain words
-Every report has a section that explains the verdict in simple English and Arabic: the model score, what the file can do according to its imported functions, whether it looks packed, whether it is signed, which web and IP addresses are in its text, and what to do next. Each sentence comes from a field of the analysis. It says what a file can do, never that it did it.
+Every report has a section that explains the verdict in simple English: the model score, what the file can do according to its imported functions, whether it looks packed, whether it is signed, which web and IP addresses are in its text, and what to do next. Each sentence comes from a field of the analysis. It says what a file can do, never that it did it.
 
 ### Behavior
 This tab answers "what does it do", and it is the only place in MAMZO that can start a sample.
@@ -143,7 +143,7 @@ The findings go into the report as section 9a. Limits: 500 MB for a file (60 MB 
 A Word (.docx) report, a Markdown report and the full JSON result, each with its Save... button. After analyzing several files, Experiment report (.docx) writes one Word file for the whole set (table of samples, ATT&CK and IOC counts, limitations) for a lab write-up. Fields MAMZO cannot know, such as the analyst name, say not provided.
 
 ### Mails, documents and scripts: "may I open this file?"
-Drop a mail (.eml, .msg), a Word, Excel, PowerPoint, OpenDocument, RTF, PDF or OneNote file, a web page, a script or a shortcut into the window. MAMZO reads its bytes, also of files in files, and gives one of three answers in English and Arabic:
+Drop a mail (.eml, .msg), a Word, Excel, PowerPoint, OpenDocument, RTF, PDF or OneNote file, a web page, a script or a shortcut into the window. MAMZO reads its bytes, also of files in files, and gives one of three answers:
 
 - **Do not open it.** Something can start or fetch a program, or it is a known trick: a macro that starts by itself and runs programs, a template or object from the internet, DDE, an Equation Editor object, a program or script in a mail, a PDF action that starts a program, a page that builds a file by itself, an attached sign-in page, a link that shows another address than it has, or a mail whose sender failed the DMARC check.
 - **Ask before you open it.** It holds macros, scripts, a shortcut or the like without such a combination, or a part could not be read: a password, a damaged part, a RAR or 7z archive.
@@ -152,6 +152,14 @@ Drop a mail (.eml, .msg), a Word, Excel, PowerPoint, OpenDocument, RTF, PDF or O
 Under the answer stand every finding with its place, what could not be checked, what to do, the head of the mail and all addresses. **Save as Word** writes the same as a report. There is no percentage: the answer comes from fixed rules, and the model knows Windows programs only. No macro is run and no link is opened. Documents in a ZIP are checked too; the answer stands in its Overview. On the command line `scan` ends with 2, 1 or 3 for the three answers.
 
 What it does not see: text that is a trick without any code or link ("please pay to this account"), a new fault in Office or in the PDF reader, and where a link leads today.
+
+### Check a link
+Paste an address into **Or check a link** on the start page, or press **Check** next to an address that was found in a mail or a document. There are two steps.
+
+1. **The address is read.** Nobody is contacted. MAMZO shows to whom the address belongs and looks for known tricks: a known name placed in front of another one (paypal.com.other-site.com), a name that only looks right (paypa1.com, or letters of another alphabet), text before an @, a number instead of a name, a file with two endings, a short link, or an address that starts something on the computer.
+2. **Look at the page** (only when you press it). MAMZO asks the site for the page, follows the link to its end and reads what comes back: a program, a document with a macro, a page that asks for a password under the name of another company, or a page that asks you to run a command. It runs no script, sends no cookie or key, saves nothing and never goes to an address in your own network. It also asks the public register (rdap.org) when the name was created, and VirusTotal if you added a key. The owner of the site can see the visit, and a personal link can tell them that your mail address is in use.
+
+The answers are the same three. "No known trick found" does not mean safe: a new or hacked site can have an ordinary address, and some sites show checks a harmless page.
 
 ### Inspect any file
 The **Inspect any file** button (next to **Choose files**) opens a file that is not a program: a picture, a PDF, a document, an archive, or anything else. MAMZO reads its bytes and never runs it or opens it in another program. It shows:
@@ -166,13 +174,15 @@ The **Inspect any file** button (next to **Choose files**) opens a file that is 
 Press **Open full analysis** next to a program to cut it out in memory and open it in the normal tabs. Limits: files up to 200 MB; data hidden in pixels or sound (steganography) and programs that are compressed or encrypted inside the file cannot be seen. The normal **Choose files** button still accepts only programs and ZIP files; for anything else it tells you to use **Inspect any file**.
 
 ### Command line and STIX
+`python -m app.cli link ADDRESS` reads an address; add `--look` to ask the site. The exit code is 2 for do not open, 1 for ask first and 0 for no known trick.
+
 `python -m app.cli evidence run.pcap trace.csv --sample bad.exe --process bad.exe` reads recorded evidence without the window. Add `--json` for the full result.
 
-Without the window: `python -m app.cli scan FILE` (from the `backend` folder), or `mamzo scan FILE` after the Linux installer (log out and in once if the command is not found). Files up to 200 MB. The command line cannot take a ZIP password; it lists the parts that were not checked. Options: `--lang ar` for Arabic, `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
+Without the window: `python -m app.cli scan FILE` (from the `backend` folder), or `mamzo scan FILE` after the Linux installer (log out and in once if the command is not found). Files up to 200 MB. The command line cannot take a ZIP password; it lists the parts that were not checked. Options: `--json` for the full report, `--stix OUT.json` for a STIX 2.1 bundle (hashes, indicators found as text, ATT&CK hints) that threat-intelligence tools can import. The exit code is 0 for green, 1 for amber, 2 for red and 3 when there is no verdict; 64 means the file could not be read. A file that is not a program or ZIP is looked into like **Inspect any file** and gets no STIX file. The running app serves the same bundle at `/api/analysis/<id>/stix`.
 
 ## 4. Get the API keys (optional)
 
-MAMZO uses the network in two cases only: when you press Prepare the sandbox (one download), and when you add a lookup key (only the SHA-256 hash is sent, when you press Check; while the key is switched on MAMZO also opens an empty connection now and then to see whether the service can be reached). The window on Linux is started without internet access; if MAMZO opens in a tab of your own browser instead, that browser follows its own settings. Otherwise the header says Local only. The keys below are optional and free. Both services see only the hash.
+MAMZO uses the network in three cases only: when you press Prepare the sandbox (one download), when you press Look at the page for a link, and when you add a lookup key (only the SHA-256 hash is sent, when you press Check; while the key is switched on MAMZO also opens an empty connection now and then to see whether the service can be reached). The window on Linux is started without internet access; if MAMZO opens in a tab of your own browser instead, that browser follows its own settings. Otherwise the header says Local only. The keys below are optional and free. Both services see only the hash.
 
 ### VirusTotal
 1. Open https://www.virustotal.com and press Join us (or continue with Google, GitHub or Microsoft).
@@ -295,7 +305,7 @@ The log file mamzo.log is in the same folder.
 Upgrade on Linux: close MAMZO, unpack the new version and run its install.sh. The older version is kept beside it and can be deleted. Uninstall on Linux: delete ~/.local/share/MAMZO-app, ~/.local/share/applications/mamzo.desktop and ~/.local/bin/mamzo.
 
 - Files are only read as bytes. A sample runs only when you press the run button in the **Behavior** tab, and only inside the Docker container.
-- No network use unless you add a lookup key (only the SHA-256 hash is sent) or prepare the sandbox (one download).
+- No network use unless you add a lookup key (only the SHA-256 hash is sent), prepare the sandbox (one download) or press **Look at the page** for a link.
 - Quarantined samples, history and keys stay in the folder above.
 - The local API listens on 127.0.0.1 only, on a random port, and needs a per-session token.
 - Analyze real malware only on a machine you are comfortable with, and never double-click a sample. For education and authorized analysis.

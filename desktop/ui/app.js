@@ -62,7 +62,7 @@ async function detail(res) {
 }
 
 // One page is shown at a time: the open file, or a page of the program.
-const PLACES = { start: "startbtn", batch: "batchbtn", history: "hist", services: "svc", model: "modelbtn", ai: "aibtn", manual: "manualbtn", inspectview: null, result: null };
+const PLACES = { start: "startbtn", batch: "batchbtn", history: "hist", services: "svc", model: "modelbtn", ai: "aibtn", manual: "manualbtn", inspectview: null, linkview: null, result: null };
 let PAGE = "start";
 function openPage(id) {
   PAGE = id;
@@ -989,6 +989,7 @@ function Report() {
 const input = $("file");
 $("pick").addEventListener("click", () => input.click());
 input.addEventListener("change", () => { if (input.files.length) analyzeMany(input.files); input.value = ""; });
+$("linkform").addEventListener("submit", (e) => { e.preventDefault(); const u = $("linkurl").value.trim(); if (u) checkLink(u); else $("linkurl").focus(); });
 $("openbtn").addEventListener("click", () => input.click());
 $("startbtn").addEventListener("click", () => openPage("start"));
 $("batchbtn").addEventListener("click", () => openPage("batch"));
@@ -1353,6 +1354,37 @@ function postForm(url, fd, label) {
   });
 }
 
+// ---- Links: the address is read first and nobody is contacted; the site is asked only after a second press ----
+let LINK = 0;
+async function checkLink(url, look, bare) {
+  const n = ++LINK;
+  status(look ? "Asking the site… it can take half a minute." : "Reading the address…");
+  let r;
+  try { r = await fetch("/api/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, look: !!look, without_query: !!bare }) }); } catch { return status(NODEAD, true); }
+  if (n !== LINK) return;
+  if (!r.ok) return status(await detail(r), true);
+  status("");
+  drawLink(await json(r));
+}
+function drawLink(j) {
+  const cutQ = h("input", { type: "checkbox" });
+  // The part of the name that counts stands out: everything before it can be chosen freely by its owner.
+  const at = j.belongs_to ? j.url.toLowerCase().indexOf(j.belongs_to.toLowerCase(), Math.max(0, j.url.toLowerCase().indexOf(j.host.toLowerCase()) + j.host.length - j.belongs_to.length)) : -1;
+  const shown = at < 0 ? [j.url] : [j.url.slice(0, at), h("b", {}, j.url.slice(at, at + j.belongs_to.length)), j.url.slice(at + j.belongs_to.length)];
+  const web = /^https?:/i.test(j.url);
+  $("linkview").replaceChildren(
+    h("div", { class: "row" }, h("h2", {}, "Link check"), h("button", { class: "ghost", onclick: () => saveDocx(`/api/link/${j.id}/report`, "mamzo_link.docx", "Building the Word report…") }, "Save as Word (.docx)")),
+    h("div", { class: "addr" }, ...shown), ...(j.belongs_to ? [h("div", { class: "note" }, `This address belongs to ${j.belongs_to}. Only that part of the name counts.`)] : []),
+    ...AnswerBlock({ ...j, unread: j.asked_site ? [] : [{ where: "the page", why: "only the address was read; the site was not asked" }] }, false),
+    ...(web ? [h("h3", {}, j.asked_site ? "Ask the site again" : "Look at the page"),
+      h("p", { class: "note" }, "MAMZO asks the site for the page from this computer, follows the link to its end and reads what comes back. No script runs and nothing is saved. It also asks the public register when the name was created, and VirusTotal if you added a key. The owner of the site can see that somebody opened the link, and a personal link can tell them that your mail address is in use."),
+      h("div", { class: "row" }, h("button", { onclick: () => checkLink(j.url, true, cutQ.checked) }, "Look at the page"), ...(j.url.includes("?") ? [h("label", { class: "sw" }, cutQ, "Leave out the part after the ? (it can be personal; the page may then look different)")] : []))] : []),
+    ...(j.way.length ? [h("h3", {}, "The way of the link"), table(["Step", "Address", "Answer", "Computer"], j.way.map((w, i) => [String(i + 1), w.url, w.status == null ? "none" : String(w.status), w.ip || ""]))] : []),
+    ...(Object.keys(j.page).length ? [h("h3", {}, "What stands there"), kv(Object.entries(j.page).map(([k, v]) => [{ type: "Declared as", size: "Size", certificate: "Certificate", registered: "Name registered", is: "Content", title: "Title", password: "Asks for a password" }[k] || k, k === "size" ? fmtBytes(v) : v === true ? "yes" : v === false ? "no" : String(v)]))] : []),
+  );
+  openPage("linkview");
+}
+
 let INSPECT = 0, INSPECTED = 0;  // the newest request; the newest one that was answered
 async function inspectAny(file) {
   const n = ++INSPECT;
@@ -1388,11 +1420,11 @@ async function openProgram(file, offset) {
 function AnswerBlock(a, small) {
   const WEIGHT = { high: "serious", warn: "check", info: "note" };
   return [
-    ...(small ? [h("h3", {}, "Documents and other files in this archive"), h("div", { class: "ans " + a.step }, h("b", {}, a.label_en), h("b", { dir: "rtl", lang: "ar" }, a.label_ar))] : [h("div", { class: "ans big " + a.step }, h("b", {}, a.label_en), h("b", { dir: "rtl", lang: "ar" }, a.label_ar))]),
-    h("div", { class: "why" }, h("p", {}, a.why_en), h("p", { dir: "rtl", lang: "ar" }, a.why_ar)),
-    ...(a.findings.length ? [small ? null : h("h3", {}, "What was found"), table(["Weight", "Where", "Finding"], a.findings.map((f) => [h("span", { class: "tag " + (f.level === "high" ? "serious" : "weak") }, WEIGHT[f.level]), f.where, f.text]))] : []),
-    ...(a.unread.length ? [small ? null : h("h3", {}, "Not checked"), table(["Where", "Why"], a.unread.map((u) => [u.where, u.why]))] : []),
-    ...(small ? [] : [h("h3", {}, "What to do"), h("div", { class: "why" }, h("ul", {}, a.do_en.map((x) => h("li", {}, x))), h("ul", { dir: "rtl", lang: "ar" }, a.do_ar.map((x) => h("li", {}, x))))]),
+    ...(small ? [h("h3", {}, "Documents and other files in this archive")] : []),
+    h("div", { class: "ans " + (small ? "" : "big ") + a.step }, h("b", {}, a.label), h("span", {}, a.why)),
+    ...(a.findings.length ? [small ? null : h("h3", {}, "What was found"), table(["Weight", ...(a.findings[0].where ? ["Where"] : []), "Finding"], a.findings.map((f) => [h("span", { class: "tag " + (f.level === "high" ? "serious" : "weak") }, WEIGHT[f.level]), ...(f.where ? [f.where] : []), f.text]))] : []),
+    ...((a.unread || []).length ? [small ? null : h("h3", {}, "Not checked"), table(["Where", "Why"], a.unread.map((u) => [u.where, u.why]))] : []),
+    ...(small ? [] : [h("h3", {}, "What to do"), h("ul", {}, a.do.map((x) => h("li", {}, x)))]),
   ].filter(Boolean);
 }
 function drawInspect(file, j) {
@@ -1407,7 +1439,7 @@ function drawInspect(file, j) {
     ...(a ? AnswerBlock(a, false) : []),
     ...(!a || v.light !== "grey" && v.percent != null ? [lamp(v.light, v.label, v.percent, true), h("p", {}, v.basis)] : []),
     ...(a && a.mail ? [h("h3", {}, "The mail"), kv(Object.entries(a.mail).filter(([, x]) => x))] : []),
-    ...(a && a.links.length ? [h("h3", {}, `Addresses in the file (${a.links.length})`), h("div", { class: "note" }, "An address in the list is not bad by itself. They are text here and cannot be clicked."), table(["Address", "Where", "How"], a.links.slice(0, 200).map((x) => [x.url, x.where, x.how])), ...cut(a.links, 200, "addresses")] : []),
+    ...(a && a.links.length ? [h("h3", {}, `Addresses in the file (${a.links.length})`), h("div", { class: "note" }, "An address in the list is not bad by itself. They are text here and cannot be clicked."), table(["Address", "Where", "How", "Note", ""], a.links.slice(0, 200).map((x) => [x.url, x.where, x.how, x.note || "", h("button", { class: "ghost", onclick: () => checkLink(x.url) }, "Check")])), ...cut(a.links, 200, "addresses")] : []),
     h("div", { class: "note" }, v.caution),
     h("h3", {}, "File"),
     kv([["Name", j.filename], ["Type", j.file_type.description], ["Size", fmtBytes(j.size_bytes)], ["SHA-256", j.hashes.sha256],

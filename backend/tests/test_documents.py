@@ -129,7 +129,7 @@ def test_ordinary_files_stay_quiet():
     for n, d in (("a.docx", word()), ("m.eml", mail), ("a.pdf", pdf), ("a.html", b"<html><a href='https://example.com/x'>readme.md</a></html>"), ("a.txt", b"hello http://example.com"), ("a.rtf", b"{\\rtf1 Hello}")):
         a = ask(n, d)
         assert a["step"] == "quiet" and not a["unread"], (n, a["findings"], a["unread"])
-        assert len(a["do_en"]) == len(a["do_ar"]) and a["label_ar"]
+        assert a["do"] and a["label"]
 
 
 def test_what_could_not_be_read_is_never_quiet():
@@ -171,11 +171,11 @@ def test_window_command_and_word_report_give_the_same_answer(tmp_path, capsys):
 
     d = docx.Document(io.BytesIO(r.content))
     text = " ".join(p.text for p in d.paragraphs) + " ".join(x.text for t in d.tables for row in t.rows for x in row.cells)
-    assert "Do not open it" in text and "لا تفتحه" in text and "AutoOpen" in text and "http://bad.example.test" not in text
+    assert "Do not open it" in text and "AutoOpen" in text and "http://bad.example.test" not in text
     (tmp_path / "bill.docm").write_bytes(data)
     (tmp_path / "a.docx").write_bytes(word())
     assert cli.main(["scan", str(tmp_path / "bill.docm")]) == 2 and "Do not open it" in capsys.readouterr().out
-    assert cli.main(["scan", str(tmp_path / "a.docx"), "--lang", "ar"]) == 3 and "لم نجد شيئًا" in capsys.readouterr().out
+    assert cli.main(["scan", str(tmp_path / "a.docx")]) == 3 and "Nothing found that starts by itself" in capsys.readouterr().out
 
 
 def test_documents_in_an_archive_are_checked_too():

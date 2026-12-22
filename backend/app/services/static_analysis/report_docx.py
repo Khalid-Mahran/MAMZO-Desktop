@@ -233,11 +233,11 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
 
     ex = rep["sections"]["10_plain_explanation"]
     doc.add_heading("10. In plain words", 1)
-    doc.add_paragraph(clean(ex["summary_en"]))
-    for r in ex["reasons_en"]:
+    doc.add_paragraph(clean(ex["summary"]))
+    for r in ex["reasons"]:
         doc.add_paragraph(clean(r), style="List Bullet")
-    doc.add_paragraph(clean(ex["what_to_do_en"]))
-    doc.add_paragraph(clean(ex["caution_en"]))
+    doc.add_paragraph(clean(ex["what_to_do"]))
+    doc.add_paragraph(clean(ex["caution"]))
 
     vl = rep["sections"]["11_verdict_light"]
     doc.add_heading("11. Verdict light", 1)
@@ -257,13 +257,11 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
 
 
 def build_inspection(res: dict) -> bytes:
-    """One or two pages for the person who asked "may I open this?": the answer first, English and Arabic, then the evidence."""
+    """One or two pages for the person who asked "may I open this?": the answer first, then the evidence."""
     doc, a, v = Document(), res.get("answer") or {}, res["verdict"]
-    doc.add_heading(clean(a.get("label_en") or v["label"]), 0)
+    doc.add_heading(clean(a.get("label") or v["label"]), 0)
     if a:
-        doc.add_paragraph(clean(a["label_ar"]))
-        doc.add_paragraph(clean(a["why_en"]))
-        doc.add_paragraph(clean(a["why_ar"]))
+        doc.add_paragraph(clean(a["why"]))
     if v["light"] != "grey" or not a:
         doc.add_paragraph(clean(f"{v['label']}" + (f", {v['percent']}% (EMBER2024 model score, not a probability)" if v["percent"] is not None else "") + f". {v['basis']}"))
     doc.add_heading("The file", 1)
@@ -276,14 +274,34 @@ def build_inspection(res: dict) -> bytes:
         _table(doc, ["Where", "Why"], [[u["where"], u["why"]] for u in a["unread"]])
     if a:
         doc.add_heading("What to do", 1)
-        _bullets(doc, a["do_en"])
-        _bullets(doc, a["do_ar"])
+        _bullets(doc, a["do"])
     if a.get("links"):
         doc.add_heading("Addresses in the file", 1)
         doc.add_paragraph("They are changed so that they cannot be clicked. An address in the list is not bad by itself.")
         _table(doc, ["Address", "Where", "How"], [[x["url"], x["where"], x["how"]] for x in a["links"]])
     doc.add_paragraph(clean(v["caution"]))
     doc.add_paragraph("Bytes were read only: nothing was run, opened or fetched.")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_link(res: dict) -> bytes:
+    """The answer for one address. Addresses are changed so that they cannot be clicked."""
+    doc = Document()
+    doc.add_heading(clean(res["label"]), 0)
+    doc.add_paragraph(clean(res["why"]))
+    _kv(doc, [("Address", res["url"]), ("Belongs to", res["belongs_to"] or "nobody: it is not a web address"), ("The site was asked", "yes" if res["asked_site"] else "no, only the address was read")])
+    doc.add_heading("What was found", 1)
+    _table(doc, ["Weight", "Finding"], [[{"high": "serious", "warn": "check", "info": "note"}[f["level"]], f["text"]] for f in res["findings"]])
+    doc.add_heading("What to do", 1)
+    _bullets(doc, res["do"])
+    if res["way"]:
+        doc.add_heading("The way of the link", 1)
+        _table(doc, ["Address", "Answer", "Computer"], [[w["url"], "none" if w["status"] is None else w["status"], w["ip"] or ""] for w in res["way"]])
+    if res["page"]:
+        doc.add_heading("What stands there", 1)
+        _kv(doc, [(k, str(v)) for k, v in res["page"].items()])
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
@@ -329,7 +347,7 @@ def build_experiment(items: list[tuple[str, dict]], title: str = "Static analysi
                   ("Entropy", st["packing"]["overall_entropy"]), ("Packing", st["packing"]["assessment"])])
         gap = explain.not_read(st)
         if gap:
-            doc.add_paragraph().add_run(gap[0]).bold = True
+            doc.add_paragraph().add_run(gap).bold = True
         if st.get("mitre"):
             _table(doc, ["ATT&CK", "Name", "Evidence"], [[m["technique_id"], m["name"], m.get("evidence_count", "")] for m in st["mitre"]], limit=40)
         else:

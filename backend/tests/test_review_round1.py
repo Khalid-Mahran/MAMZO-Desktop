@@ -31,7 +31,7 @@ def test_indicators_inside_an_archive_reach_the_report():
     net = report.build_report({"filename": "a.zip"}, st)["sections"]["6_network_indicators"]
     assert net["domains_ips"]["urls"] and "x.ps1" in str(net["found_in_file"]) and "evil.ru" in json.dumps(stix_export.build(st))
     assert "H-MARKERS" in {h["rule_id"] for h in st["heuristics"]}
-    assert not any("signature" in x for x in explain.explain(st)["reasons_en"])
+    assert not any("signature" in x for x in explain.explain(st)["reasons"])
 
 
 def test_long_strings_are_searched_and_shown_short():
@@ -64,11 +64,11 @@ def test_patterns_stay_fast_on_hostile_text():
 def test_signature_text_follows_the_check():
     for state, word in (("valid_for_this_file", "fits this file"), ("file_modified_after_signing", "does NOT fit"), ("signature_broken", "broken"), ("not_checked", "could not check")):
         e = explain.explain({"detected_type": "pe", "structure": {"signature": {"present": True, "verification": {"integrity": state}}}})
-        assert any(word in x for x in e["reasons_en"])
+        assert any(word in x for x in e["reasons"])
 
 
 def test_command_line_codes(tmp_path, capsys):
-    for args in (["scan"], ["scan", "x", "--lang", "fr"]):
+    for args in (["scan"], ["scan", "x", "--lang", "ar"]):
         with pytest.raises(SystemExit) as e:
             cli.main(args)
         assert e.value.code == 64

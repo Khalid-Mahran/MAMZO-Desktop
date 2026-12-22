@@ -23,24 +23,24 @@ def _st(monkeypatch, p):
 def test_explanation_matches_the_light(monkeypatch, p, light):
     ex = explain.explain(_st(monkeypatch, p))
     assert ex["light"] == light
-    assert ex["summary_en"] and ex["summary_ar"] and ex["what_to_do_en"] and ex["what_to_do_ar"]
-    assert any("Model score" in r for r in ex["reasons_en"]) and len(ex["reasons_en"]) == len(ex["reasons_ar"])
+    assert ex["summary"] and ex["what_to_do"]
+    assert any("Model score" in r for r in ex["reasons"])
     if light == "green":
-        assert "does not mean" in ex["summary_en"]
+        assert "does not mean" in ex["summary"]
 
 
 def test_no_model_gives_no_verdict_text(monkeypatch):
     monkeypatch.setattr(ml_ember, "score", lambda data: {"available": False, "reason": "no model"})
     ex = explain.explain(pipeline.analyze("b" * 32, "a.exe", "pe", tiny_pe()))
-    assert ex["light"] == "grey" and "No verdict" in ex["summary_en"]
-    assert not any("Model score" in r for r in ex["reasons_en"])
+    assert ex["light"] == "grey" and "No verdict" in ex["summary"]
+    assert not any("Model score" in r for r in ex["reasons"])
 
 
 def test_capabilities_are_worded_as_can_not_did(monkeypatch):
     st = _st(monkeypatch, 0.2)
     st["heuristics"] = [{"rule_id": "C-INJECT", "name": "Inject code into another process", "strength": "strong", "techniques": ["T1055"], "evidence": []}]
     ex = explain.explain(st)
-    line = next(r for r in ex["reasons_en"] if "inject" in r.lower())
+    line = next(r for r in ex["reasons"] if "inject" in r.lower())
     assert "it can" in line and "not that it did" in line
 
 
@@ -73,7 +73,7 @@ def test_cli_exit_codes_and_output(monkeypatch, tmp_path, capsys):
     assert cli.main(["scan", str(f), "--stix", str(out)]) == 2
     assert "RED" in capsys.readouterr().out
     assert json.loads(out.read_text())["type"] == "bundle"
-    assert cli.main(["scan", str(f), "--lang", "ar"]) == 2
+    assert cli.main(["scan", str(f)]) == 2
     capsys.readouterr()
     assert cli.main(["scan", str(f), "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["sections"]["11_verdict_light"]["light"] == "red"

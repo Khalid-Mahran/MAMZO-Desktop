@@ -87,7 +87,7 @@ def test_one_weak_function_is_a_hint_and_not_an_ability():
 
 
 def test_packing_words_fit_what_was_found():
-    say = lambda i, flags="": " ".join(explain.explain(_st(packing={"indicators": i}, structure={"sections": [{"name": ".x", "executable": bool(flags)}]}))["reasons_en"])  # noqa: E731
+    say = lambda i, flags="": " ".join(explain.explain(_st(packing={"indicators": i}, structure={"sections": [{"name": ".x", "executable": bool(flags)}]}))["reasons"])  # noqa: E731
     assert "hides its code" not in say([{"type": "pyinstaller_bundle", "section": None}]) and "PyInstaller" in say([{"type": "pyinstaller_bundle", "section": None}])
     assert "hides its code" not in say([{"type": "high_section_entropy", "section": ".x"}])
     assert "hides its code" in say([{"type": "high_section_entropy", "section": ".x"}], "x")

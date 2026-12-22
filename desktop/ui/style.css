@@ -172,9 +172,11 @@ button.alarm{background:transparent;color:var(--bad);border-color:var(--bad);pad
 .warnbox{background:transparent;border-color:var(--bad)}
 
 /* the answer for documents and mails */
-.ans{display:flex;justify-content:space-between;gap:20px;border:1px solid var(--line);border-left-width:1px;border-radius:4px;padding:10px 14px;margin:8px 0}.ans b{font-size:16px;font-weight:600}
-.ans.big{padding:20px 22px;margin:14px 0}.ans.big b{font-size:26px;line-height:1.3}
+.ans{display:grid;gap:2px;border:1px solid var(--line);border-radius:4px;padding:10px 14px;margin:8px 0}.ans b{font-size:16px;font-weight:600}
+.ans.big{padding:18px 22px;margin:14px 0 22px}.ans.big b{font-size:26px;line-height:1.3}
 .ans.block{background:#c9353c;border-color:#c9353c;color:#fff}.ans.check{background:#f0b35a;border-color:#f0b35a;color:#221500}
-.why{display:grid;grid-template-columns:1fr 1fr;gap:8px 40px;margin-bottom:18px}.why p,.why ul{margin:4px 0}.why [dir=rtl]{padding-right:18px}
+#linkform{margin-top:26px;color:var(--mut);font-size:12.5px}#linkform .row{margin:6px 0;flex-wrap:nowrap}#linkform input{flex:1;min-width:0}
+.addr{font:15px/1.6 var(--mono);color:var(--mut);overflow-wrap:anywhere;margin-top:4px}.addr b{color:var(--text);font-weight:500;border-bottom:2px solid var(--text)}
+#linkview{max-width:1120px}#linkview h3{margin-top:24px}
 .serious{color:var(--bad);border-color:var(--bad)}
 #inspectview{max-width:1120px}#inspectview h3{margin-top:24px}#inspectview td:nth-child(2){min-width:130px}

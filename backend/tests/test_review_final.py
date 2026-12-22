@@ -60,7 +60,7 @@ def _zip(password_flag=False):
 
 def test_a_locked_archive_is_never_quiet():
     st = pipeline.analyze("1", "a.zip", "zip", _zip(True))
-    assert "NOT checked" in explain.explain(st)["reasons_en"][0]
+    assert "NOT checked" in explain.explain(st)["reasons"][0]
     from docx import Document
 
     d = Document(io.BytesIO(report_docx.build_experiment([("a.zip", st)])))
@@ -75,8 +75,8 @@ def test_the_report_of_a_sample_that_ran_does_not_say_it_never_ran():
     b = {"techniques": [{"id": "T1053.003", "name": "Cron", "level": "seen", "evidence": []}], "meaning": "", "hidden": [], "actions": {"now": [], "watch": []}, "timeline": [], "steps": []}
     ev = {"items": [{"id": "1", "kind": "sandbox", "name": "s", "sha256": "", "size_bytes": 1, "findings": found}], "links": []}
     ex = report.build_report({"filename": "a"}, st, ev, b)["sections"]["10_plain_explanation"]
-    assert "not run" not in ex["caution_en"] and any("Cron (T1053.003)" in x for x in ex["reasons_en"])
-    assert "not run" in report.build_report({"filename": "a"}, st)["sections"]["10_plain_explanation"]["caution_en"]
+    assert "not run" not in ex["caution"] and any("Cron (T1053.003)" in x for x in ex["reasons"])
+    assert "not run" in report.build_report({"filename": "a"}, st)["sections"]["10_plain_explanation"]["caution"]
 
 
 def test_the_window_shows_the_light_first():
@@ -108,7 +108,7 @@ def test_only_files_that_were_not_read_are_counted(monkeypatch):
             z.writestr(f"{i}.txt", "x" * 100)
     monkeypatch.setattr(ecosystem, "MAX_TOTAL_BYTES", 1000)
     st = pipeline.analyze("1", "a.zip", "zip", buf.getvalue())
-    assert st["graph"]["unread"] == 60 and explain.not_read(st)[0].startswith("60 file(s)")
+    assert st["graph"]["unread"] == 60 and explain.not_read(st).startswith("60 file(s)")
     st["graph"].update(unread=0, truncated=[{"reason": "node_cap", "detail": "indicator"}])
     assert explain.not_read(st) is None
 

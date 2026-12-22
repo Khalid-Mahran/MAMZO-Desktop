@@ -27,17 +27,14 @@ TOTAL_BYTES = 200 << 20
 TEXT_BYTES = 4 << 20
 
 ANSWER = {
-    "block": ("Do not open it", "لا تفتحه", "Something in this file can start or fetch a program, or it is a known trick.", "يوجد في هذا الملف ما يمكنه تشغيل برنامج أو تنزيله، أو أنه خدعة معروفة."),
-    "check": ("Ask before you open it", "اسأل قبل أن تفتحه", "Something in this file needs a person to look at it, or a part could not be read.", "يوجد في هذا الملف ما يحتاج إلى أن يراجعه شخص، أو جزء لم يمكن قراءته."),
-    "quiet": ("Nothing found that starts by itself", "لم نجد شيئًا يعمل من تلقاء نفسه", "This is not proof that the file is safe: a new trick or a fault in the program that opens it is not seen here.", "هذا ليس دليلًا على أن الملف آمن: لا تظهر هنا خدعة جديدة أو ثغرة في البرنامج الذي يفتحه."),
+    "block": ("Do not open it", "Something in this file can start or fetch a program, or it is a known trick."),
+    "check": ("Ask before you open it", "Something in this file needs a person to look at it, or a part could not be read."),
+    "quiet": ("Nothing found that starts by itself", "This is not proof that the file is safe: a new trick or a fault in the program that opens it is not seen here."),
 }
 STEPS = {
-    "block": (["Keep the file for the IT or security team; do not forward it.", "Ask the sender by phone, not by answering the mail.", "Check the addresses in the file and block the bad ones in the mail filter and the firewall.", "If somebody opened it already: take that computer off the network and tell the security team."],
-              ["احتفظ بالملف لفريق تقنية المعلومات أو الأمن ولا تُعد إرساله.", "اسأل المرسل بالهاتف، لا بالرد على الرسالة.", "راجع العناوين الموجودة في الملف واحجب الضار منها في مرشّح البريد والجدار الناري.", "إذا فتحه أحد بالفعل: افصل جهازه عن الشبكة وأبلغ فريق الأمن."]),
-    "check": (["Ask the sender by phone whether they sent it and what it is for.", "Let IT read the findings before anyone opens it.", "If it must be opened: do it in an isolated VM, and keep macros off."],
-              ["اسأل المرسل بالهاتف إن كان قد أرسله ولماذا.", "ليقرأ فريق تقنية المعلومات النتائج قبل أن يفتحه أحد.", "إذا كان لا بد من فتحه: افتحه في جهاز افتراضي معزول وأبقِ الماكرو مغلقًا."]),
-    "quiet": (["If you did not expect the file, still ask the sender.", "Do not press \"Enable content\" and do not type a password because a document asks for it."],
-              ["إذا لم تكن تتوقع الملف، فاسأل المرسل على أي حال.", "لا تضغط \"تمكين المحتوى\" ولا تكتب كلمة مرور لأن مستندًا طلبها."]),
+    "block": ["Keep the file for the IT or security team; do not forward it.", "Ask the sender by phone, not by answering the mail.", "Check the addresses in the file and block the bad ones in the mail filter and the firewall.", "If somebody opened it already: take that computer off the network and tell the security team."],
+    "check": ["Ask the sender by phone whether they sent it and what it is for.", "Let IT read the findings before anyone opens it.", "If it must be opened: do it in an isolated VM, and keep macros off."],
+    "quiet": ["If you did not expect the file, still ask the sender.", "Do not press \"Enable content\" and do not type a password because a document asks for it."],
 }
 
 _RUNS = re.compile(r"\.(?:exe|scr|com|pif|cpl|dll|msi|msix|appx|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|jar|reg|chm|settingcontent-ms|application|gadget|inf|sct|url|elf|sh|py)$", re.I)
@@ -680,12 +677,20 @@ def examine(name: str, data: bytes, ident: dict, password: bytes | None = None) 
         dispatch(look, name, name, data, ident["format"], 0)
     except deadline.AnalysisTimeout:
         look.miss(name, "the time limit was reached, the rest was not looked at")
+    from app.services import links
+
+    for x in look.links.values():
+        notes = [f for f in links.check(links.tidy(x["url"])) if f["level"] != "info"] if links.readable(x["url"]) and not x["url"].lower().startswith("file:///") else []  # a path on the author's own disk
+        x["note"] = notes[0]["text"] if notes else ""
+        for f in notes:
+            if f["level"] == "high":
+                look.add("high" if look.mailed else "warn", x["where"], f"A link in it, {_short(x['url'], 90)}: {f['text']}")
     levels = {f["level"] for f in look.findings}
     step = "block" if "high" in levels else "check" if "warn" in levels or look.unread else "quiet"
     order = {"high": 0, "warn": 1, "info": 2}
     look.findings.sort(key=lambda f: order[f["level"]])
-    en, ar, why_en, why_ar = ANSWER[step]
-    return {"step": step, "label_en": en, "label_ar": ar, "why_en": why_en, "why_ar": why_ar, "do_en": STEPS[step][0], "do_ar": STEPS[step][1],
+    label, why = ANSWER[step]
+    return {"step": step, "label": label, "why": why, "do": STEPS[step],
             "findings": look.findings, "links": list(look.links.values()), "parts": look.parts, "unread": look.unread, "mail": look.mail}
 
 
@@ -694,8 +699,8 @@ def is_shortcut(data: bytes) -> bool:
 
 
 def raise_to_block(a: dict, where: str, text: str) -> dict:
-    en, ar, why_en, why_ar = ANSWER["block"]
-    return {**a, "step": "block", "label_en": en, "label_ar": ar, "why_en": why_en, "why_ar": why_ar, "do_en": STEPS["block"][0], "do_ar": STEPS["block"][1],
+    label, why = ANSWER["block"]
+    return {**a, "step": "block", "label": label, "why": why, "do": STEPS["block"],
             "findings": [{"level": "high", "where": where, "text": text}] + a["findings"]}
 
 

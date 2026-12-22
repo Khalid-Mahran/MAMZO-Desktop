@@ -37,8 +37,8 @@ def test_a_seen_action_warns_and_the_light_stays():
     b = behavior.build(ST, linux(cron))
     assert [a["what"] for a in b["alarm"]] == ["starts itself again after a restart"]
     e = explain.explain({"detected_type": "elf"}, b, True)
-    assert any(x.startswith("Warning from the recording") for x in e["reasons_en"]) and any("تحذير من التسجيل" in x for x in e["reasons_ar"])
-    assert "Treat it with care" in e["what_to_do_en"] and report.verdict_light(ST)["light"] == "grey"
+    assert any(x.startswith("Warning from the recording") for x in e["reasons"])
+    assert "Treat it with care" in e["what_to_do"] and report.verdict_light(ST)["light"] == "grey"
 
 
 def test_a_quiet_program_and_mere_functions_do_not_warn():
@@ -49,4 +49,4 @@ def test_a_quiet_program_and_mere_functions_do_not_warn():
 
 def test_a_file_without_findings_is_still_explained():
     e = explain.explain({"detected_type": "elf"})
-    assert len(e["reasons_en"]) == len(e["reasons_ar"]) == 1
+    assert len(e["reasons"]) == 1

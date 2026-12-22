@@ -1,4 +1,4 @@
-"""Command line: python -m app.cli scan FILE [--lang en|ar] [--json] [--stix OUT.json]
+"""Command line: python -m app.cli scan FILE [--json] [--stix OUT.json]
 
 Static only: the file is read as bytes, never run. `evidence` reads recordings made elsewhere. Exit code of scan: 0 = green (this does not mean safe), 1 = amber, 2 = red, 3 = no verdict, 64 = bad input.
 """
@@ -23,7 +23,7 @@ class _Parser(argparse.ArgumentParser):
         self.exit(64, f"{self.prog}: {message}\n")
 
 
-def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
+def _scan(path: str, as_json: bool, stix_out: str | None) -> int:
     try:
         with open(path, "rb") as f:
             data = f.read(inspector.MAX_BYTES + 1)
@@ -57,8 +57,8 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
             for u in ans["unread"] if ans else []:
                 print(f" ! NOT checked: {u['where']}: {u['why']}")
             if ans:
-                print(ans["label_" + lang] + ": " + ans["why_" + lang])
-                for d in ans["do_" + lang]:
+                print(ans["label"] + ": " + ans["why"])
+                for d in ans["do"]:
                     print("   ", d)
             print(v["basis"])
             print(v["caution"])
@@ -73,15 +73,15 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
         print(json.dumps(rep, indent=2, ensure_ascii=False))
     else:
         pct = lamp["malware_score_percent"]
-        print(f"{_DOT[lamp['light']]}  " + ex["summary_" + lang] + (f"  [{pct}%]" if pct is not None else ""))
-        for r in ex["reasons_" + lang]:
+        print(f"{_DOT[lamp['light']]}  " + ex["summary"] + (f"  [{pct}%]" if pct is not None else ""))
+        for r in ex["reasons"]:
             print(" -", r)
         for t in st["graph"]["truncated"][:20]:
             print(f" ! NOT checked ({t['reason']}): {t['detail']}")
         if lamp["light"] == "grey":
-            print(report.light_meaning_ar(lamp) if lang == "ar" else lamp["meaning"])
-        print(ex["what_to_do_" + lang])
-        print(ex["caution_" + lang])
+            print(lamp["meaning"])
+        print(ex["what_to_do"])
+        print(ex["caution"])
     if stix_out:
         try:
             with open(stix_out, "w", encoding="utf-8") as f:
@@ -90,6 +90,28 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
             print(f"cannot write {stix_out}: {e.strerror}", file=sys.stderr)
             return 64
     return _EXIT[lamp["light"]]
+
+
+def _link(a) -> int:
+    from app.services import links
+
+    try:
+        res = links.judge(a.url, a.look)
+    except links.LinkError as err:
+        print(err, file=sys.stderr)
+        return 64
+    if a.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print(f"{res['label']}: {res['why']}")
+        print(f"belongs to: {res['belongs_to']}" + ("" if res["asked_site"] else "   (only the address was read; --look asks the site)"))
+        for f in res["findings"]:
+            print(f" - [{f['level']}] {f['text']}")
+        for w in res["way"]:
+            print(f"   {w['status'] or 'no answer'}  {w['url']}")
+        for k, v in res["page"].items():
+            print(f"   {k}: {v}")
+    return {"block": 2, "check": 1, "quiet": 0}[res["step"]]
 
 
 def _selftest(files) -> int:
@@ -156,7 +178,6 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("scan", help="scan one file")
     s.add_argument("file")
-    s.add_argument("--lang", choices=("en", "ar"), default="en")
     s.add_argument("--json", action="store_true", help="print the full report as JSON")
     s.add_argument("--stix", metavar="OUT", help="also write a STIX 2.1 bundle")
     e = sub.add_parser("evidence", help="read recorded evidence (capture, Procmon CSV, process dump, findings text) and compare it with a sample")
@@ -168,14 +189,20 @@ def main(argv=None) -> int:
     e.add_argument("--utc-offset", type=float, help="time zone of the recording machine, for example 2")
     e.add_argument("--marker", default="", help="exact text to look for in the dump")
     e.add_argument("--json", action="store_true")
+    k = sub.add_parser("link", help="check a web address; the site is asked only with --look")
+    k.add_argument("url")
+    k.add_argument("--look", action="store_true", help="ask the site for the page from this computer and follow its redirects")
+    k.add_argument("--json", action="store_true")
     t = sub.add_parser("selftest", help="check MAMZO from end to end with small harmless files; nothing is run")
     t.add_argument("files", nargs="*", help="own files to check as well, for example a clean and a malicious sample; they are only read")
     a = ap.parse_args(argv)
+    if a.cmd == "link":
+        return _link(a)
     if a.cmd == "selftest":
         return _selftest(a.files)
     if a.cmd == "evidence":
         return _evidence(a)
-    return _scan(a.file, a.lang, a.json, a.stix)
+    return _scan(a.file, a.json, a.stix)
 
 
 def entry(argv=None) -> int:

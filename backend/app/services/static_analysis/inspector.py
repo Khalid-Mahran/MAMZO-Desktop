@@ -391,9 +391,9 @@ def _with_answer(verdict: dict, answer: dict, scored: bool) -> dict:
     """The light stays what the model says about a program. Without one, the words come from what was found in the document."""
     if scored:
         return verdict
-    first = next((f["text"] for f in answer["findings"] if f["level"] != "info"), None) or next((u["where"] + ": " + u["why"] for u in answer["unread"]), answer["why_en"])
-    return {**verdict, "light": "grey" if answer["step"] != "quiet" or verdict["light"] != "green" else "green", "label": answer["label_en"], "percent": None, "basis": first,
-            "caution": "This answer comes from what stands in the file, not from the model, and it has no percentage. " + answer["why_en"]}
+    first = next((f["text"] for f in answer["findings"] if f["level"] != "info"), None) or next((u["where"] + ": " + u["why"] for u in answer["unread"]), answer["why"])
+    return {**verdict, "light": "grey" if answer["step"] != "quiet" or verdict["light"] != "green" else "green", "label": answer["label"], "percent": None, "basis": first,
+            "caution": "This answer comes from what stands in the file, not from the model, and it has no percentage. " + answer["why"]}
 
 
 def inspect(name: str, data) -> dict:

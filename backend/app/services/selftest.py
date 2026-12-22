@@ -113,8 +113,8 @@ def check(name: str, data: bytes) -> tuple[dict, list]:
         bad.append(f"the Word report cannot be opened ({type(e).__name__})")
     json.loads(json.dumps({"report": rep, "analysis": st}))
     ex = rep["sections"]["10_plain_explanation"]
-    if not ex["reasons_en"] or len(ex["reasons_en"]) != len(ex["reasons_ar"]):
-        bad.append("the explanation is not the same length in English and Arabic")
+    if not ex["reasons"] or not ex["what_to_do"]:
+        bad.append("the explanation is empty")
     return st, bad + stix_faults(json.loads(json.dumps(stix_export.build(st))))
 
 
