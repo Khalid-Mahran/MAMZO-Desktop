@@ -39,7 +39,7 @@ def test_a_very_long_number_in_a_recording_is_no_crash():
 def test_text_that_looks_like_our_marker_costs_nothing():
     deadline.start(60)
     s = "redacted:" * 14000
-    assert len(_quick(3, strings_iocs._hashed, s)) == len(s)
+    assert _quick(3, strings_iocs._hashed, s) == []
 
 
 def test_the_loop_check_uses_one_map():
