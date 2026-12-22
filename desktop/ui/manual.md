@@ -60,7 +60,7 @@ The DLLs and functions the file imports, plus a watch-list of suspicious APIs gr
 ### Strings and IOCs
 **Save all indicators (CSV)** writes every address, hash, name and path, with where it was found and whether it is written in the file.
 
-URLs, IP addresses, emails, registry keys, file paths and other indicators found inside the file, then all ASCII and UTF-16 strings. Addresses that are never real hosts (0.0.0.0, netmasks) are left out. Extra lists appear when found: chat webhook endpoints (the secret part is always redacted and replaced by a short hash tag), gateway-style URLs, browser data paths and family markers (for example a ransom note text). A string is an indicator, not proof that the program uses it.
+URLs, host names, IP addresses, emails, registry keys, file paths and other indicators found inside the file, then all ASCII and UTF-16 strings. Addresses that are never real hosts (0.0.0.0, netmasks) are left out. Extra lists appear when found: chat webhook endpoints (the secret part is always redacted and replaced by a short hash tag), gateway-style URLs, browser data paths and family markers (for example a ransom note text). A string is an indicator, not proof that the program uses it.
 
 ### Graph
 A map of how files, URLs and IPs in an archive relate. Blue line: found inside. Green: loaded by. Dashed violet: a URL or IP string found in the file (not proof that it ever connects). Click a node for its details. A single .exe gives one node; the graph gets interesting for ZIP files and for files with many URLs. A thick ring means a VirusTotal or Hybrid Analysis result for a file you checked (red flagged, orange suspicious, green nothing flagged).
@@ -102,7 +102,7 @@ This tab answers "what does it do", and it is the only place in MAMZO that can s
 - A Windows program is run by an emulator (Speakeasy): a simulated processor and a simulated Windows. .NET programs are not supported by it.
 - A Linux program (x86-64) really runs, and strace records its system calls. MAMZO also looks in its memory for addresses.
 
-Both happen in a Docker container that has no network, no folder of your computer, a read-only disk, no privileges, 1 GB of memory and one processor. It is deleted after the run. A container shares the kernel of the machine it is on. Docker Desktop on macOS and Windows puts it in its own virtual machine. On a Linux computer it does not, so MAMZO asks you to confirm that the computer is an isolated VM with a snapshot.
+Both happen in a Docker container that has no network, no folder of your computer, a read-only disk with small memory disks for work, no privileges, 1 GB of memory and one processor. It is deleted after the run. A container shares the kernel of the machine it is on. Docker Desktop on macOS and Windows puts it in its own virtual machine. On a Linux computer it does not, so MAMZO asks you to confirm that the computer is an isolated VM with a snapshot.
 
 **Read the result.**
 
