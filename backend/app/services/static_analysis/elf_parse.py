@@ -206,7 +206,7 @@ def describe(data) -> dict:
             ent = None
         else:
             ent = entropy(s["offset"], s["size"])
-        secs.append({"name": s["name"], "address": hex(s["va"]), "size": s["size"], "entropy": ent, "executable": bool(s["flags"] & 4), "writable": bool(s["flags"] & 1)})
+        secs.append({"name": s["name"], "address": hex(s["va"]), "size": s["size"], "offset": s["offset"], "in_file": s["type"] not in (0, 8), "entropy": ent, "executable": bool(s["flags"] & 4), "writable": bool(s["flags"] & 1)})
     segs = [{"address": hex(s["va"]), "file_size": s["file_size"], "memory_size": s["mem_size"], "rights": ("r" if s["flags"] & 4 else "-") + ("w" if s["flags"] & 2 else "-") + ("x" if s["flags"] & 1 else "-"),
              "entropy": entropy(s["offset"], s["file_size"]) if s["file_size"] else None} for s in elf["segments"] if s["type"] == 1]
     interp = next((s for s in elf["segments"] if s["type"] == 3), None)

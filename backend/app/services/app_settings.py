@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-_DEFAULTS = {"history_enabled": True}
+_DEFAULTS = {"history_enabled": True, "light_theme": False}
 
 
 def _path() -> Path | None:

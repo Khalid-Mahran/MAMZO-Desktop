@@ -21,9 +21,9 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 
 ## How to use
 
-1. Open MAMZO. Drag a Windows program (`.exe`, `.dll`), a Linux program or a `.zip` onto the drop zone, or press **Choose file**.
+1. Open MAMZO. Drag a Windows program (`.exe`, `.dll`), a Linux program or a `.zip` anywhere into the window, or press **Open files** (Ctrl+O, Cmd+O on a Mac).
 2. The file is copied to a private quarantine folder and analyzed. It opens in its own tab (one tab per file).
-3. Click through the tabs: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **VirusTotal**, **Hybrid Analysis**, **Behavior**, **Evidence**, **Report**.
+3. The list on the left holds the parts of the result: **Overview**, **Structure**, **Imports**, **Strings & IOCs**, **Graph**, **Disassembly**, **Similar**, **ATT&CK**, **YARA**, **VirusTotal**, **Hybrid Analysis**, **Behavior**, **Evidence**, **Report**.
 4. Use **Save…** on the YARA and Report tabs to export a rule, a Markdown report or the full JSON.
 5. **History** lists past analyses, opens them again and deletes them; **Delete history** removes all of them with their samples.
 
@@ -32,10 +32,12 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 ## What it does
 
 - **Experiment report:** after analyzing several files at once, "Experiment report (.docx)" writes one Word file for the whole set (table of samples, per-sample ATT&CK and IOC counts, limitations) for a lab write-up.
+- **File map:** a strip above every page shows the file from its first byte to its last: each section as wide as its share of the file and as strong in colour as its entropy, code striped, attached data at the end.
+- **Filter this page** searches the tables and lists you see. The button at the top right switches between dark and light colours.
 - **Overview:** hashes, file type, size, entropy of the whole file, packing indicators (UPX and PyInstaller markers, section names of ASPack, MPRESS, VMProtect, Themida, PECompact, Petite, NsPack and Enigma; the PyInstaller scripts and library archive are read in memory with size limits: nothing is written to disk, imported or run).
 - **Structure and Imports:** PE headers and sections, overlay, resources with entropy, the digital signature: who signed it and whether it fits this exact file (checked offline; the signer is **not** checked against a trust store), imported DLLs and functions, a watch-list of suspicious APIs.
 - **Strings and IOCs:** URLs, host names, IP addresses and other indicators. Values that are never real hosts (0.0.0.0, netmasks, 1.0.0.0) are left out.
-- **ZIP files:** opens nested archives and analyzes each member. For a password-protected ZIP (most malware archives, often `infected`) type the password in the box under the drop zone; it is used in memory only and never saved. Only the classic ZIP encryption is supported, not AES.
+- **ZIP files:** opens nested archives and analyzes each member. For a password-protected ZIP (most malware archives, often `infected`) type the password on the **Start** page; it is used in memory only and never saved. Only the classic ZIP encryption is supported, not AES.
 - **Graph:** interactive map of how the files, URLs and indicators in an archive relate to each other. Click a node for its details.
 - **Disassembly:** x86/x64 listing from the entry point.
 - **ATT&CK and YARA:** technique hints from the evidence and a draft YARA rule you can save.
@@ -49,12 +51,12 @@ The apps are not code-signed, so macOS and Windows show a warning the first time
 - **Verdict light:** a red, amber or green light with a percentage, at the top of the Overview and at the bottom of every report (Word, Markdown, JSON). Red from 90%, amber from 50%, green below 50%, grey when there is no model score. The percentage is the model score, not a probability; green means no strong sign, not safe.
 - **In plain words:** every report explains the verdict in simple English and Arabic, built only from what the analysis found ("it can inject code", never "it injected code"), with what to do next.
 - **Command line and STIX:** `python -m app.cli scan FILE [--lang ar] [--json] [--stix OUT.json]` prints the light and the reasons, and exits with 0 (green: the model saw no strong sign, or a picture, sound, video or plain text file with no program in it; this does not mean safe), 1 (amber), 2 (red), 3 (no verdict, also for documents, scripts and archives, which are not checked) or 64 (the file could not be read, or a wrong command), so scripts can use it. `--stix` writes a STIX 2.1 bundle of the hashes, the indicators found as text and the ATT&CK hints for threat-intelligence tools (also `GET /api/analysis/{id}/stix`).
-- **History and Similar:** every analysis and its sample stay on your computer until you delete them (**Delete** or **Delete history**). New files are compared with them; **Compare with earlier files** switches only that comparison off.
+- **History and Similar:** every analysis and its sample stay on your computer until you delete them (**Delete** or **Delete history**). New files are compared with them; **Compare new files with earlier ones** on the History page switches only that comparison off.
 - Files up to 5 GB.
 
 ## Optional online lookups (off until you add a key)
 
-MAMZO uses the network only when you press **Prepare the sandbox** (one download) or add a lookup key; otherwise the header shows **Local only**. While a key is switched on, MAMZO also opens an empty connection to that service now and then, to show whether it can be reached. On Linux the window is drawn by an installed Chrome, Chromium, Edge or Brave; MAMZO starts it with a temporary profile and without internet access. Without one of them MAMZO opens a tab in your own browser, and what that browser sends is up to its settings. In **Services** you can add your own
+MAMZO uses the network only when you press **Prepare the sandbox** (one download) or add a lookup key; otherwise the line at the bottom shows **Local only**. While a key is switched on, MAMZO also opens an empty connection to that service now and then, to show whether it can be reached. On Linux the window is drawn by an installed Chrome, Chromium, Edge or Brave; MAMZO starts it with a temporary profile and without internet access. Without one of them MAMZO opens a tab in your own browser, and what that browser sends is up to its settings. In **Services** you can add your own
 free API key for **VirusTotal** and/or **Hybrid Analysis**. Then each analysis gets a **Check** button that looks up the
 file's SHA-256 hash and shows what those services already know. Only the hash is sent, when you press **Check**, never the file, and the keys stay in
 your own data folder. Results come from those services and are shown as theirs; MAMZO adds no score of its own.

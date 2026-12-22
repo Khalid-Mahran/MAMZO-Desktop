@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>MAMZO</title>
@@ -8,45 +8,61 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <img src="logo.png" alt="" class="logo">
-  <h1 class="brand"><b>MAMZO</b><span>Multi-Artifact Malware Zone Observer</span></h1>
-  <div class="safe">Files are only read. A sample runs only when you start the sandbox.</div>
-  <div id="net" class="net" title="Only used for the optional VirusTotal lookup"><span class="dot"></span><span id="netlabel">checking…</span></div>
+<header id="top">
+  <h1 class="brand" title="Multi-Artifact Malware Zone Observer"><img src="logo.png" alt="" class="logo"><b>MAMZO</b></h1>
+  <nav id="sessions" aria-label="Open files"></nav>
+  <button id="openbtn" type="button" title="Open files (Ctrl+O, or Cmd+O on a Mac)">Open files</button>
+  <button id="themebtn" type="button" class="plain" aria-label="Switch between light and dark"></button>
 </header>
-<main>
-  <section id="drop" class="drop" aria-label="Files to analyze">
-    <div class="drop-title">Drop one or more files to analyze</div>
-    <div class="drop-sub">Windows program (.exe, .dll), Linux program (ELF) or ZIP, up to 5 GB. Each file opens in its own tab; several files give a results table. Nested ZIPs are opened in memory only (members over 50 MB are skipped).</div>
-    <button id="pick" type="button">Choose files</button>
-    <button id="inspectbtn" type="button" class="ghost" title="Any file: picture, PDF, document, archive. Looks for a program hidden inside it.">Inspect any file</button>
-    <input id="file" type="file" multiple hidden>
-    <input id="inspectfile" type="file" hidden>
-    <div class="zpw"><label for="zippw">Password for an encrypted ZIP (optional)</label> <input id="zippw" class="secret" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. infected"></div>
-  </section>
-  <div class="bar">
-    <nav id="sessions" aria-label="Open files"></nav>
-    <button id="hist" type="button" class="ghost">History</button>
-    <label class="sw"><input id="mem" type="checkbox" checked> Compare with earlier files</label>
-    <button id="forget" type="button" class="ghost" title="Removes every analysis with its sample from this computer">Delete history</button>
-    <button id="svc" type="button" class="ghost">Services</button>
-    <button id="modelbtn" type="button" class="ghost">Model</button>
-    <button id="aibtn" type="button" class="ghost">AI (MCP)</button>
-    <button id="manualbtn" type="button" class="ghost">User manual</button>
-  </div>
-  <section id="services" hidden></section>
-  <section id="model" class="manual" hidden></section>
-  <section id="ai" class="manual" hidden></section>
-  <section id="manual" class="manual" hidden></section>
-  <section id="history" hidden></section>
-  <section id="batch" hidden></section>
-  <section id="inspectview" class="manual" hidden></section>
+<aside id="side">
+  <nav id="tabs" aria-label="Parts of the result"></nav>
+  <nav id="places" aria-label="Program">
+    <button id="startbtn" type="button">Start</button>
+    <button id="batchbtn" type="button" hidden>Batch results</button>
+    <button id="hist" type="button">History</button>
+    <button id="svc" type="button">Services</button>
+    <button id="modelbtn" type="button">Model</button>
+    <button id="aibtn" type="button">AI (MCP)</button>
+    <button id="manualbtn" type="button">User manual</button>
+  </nav>
+</aside>
+<main id="main" tabindex="-1">
   <div id="status" class="status" role="status" aria-live="polite" hidden></div>
-  <section id="result" hidden>
-    <nav id="tabs" aria-label="Parts of the result"></nav>
+  <section id="start" class="page">
+    <div id="drop" class="drop" aria-label="Files to analyze">
+      <h2>Analyze a file</h2>
+      <p>Drop files anywhere in this window. MAMZO reads Windows programs (.exe, .dll), Linux programs (ELF) and ZIP archives, up to 5 GB.</p>
+      <div class="row"><button id="pick" type="button">Choose files</button>
+      <button id="inspectbtn" type="button" class="ghost" title="Any file: picture, PDF, document, archive. Looks for a program hidden inside it.">Inspect any file</button></div>
+      <p class="note">Several files give a results table. ZIPs inside a ZIP are opened in memory only, and members over 50 MB are skipped.</p>
+      <div class="zpw"><label for="zippw">Password for an encrypted ZIP (optional)</label><input id="zippw" class="secret" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. infected"></div>
+      <input id="file" type="file" multiple hidden>
+      <input id="inspectfile" type="file" hidden>
+    </div>
+    <div class="recent"><h2>Recent files</h2><div id="recentlist"></div></div>
+  </section>
+  <section id="history" class="page" hidden>
+    <div class="pagehead"><h2>History</h2>
+      <label class="sw"><input id="mem" type="checkbox" checked> Compare new files with earlier ones</label>
+      <button id="forget" type="button" class="ghost" title="Removes every analysis with its sample from this computer">Delete history</button></div>
+    <div id="historylist"></div>
+  </section>
+  <section id="services" class="page" hidden></section>
+  <section id="model" class="page manual" hidden></section>
+  <section id="ai" class="page manual" hidden></section>
+  <section id="manual" class="page manual" hidden></section>
+  <section id="batch" class="page" hidden></section>
+  <section id="inspectview" class="page manual" hidden></section>
+  <section id="result" class="page" hidden>
+    <div id="filehead"></div>
     <div id="panel"></div>
   </section>
 </main>
+<footer id="foot">
+  <span>Files are only read. A sample runs only when you start the sandbox.</span>
+  <span id="net" class="net" title="Only used for the optional online lookups"><span class="dot"></span><span id="netlabel">checking…</span></span>
+</footer>
+<div id="dropover" aria-hidden="true">Drop to analyze</div>
 <script src="app.js"></script>
 </body>
 </html>

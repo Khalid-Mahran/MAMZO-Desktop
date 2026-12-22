@@ -139,6 +139,7 @@ def describe_structure(pe: pefile.PE) -> dict:
                 "virtual_address": hex(s.VirtualAddress),
                 "virtual_size": int(s.Misc_VirtualSize),
                 "raw_size": int(s.SizeOfRawData),
+                "raw_offset": int(s.PointerToRawData) & ~0x1FF,  # the Windows loader rounds it down
                 "entropy": ent,
                 "characteristics": hex(s.Characteristics),
                 "executable": bool(s.Characteristics & SCN_EXEC),

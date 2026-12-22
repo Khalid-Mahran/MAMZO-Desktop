@@ -31,6 +31,7 @@ def notices() -> Path:
 
     out = ["MAMZO is under the MIT licence (see LICENSE). It is built with the software below; each part keeps its own licence.",
            f"Python {platform.python_version()}: Python Software Foundation License, https://docs.python.org/3/license.html",
+           "IBM Plex fonts of the window: SIL Open Font License 1.1, see desktop/ui/fonts/LICENSE.txt",
            "EMBER2024 model (when it is in this build): https://github.com/FutureComputing4AI/EMBER2024, see the licence there.", ""]
     for d in sorted(metadata.distributions(), key=lambda d: (d.metadata["Name"] or "").lower()):
         m = d.metadata

@@ -32,15 +32,19 @@ python desktop/launcher.py
 
 ## 2. Analyze a file
 
-1. Drag a Windows program (.exe, .dll), a Linux program or a .zip onto the drop zone, or press Choose files. You can pick many files at once.
-2. MAMZO copies the file to a private quarantine folder and analyzes it. Each file opens in its own tab; the x closes the tab.
-3. Click the tabs under it, from Overview to Report.
+1. Drag a Windows program (.exe, .dll), a Linux program or a .zip anywhere into the window, or press Open files (Ctrl+O, Cmd+O on a Mac). You can pick many files at once.
+2. MAMZO copies the file to a private quarantine folder and analyzes it. Each file opens in its own tab at the top; the x closes the tab.
+3. Choose a part of the result in the list on the left, from Overview to Report.
+
+The strip under the file name is the **file map**: the file from its first byte to its last. Each section is as wide as its share of the file and as strong in colour as its entropy (compressed or encrypted parts are the strongest); striped parts hold code; data attached behind the program stands at the end. Rest the pointer on a part for its name, size and entropy. ZIP files have no map.
+
+**Filter this page** keeps only the rows that hold your text. A list that is cut is searched only in the part shown. The button at the top right switches between dark and light colours, and MAMZO keeps your choice.
 
 Files up to 5 GB are accepted. An analysis stops after 2 minutes. For several files you also get a results table that you can save as CSV.
 
 ### Encrypted ZIP files
 
-Type the password in the box under the drop zone first (malware ZIPs often use infected), then drop the ZIP. The password is used in memory only and is never saved. Only the classic ZIP encryption works; AES-encrypted ZIPs are reported as not supported. Nested ZIPs are opened in memory too (members over 50 MB are skipped).
+Type the password on the Start page first (malware ZIPs often use infected), then drop the ZIP. The password is used in memory only and is never saved. Only the classic ZIP encryption works; AES-encrypted ZIPs are reported as not supported. Nested ZIPs are opened in memory too (members over 50 MB are skipped).
 
 ## 3. Reading the tabs
 
@@ -167,7 +171,7 @@ MAMZO uses the network in two cases only: when you press Prepare the sandbox (on
 3. Press Create API key and copy the key. It is shown only once, so copy it right away.
 
 ### Put the key in MAMZO
-1. Press Services (top right of the work area).
+1. Press Services in the list on the left.
 2. Choose VirusTotal or Hybrid Analysis, paste the key, press Save.
 3. Tick the service to use it. Open its tab and press Check.
 

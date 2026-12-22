@@ -110,3 +110,29 @@ def test_a_box_of_an_earlier_program_is_waited_for(monkeypatch):
         sandbox.run("trace", "a", b"x", 5)
     assert sandbox._one.acquire(blocking=False)
     sandbox._one.release()
+
+
+def test_the_window_gets_the_place_of_every_section():
+    from app.services.static_analysis import elf_parse, pe_parse
+    from test_dynamic import tiny_elf
+    from test_signature_packers import tiny_pe
+
+    raw = tiny_pe()
+    s = pe_parse.describe_structure(pe_parse.load(raw))["sections"]
+    assert all(x["raw_offset"] % 512 == 0 and x["raw_offset"] + x["raw_size"] <= len(raw) for x in s)
+    assert all({"offset", "in_file"} <= set(x) for x in elf_parse.describe(tiny_elf())["sections"])
+
+
+def test_the_window_asks_no_other_computer_and_keeps_its_colours(tmp_path, monkeypatch):
+    import re
+    from pathlib import Path
+
+    from app.services import app_settings
+
+    ui = Path(__file__).resolve().parents[2] / "desktop" / "ui"
+    page, css, js = ((ui / n).read_text(encoding="utf-8") for n in ("index.html", "style.css", "app.js"))
+    assert "http" not in page and "http" not in css and "innerHTML =" not in js
+    assert all((ui / f).is_file() for f in re.findall(r"url\(([^)]+)\)", css)) and (ui / "fonts" / "LICENSE.txt").is_file()
+    assert set(re.findall(r'\$\("([\w-]+)"\)', js)) <= set(re.findall(r'id="([\w-]+)"', page))
+    monkeypatch.setenv("MAMZO_SETTINGS", str(tmp_path / "s.json"))
+    assert app_settings.save({"light_theme": True}) == {"history_enabled": True, "light_theme": True} == app_settings.load()

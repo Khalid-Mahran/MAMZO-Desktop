@@ -27,6 +27,7 @@ class Section(BaseModel):
     virtual_address: str
     virtual_size: int
     raw_size: int
+    raw_offset: Optional[int] = None
     entropy: float
     characteristics: str
     executable: bool

@@ -61,6 +61,21 @@ async function detail(res) {
   try { return (await json(res)).detail || res.statusText; } catch { return res.statusText; }
 }
 
+// One page is shown at a time: the open file, or a page of the program.
+const PLACES = { start: "startbtn", batch: "batchbtn", history: "hist", services: "svc", model: "modelbtn", ai: "aibtn", manual: "manualbtn", inspectview: null, result: null };
+let PAGE = "start";
+function openPage(id) {
+  PAGE = id;
+  for (const [k, b] of Object.entries(PLACES)) {
+    $(k).hidden = k !== id;
+    if (b) { $(b).className = k === id ? "on" : ""; $(b).setAttribute("aria-current", k === id ? "page" : "false"); }
+  }
+  $("main").scrollTop = 0;
+  drawSessions();
+  drawTabs();
+  if (id === "start") drawRecent();
+}
+
 const SESSIONS = [];
 let CUR = -1, SIM = null, COMPARE = null, VT = null, HA = null;
 
@@ -73,9 +88,8 @@ function show(i) {
   CUR = i;
   const t = SESSIONS[i];
   ({ DATA, REPORT_MD, ACTIVE, DISASM, DIS_MEMBER, SIM, COMPARE, VT, HA } = t);
-  $("result").hidden = false;
-  drawSessions();
   render();
+  openPage("result");
 }
 
 function closeSession(i) {
@@ -86,15 +100,17 @@ function closeSession(i) {
     return drawSessions();
   }
   SESSIONS.splice(i, 1);
-  if (!SESSIONS.length) { CUR = -1; $("result").hidden = true; drawSessions(); return; }
   CUR = -1;
+  if (!SESSIONS.length) return openPage(PAGE === "result" ? "start" : PAGE);
+  const page = PAGE;
   show(Math.min(i, SESSIONS.length - 1));
+  if (page !== "result") openPage(page);
 }
 
 function drawSessions() {
   const bar = $("sessions");
-  bar.replaceChildren(...SESSIONS.map((t, i) => h("span", { class: "sess" + (i === CUR ? " on" : "") },
-    h("button", { onclick: () => show(i), title: `${t.full || t.name}\nSHA-256 ${t.DATA.triage.hashes.sha256}`, "aria-pressed": i === CUR ? "true" : "false" }, t.name),
+  bar.replaceChildren(...SESSIONS.map((t, i) => h("span", { class: "sess" + (i === CUR && PAGE === "result" ? " on" : "") },
+    h("button", { onclick: () => show(i), title: `${t.full || t.name}\nSHA-256 ${t.DATA.triage.hashes.sha256}`, "aria-pressed": i === CUR && PAGE === "result" ? "true" : "false" }, t.name),
     h("button", { class: "x", "aria-label": `Close ${t.name}`, onclick: () => closeSession(i) }, "×"))));
 }
 
@@ -156,7 +172,7 @@ async function openAnalysis(id, name, opts) {
   SESSIONS.push({ name: mid(name || data.filename, 32), full: line(name || data.filename), id, DATA: data, REPORT_MD: md, ACTIVE: "Overview", DISASM: Object.create(null), DIS_MEMBER: null, SIM: null, COMPARE: null, VT: null, HA: null });
   status("");
   if (!noShow && CUR === at && ACTIVE === tab) show(SESSIONS.length - 1);
-  else { drawSessions(); if (!noShow) status(`${name || data.filename} is ready. Its tab is at the top.`, false, 8); }  // the user went somewhere else meanwhile
+  else { drawSessions(); if (!noShow) status(`${name || data.filename} is ready. Its tab is at the top of the window.`, false, 8); }  // the user went somewhere else meanwhile
   return SESSIONS.length - 1;
 }
 
@@ -215,8 +231,7 @@ async function analyzeMany(fileList) {
   BATCH = null;
   status(files.over ? `Only the first ${BATCH_MAX} files were analyzed.` : "");
   drawBatch(rows);
-  const first = rows.find((r) => rowIdx(r) >= 0);
-  if (first && CUR < 0) show(rowIdx(first));
+  openPage("batch");
 }
 
 const SIG_TEXT = {
@@ -249,20 +264,104 @@ function drawBatch(rows) {
   const data = rows.map(batchRow);
   const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", "Model verdict", ""];
   const csv = [head.slice(0, 9).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
-  const view = data.map((r, i) => r.map((c, j) => (j === 9 ? (rows[i].sid != null ? h("div", {}, c ? h("div", { class: "status err" }, c) : "", h("button", { class: "ghost", onclick: async () => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); toResult(); } }, "Open")) : c) : c)));
-  box.hidden = false;
+  const open = async (i) => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); };
+  const view = data.map((r, i) => r.map((c, j) => (j === 0 && rows[i].sid != null ? h("button", { class: "link", title: `Open ${c}`, onclick: () => open(i) }, c) : j === 9 ? (rows[i].sid != null ? h("div", {}, c ? h("div", { class: "status err" }, c) : "", h("button", { class: "ghost", onclick: () => open(i) }, "Open")) : c) : c)));
+  $("batchbtn").hidden = false;
   box.replaceChildren(h("h2", {}, `Batch results (${rows.length} files)`),
     h("div", { class: "row" }, saver("mamzo_batch.csv", "\ufeff" + csv),
       ...(rows.some((r) => r.sid != null) ? [h("button", { class: "ghost", onclick: () => saveDocx("/api/reports/experiment?ids=" + rows.filter((r) => r.sid != null).map((r) => r.sid).slice(0, 100).join(","),
-        "mamzo_experiment.docx", "Building the experiment report…") }, "Experiment report (.docx)")] : []),
-      h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Hide")),
+        "mamzo_experiment.docx", "Building the experiment report…") }, "Experiment report (.docx)")] : [])),
     table(head, view),
     h("div", { class: "note" }, "Strong and weak hits are rule matches on indicators, not a verdict. Open a row to see the evidence."));
 }
 
-const toResult = () => $("result").scrollIntoView({ block: "start" });
+const GROUPS = [["File", ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph"]], ["Code", ["Disassembly", "Similar"]], ["Findings", ["ATT&CK", "YARA", "Behavior", "Evidence"]], ["Online lookup", ["VirusTotal", "Hybrid Analysis"]], ["", ["Report"]]];
+const ICON = {
+  Overview: "M2.5 2.5h11v11h-11zM2.5 6h11M6.5 6v7.5", Structure: "M3 2.5h10v3H3zM3 7h10v2.5H3zM3 11h10v2.5H3z", Imports: "M8 2v8M5 7l3 3 3-3M2.5 11v2.5h11V11", "Strings & IOCs": "M3 4h10M8 4v9M6 13h4",
+  Graph: "M4.5 8a1.8 1.8 0 1 1-3.6 0a1.8 1.8 0 0 1 3.6 0M14.6 3.6a1.8 1.8 0 1 1-3.6 0a1.8 1.8 0 0 1 3.6 0M14.6 12.4a1.8 1.8 0 1 1-3.6 0a1.8 1.8 0 0 1 3.6 0M4.3 7.2l6.8-3M4.3 8.8l6.8 3",
+  Disassembly: "M5 4L1.5 8L5 12M11 4l3.5 4L11 12M9 3L7 13", Similar: "M2.5 2.5h7v7h-7zM6.5 9.5v4h7v-7h-4", "ATT&CK": "M8 1.5v13M1.5 8h13M12.5 8a4.5 4.5 0 1 1-9 0a4.5 4.5 0 0 1 9 0", YARA: "M2 4h7M2 8h4M2 12h5M12.5 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0M11.8 10.8L14 13",
+  Behavior: "M1.5 8h3l2-5l3 10l2-5h3", Evidence: "M3 5V2.5h4L8.500 5H13v8.500H3zM5.500 9h5", VirusTotal: "M8 1.500l5.500 2v4c0 3.500-2.300 5.700-5.500 7c-3.200-1.300-5.500-3.500-5.500-7v-4z", "Hybrid Analysis": "M6 2h4M7 2v4.500L3 13.500h10L9 6.500V2M5 10h6", Report: "M4 1.500h5.500L12.500 4.500v10H4zM6 7h4.500M6 9.500h4.500M6 12h3",
+  startbtn: "M2.500 7.500L8 2.500l5.500 5v6h-11zM6.500 13.500v-4h3v4", batchbtn: "M2 3h12v10H2zM2 6.300h12M2 9.600h12M6 3v10", hist: "M14 8a6 6 0 1 1-12 0a6 6 0 0 1 12 0M8 4.500V8l2.500 1.500", svc: "M2 5h12M2 11h12M6.500 5a1.500 1.500 0 1 1-3 0a1.500 1.500 0 0 1 3 0M12.500 11a1.500 1.500 0 1 1-3 0a1.500 1.500 0 0 1 3 0",
+  modelbtn: "M3 13V9M6.300 13V5M9.700 13V7M13 13V3", aibtn: "M2 3h12v8H8l-3.500 3v-3H2z", manualbtn: "M8 4c-1.500-1.300-3.500-1.500-6-1.500v10c2.500 0 4.500.2 6 1.500c1.500-1.300 3.500-1.500 6-1.500v-10c-2.500 0-4.500.2-6 1.500zM8 4v10",
+  light: "M11 8a3 3 0 1 1-6 0a3 3 0 0 1 6 0M8 1.500v1.500M8 13v1.500M1.500 8H3M13 8h1.500M3.400 3.400l1 1M11.600 11.600l1 1M3.400 12.600l1-1M11.600 4.400l1-1", dark: "M13.500 9.500A6 6 0 0 1 6.500 2.500a6 6 0 1 0 7 7z",
+};
+const icon = (k) => { const s = svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }); s.append(svg("path", { d: ICON[k] })); return s; };
+for (const b of Object.values(PLACES)) if (b) $(b).prepend(icon(b));
 
-const TABS = ["Overview", "Structure", "Imports", "Strings & IOCs", "Graph", "Disassembly", "Similar", "ATT&CK", "YARA", "VirusTotal", "Hybrid Analysis", "Behavior", "Evidence", "Report"];
+function drawTabs() {
+  $("tabs").replaceChildren(...(CUR < 0 ? [] : GROUPS.flatMap(([name, tabs]) => [h("div", { class: "grp" }, name), ...tabs.map((t) => {
+    const on = t === ACTIVE && PAGE === "result";
+    return h("button", { class: on ? "on" : "", "data-f": "tab:" + t, "aria-current": on ? "page" : "false", onclick: () => { ACTIVE = t; FILTER = ""; render(); openPage("result"); const b = $("tabs").querySelector(".on"); if (b) b.focus({ preventScroll: true }); } }, icon(t), t);
+  })])));
+}
+
+// The head of the open file: name, light, and the file from its first byte to its last. A part is as wide as its share of the file
+// and as strong in colour as its entropy.
+let FILTER = "";
+function fileParts() {
+  const size = DATA.triage.size_bytes, s = DATA.structure, e = DATA.elf;
+  let at = 0;
+  const parts = [], add = (name, from, n, ent, run, what) => {
+    from = Math.max(from, at); n = Math.min(n, size - from);
+    if (!(n > 0)) return;
+    if (from > at) parts.push({ name: "", size: from - at, ent: null, what: "Not part of any section" });
+    parts.push({ name, size: n, ent, run, what: what || `Section ${name}` });
+    at = from + n;
+  };
+  if (s && s.sections) for (const x of [...s.sections].filter((x) => x.raw_size && Number.isFinite(x.raw_offset)).sort((a, b) => a.raw_offset - b.raw_offset)) add(x.name, x.raw_offset, x.raw_size, x.entropy, x.executable);
+  else if (e && e.sections) for (const x of [...e.sections].filter((x) => x.size && x.in_file && Number.isFinite(x.offset)).sort((a, b) => a.offset - b.offset)) add(x.name, x.offset, x.size, x.entropy, x.executable);
+  if (!parts.length || parts.length > 90) return [];
+  const ov = (s && s.overlay) || (e && e.overlay);
+  if (ov && ov.present && Number.isFinite(Number(ov.offset))) add("attached data", Number(ov.offset), ov.size, null, false, "Data attached behind the program");
+  if (at < size) parts.push({ name: "", size: size - at, ent: null, what: "Not part of any section" });
+  return parts;
+}
+function drawHead() {
+  const t = DATA.triage, ml = DATA.ml, p = ml && ml.available ? ml.malicious_probability : null, light = p === null ? "grey" : p >= 0.9 ? "red" : p >= 0.5 ? "amber" : "green";
+  const pct = DATA.risk.model_score_100, parts = fileParts(), full = SESSIONS[CUR].full;
+  const find = h("input", { type: "text", "data-f": "filter", placeholder: "Filter this page", "aria-label": "Filter the rows of this page", value: FILTER });
+  find.addEventListener("input", () => { FILTER = find.value; filterPage(); });
+  $("filehead").replaceChildren(h("div", { class: "who" }, h("h2", { title: full }, full), h("span", { class: "facts" }, `${t.file_type.format}, ${fmtBytes(t.size_bytes)}`),
+    h("span", { class: "light" }, h("span", { class: "bulb " + light }), light === "green" ? "No strong sign, not proof of safety" : LAMP_TEXT[light], pct == null ? null : h("span", { class: "facts" }, `${pct}%`)), find),
+  ...(parts.length ? [h("div", { class: "map", role: "img", "aria-label": "The parts of the file in order: " + parts.filter((x) => x.name).map((x) => `${x.name} ${fmtBytes(x.size)}`).join(", ") },
+    parts.map((x) => { const d = h("div", { class: x.run ? "x" : "", style: `flex:${x.size} 1 0`, title: `${x.what}\n${fmtBytes(x.size)}${x.ent == null ? "" : `, entropy ${x.ent} of 8`}${x.run ? "\nHolds code" : ""}` });
+      if (x.ent != null) d.append(h("i", { style: `opacity:${(0.06 + 0.84 * Math.pow(Math.min(8, x.ent) / 8, 2.2)).toFixed(2)}` }));
+      if (x.name && (x.size / t.size_bytes) * ($("main").clientWidth - 48) > x.name.length * 7.2 + 18) d.append(h("span", {}, h("b", {}, x.name)));
+      return d; })),
+  h("div", { class: "mapkey" }, h("span", {}, "First byte to last byte"), h("span", {}, "Entropy 0", h("i", {}), "8 (packed or encrypted)"), h("span", {}, "Striped parts hold code"))] : [h("div", { class: "mapkey" })]));
+}
+let RESIZED = 0;
+window.addEventListener("resize", () => { clearTimeout(RESIZED); RESIZED = setTimeout(() => { if (CUR >= 0 && document.activeElement !== document.querySelector("#filehead input")) drawHead(); }, 150); });
+function filterPage() {
+  const q = FILTER.trim().toLowerCase();
+  let hit = 0;
+  for (const tr of $("panel").querySelectorAll("tr")) {
+    if (tr.querySelector(":scope > th")) continue;
+    tr.hidden = !!q && !tr.textContent.toLowerCase().includes(q);
+    if (!tr.hidden) hit += 1;
+  }
+  for (const pre of $("panel").querySelectorAll("pre")) {
+    if (pre.full === undefined) pre.full = pre.textContent;
+    const lines = q ? pre.full.split("\n").filter((x) => x.toLowerCase().includes(q)) : null;
+    pre.textContent = lines ? lines.join("\n") : pre.full;
+    if (lines) hit += lines.length;
+  }
+  $("panel").querySelectorAll(".filtered").forEach((x) => x.remove());
+  if (q) $("panel").prepend(h("div", { class: "note filtered" }, `${hit} row(s) on this page hold "${FILTER.trim()}". Lists that are cut are searched only in the part shown.`));
+}
+
+// Every heading and what stands under it becomes one block.
+function blocks(list) {
+  const out = [];
+  let b = null;
+  for (const x of list.flat()) {
+    if (x == null) continue;
+    if (x instanceof Node && x.tagName === "H3") out.push(b = h("div", { class: "blk" }, x));
+    else if (b && !(x instanceof Node && x.classList.contains("unread"))) b.append(x);
+    else out.push(x);
+  }
+  return out;
+}
 
 function render() {
   const nav = $("tabs");
@@ -271,9 +370,12 @@ function render() {
   const same = inside && ((e) => (old.dataset && old.dataset.f ? e.dataset.f === old.dataset.f : e.tagName === old.tagName && e.textContent === old.textContent && e.type === old.type));
   const nth = inside && !old.dataset.f ? [...p.querySelectorAll(old.tagName)].filter(same).indexOf(old) : 0;
   const mark = inside && old.tagName === "INPUT" && old.type === "text" ? [old.selectionStart, old.selectionEnd] : null;
-  nav.replaceChildren(...TABS.map((t) => h("button", { class: t === ACTIVE ? "on" : "", "data-f": "tab:" + t, "aria-current": t === ACTIVE ? "true" : "false", onclick: () => { ACTIVE = t; render(); } }, t)));
-  p.replaceChildren(...{ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Behavior, Evidence, Report }[ACTIVE]());
+  drawTabs();
+  if (!$("filehead").contains(old) || old.dataset.f !== "filter") drawHead();
+  p.className = ACTIVE === "Overview" ? "two" : "";
+  p.replaceChildren(...blocks({ Overview, Structure, Imports, "Strings & IOCs": Strings, Graph, Disassembly, Similar, "ATT&CK": Mitre, YARA: Yara, VirusTotal, "Hybrid Analysis": HybridAnalysis, Behavior, Evidence, Report }[ACTIVE]()));
   if (!p.querySelector(".unread")) p.prepend(...Unread());  // on every tab: a quiet page must not look like a clean file
+  if (FILTER) filterPage();
   if (inside) {
     const now = [...nav.querySelectorAll("[data-f]"), ...p.querySelectorAll(old.dataset.f ? "[data-f]" : old.tagName)].filter(same)[Math.max(0, nth)];
     if (now) { now.focus({ preventScroll: true }); if (mark) now.setSelectionRange(...mark); }
@@ -285,8 +387,8 @@ const vtOk = (s) => !!s && ["malicious", "suspicious", "harmless", "undetected"]
 function kv(pairs) {
   return h("div", { class: "kv" }, pairs.flatMap(([k, v]) => [h("div", {}, k), h("div", { class: "mono" }, Array.isArray(v) ? (v.join(", ") || "none") : v == null || v === "" || v === "null" ? "not known" : v)]));
 }
-function table(head, rows) {
-  return h("table", {}, h("tr", {}, head.map((c) => h("th", {}, c))), rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))));
+function table(head, rows, cls) {
+  return h("table", { class: cls || "" }, h("tr", {}, head.map((c) => h("th", {}, c))), rows.map((r) => h("tr", {}, r.map((c) => h("td", {}, c)))));
 }
 
 function Disassembly() {
@@ -313,7 +415,7 @@ function Disassembly() {
   return [...picker, ...(root ? CodeMap() : [h("div", { class: "note" }, "For the code map, take this program out of the archive and open it as its own file.")]), h("h3", {}, "Entry point"),
     h("div", { class: "note" }, `${d.arch}, entry RVA ${d.entry_rva}, image base ${d.image_base}. ${d.note}${d.truncated ? " Listing truncated." : ""}`),
     d.calls.length ? kv([["Imported calls near entry", d.calls.join(", ")]]) : null,
-    table(["Address", "Bytes", "Instruction", "Note"], d.instructions.map((i) => [i.address, i.bytes, `${i.mnemonic} ${i.operands}`.trim(), i.note || ""]))].filter(Boolean);
+    table(["Address", "Bytes", "Instruction", "Note"], d.instructions.map((i) => [i.address, i.bytes, `${i.mnemonic} ${i.operands}`.trim(), i.note || ""]), "asm")].filter(Boolean);
 }
 
 function Similar() {
@@ -404,8 +506,8 @@ function Unread() {
   const count = (k) => cut.filter((t) => t.reason === k).length;
   const say = [];
   if (bad) say.push("This ZIP is damaged and could not be opened. Nothing in it was checked.");
-  if (count("wrong_password")) say.push(`Wrong password: ${count("wrong_password")} file(s) could not be opened and were NOT checked. Type the right password above and choose the ZIP again.`);
-  if (count("encrypted_member")) say.push(`${count("encrypted_member")} file(s) need a password and were NOT checked. Type it above (often "infected") and choose the ZIP again.`);
+  if (count("wrong_password")) say.push(`Wrong password: ${count("wrong_password")} file(s) could not be opened and were NOT checked. Type the right password on the Start page and choose the ZIP again.`);
+  if (count("encrypted_member")) say.push(`${count("encrypted_member")} file(s) need a password and were NOT checked. Type it on the Start page (often "infected") and choose the ZIP again.`);
   if (count("aes_encryption_not_supported")) say.push(`${count("aes_encryption_not_supported")} file(s) use AES encryption, which is not supported, and were NOT checked.`);
   const rest = ((DATA.graph || {}).unread || 0) - ((DATA.graph || {}).unread_locked || 0) - count("aes_encryption_not_supported");
   if (rest > 0) say.push(`${rest} part(s) were skipped or cut. The Graph tab lists them.`);
@@ -525,11 +627,12 @@ function Imports() {
 
 function Strings() {
   const i = DATA.iocs, sid = SESSIONS[CUR].id;
-  const list = (name, arr) => [h("h3", {}, `${name} (${arr.length})`), arr.length ? h("pre", {}, arr.join("\n")) : h("div", {}, "none")];
+  const none = [], list = (name, arr) => { if (!arr.length) { none.push(name); return []; } return [h("h3", {}, `${name} (${arr.length})`), h("pre", {}, arr.join("\n"))]; };
   return [h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => saveCsv(sid) }, "Save all indicators (CSV)"), h("span", { class: "note" }, "Also holds what the evidence and the sandbox found.")),
     ...list("URLs", i.urls), ...list("IPv4", i.ipv4), ...list("Host names written alone", i.hosts || []), ...list("Emails", i.emails), ...list("Registry keys", i.registry_keys), ...list("File paths", i.file_paths),
     ...list("Chat webhook / bot endpoints (secret part hashed)", i.exfil_endpoints || []), ...list("URLs ending in a script or blob name", i.gateway_urls || []),
     ...list("Browser / chat-app data paths", i.browser_data_paths || []), ...list("Strings seen in stealer or ransomware code (also in AV, backup and browser software)", i.family_markers || []),
+    ...(none.length ? [h("h3", {}, "Not found in this file"), h("div", {}, none.join(", ") + ".")] : []),
     h("h3", {}, `ASCII strings (${DATA.strings.ascii.length}${DATA.strings.truncated ? ", truncated" : ""})`), h("pre", {}, DATA.strings.ascii.slice(0, 400).join("\n")), ...cut(DATA.strings.ascii, 400, "strings"),
     h("h3", {}, `UTF-16 strings (${DATA.strings.utf16.length})`), h("pre", {}, DATA.strings.utf16.slice(0, 200).join("\n")), ...cut(DATA.strings.utf16, 200, "strings")];
 }
@@ -558,9 +661,9 @@ function nodeOnline(mine, sha) {
 }
 
 function rerenderKeepScroll() {
-  const y = window.scrollY;
+  const y = $("main").scrollTop;
   render();
-  window.scrollTo(0, y);
+  $("main").scrollTop = y;
 }
 
 function Graph() {
@@ -608,7 +711,7 @@ function Graph() {
   g.nodes.forEach((n) => {
     const p = pos[n.id];
     const ring = ringOf(nodeOnline(mine, n.id));
-    if (mine.SEL === n.id) root.append(svg("circle", { cx: p.x, cy: p.y, r: 22, fill: "none", stroke: "#ffffff", "stroke-width": 2, "stroke-dasharray": "4 3" }));
+    if (mine.SEL === n.id) root.append(svg("circle", { cx: p.x, cy: p.y, r: 22, fill: "none", class: "picked", "stroke-width": 2, "stroke-dasharray": "4 3" }));
     const c = svg("circle", { "data-f": "node:" + n.id, tabindex: 0, role: "button", "aria-label": vis(`${n.kind}: ${n.label}`), "aria-pressed": mine.SEL === n.id ? "true" : "false", cx: p.x, cy: p.y, r: 14, fill: (n.level && LEVEL_COLOR[n.level]) || KIND_COLOR[n.kind] || "#8a96ad", style: "cursor:pointer" });
     if (ring) { c.setAttribute("stroke", RING_COLOR[ring]); c.setAttribute("stroke-width", "5"); }
     c.append(svg("title", {}, `${n.kind}: ${n.label}${n.level ? "\n" + LEVEL_TEXT[n.level] : ""}${ring ? "\nOnline check: " + ({ bad: "flagged", warn: "suspicious", ok: "nothing flagged" })[ring] : ""}`));
@@ -843,14 +946,38 @@ function Report() {
     h("div", { class: "note" }, "Colour and percentage come from the EMBER2024 model score only. Red from 90%, amber from 50%, green below 50%. It is a raw model score, not a probability and not proof; green means no strong sign, not safe.")];
 }
 
-const drop = $("drop"), input = $("file");
+const input = $("file");
 $("pick").addEventListener("click", () => input.click());
 input.addEventListener("change", () => { if (input.files.length) analyzeMany(input.files); input.value = ""; });
-["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
-["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", (e) => { if (e.dataTransfer.files.length) analyzeMany(e.dataTransfer.files); });
-window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("drop", (e) => e.preventDefault());
+$("openbtn").addEventListener("click", () => input.click());
+$("startbtn").addEventListener("click", () => openPage("start"));
+$("batchbtn").addEventListener("click", () => openPage("batch"));
+document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); input.click(); } });
+// A file can be dropped anywhere in the window.
+window.addEventListener("dragover", (e) => { e.preventDefault(); if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) document.body.classList.add("over"); });
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("over"); });
+window.addEventListener("drop", (e) => { e.preventDefault(); document.body.classList.remove("over"); if (e.dataTransfer && e.dataTransfer.files.length) analyzeMany(e.dataTransfer.files); });
+
+function setTheme(light) {
+  document.documentElement.dataset.theme = light ? "light" : "dark";
+  const b = $("themebtn");
+  b.title = light ? "Dark colours" : "Light colours";
+  b.replaceChildren(icon(light ? "dark" : "light"));
+}
+setTheme(false);
+$("themebtn").addEventListener("click", async () => {
+  const light = document.documentElement.dataset.theme !== "light";
+  setTheme(light);
+  try { await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ light_theme: light }) }); } catch { /* the colours stay for this run */ }
+});
+
+async function drawRecent() {
+  const box = $("recentlist");
+  let rows = [];
+  try { const r = await fetch("/api/history"); if (r.ok) rows = await json(r); } catch { /* the History page says what is wrong */ }
+  box.replaceChildren(...(rows.length ? rows.slice(0, 9).map((r) => h("button", { class: "file", title: r.filename, onclick: () => openAnalysis(r.analysis_id, r.filename) }, h("span", {}, r.filename), h("span", {}, fmtBytes(r.size_bytes)), h("span", {}, localTime(r.created_at))))
+    : [h("div", { class: "note" }, "Files that you analyze are listed here. They stay on this computer until you delete them in History.")]));
+}
 
 // A button that asks once more before it deletes.
 function twice(label, sure, act) {
@@ -866,12 +993,8 @@ function twice(label, sure, act) {
 // Close the tabs of analyses that no longer exist.
 function gone(ids) {
   for (let i = SESSIONS.length - 1; i >= 0; i--) if (!ids || ids.includes(SESSIONS[i].id)) closeSession(i);
-  if (!ids) $("batch").hidden = true;
-  else if (ROWS.some((r) => ids.includes(r.sid))) {
-    const shut = $("batch").hidden;
-    drawBatch(ROWS.map((r) => (ids.includes(r.sid) ? { name: r.name, sid: null, err: "deleted" } : r)));
-    $("batch").hidden = shut;
-  }
+  if (!ids) { $("batchbtn").hidden = true; ROWS = []; }
+  else if (ROWS.some((r) => ids.includes(r.sid))) drawBatch(ROWS.map((r) => (ids.includes(r.sid) ? { name: r.name, sid: null, err: "deleted" } : r)));
 }
 
 async function showHistory() {
@@ -881,23 +1004,22 @@ async function showHistory() {
     if (!r.ok) return status(`Could not load history: ${await detail(r)}`, true);
     rows = await json(r);
   } catch { return status("Could not load history: request did not complete.", true); }
-  const box = $("history");
-  box.hidden = !box.hidden;
-  if (box.hidden) return;
+  const box = $("historylist"), y = PAGE === "history" ? $("main").scrollTop : 0;
   box.replaceChildren(rows.length ? table(["File", "Type", "Size", "When", ""], rows.map((r) => [r.filename, r.detected_type, fmtBytes(r.size_bytes), localTime(r.created_at),
-    h("div", { class: "row" }, h("button", { class: "ghost", onclick: async () => { box.hidden = true; await openAnalysis(r.analysis_id, r.filename); toResult(); } }, "Open"),
+    h("div", { class: "row" }, h("button", { class: "ghost", onclick: () => openAnalysis(r.analysis_id, r.filename) }, "Open"),
       twice("Delete", "Delete for good?", async () => {
         let d;
         try { d = await fetch(`/api/analysis/${r.analysis_id}`, { method: "DELETE" }); } catch { return status("Not deleted: " + NODEAD, true); }
         if (!d.ok) return status(`Could not delete: ${await detail(d)}`, true);
         gone([r.analysis_id]);
-        box.hidden = true;
         await showHistory();
-      }))])) : h("div", { class: "note" }, "No analyses yet."));
+      }))])) : h("div", { class: "note" }, "No analyses yet. Files that you analyze are listed here."));
+  if (PAGE !== "history") openPage("history");
+  $("main").scrollTop = y;
 }
 $("hist").addEventListener("click", showHistory);
 const mem = $("mem");
-fetch("/api/settings").then((r) => r.json()).then((j) => { mem.checked = j.history_enabled; });
+fetch("/api/settings").then((r) => r.json()).then((j) => { mem.checked = j.history_enabled; setTheme(j.light_theme); });
 mem.addEventListener("change", async () => {
   try {
     const r = await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ history_enabled: mem.checked }) });
@@ -923,7 +1045,7 @@ $("forget").addEventListener("click", async () => {
     r = await r.json();
     await fetch("/api/history/memory", { method: "DELETE" });
     gone(null);
-    $("history").hidden = true;
+    await showHistory();
     status(`Deleted ${r.deleted} analysis(es) with their samples, results and evidence.` + (r.still_running ? ` ${r.still_running} still running and kept.` : ""), false, 6);
   } catch { status("Could not delete: request did not complete.", true); }
 });
@@ -947,12 +1069,10 @@ const intelCall = async (method, path, body) => {
   return r.json();
 };
 
-function openServices(force) {
-  const box = $("services");
-  box.hidden = force === true ? false : !box.hidden;
-  if (box.hidden) return;
+function openServices() {
   ADDING = false;
   drawServices();
+  openPage("services");
 }
 
 function drawServices() {
@@ -1081,8 +1201,8 @@ function mdRender(src) {
 let MANUAL_LOADED = false;
 async function toggleManual() {
   const box = $("manual");
-  box.hidden = !box.hidden;
-  if (box.hidden || MANUAL_LOADED) return;
+  openPage("manual");
+  if (MANUAL_LOADED) return;
   try {
     const r = await fetch("manual.md");
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -1103,8 +1223,7 @@ function copyBlock(title, text) {
 
 async function toggleAI() {
   const box = $("ai");
-  box.hidden = !box.hidden;
-  if (box.hidden) return;
+  openPage("ai");
   box.replaceChildren(h("div", { class: "note" }, "Loading..."));
   let info;
   try {
@@ -1147,8 +1266,7 @@ $("aibtn").addEventListener("click", toggleAI);
 // ---- Model: facts about the bundled ML model ----
 async function toggleModel() {
   const box = $("model");
-  box.hidden = !box.hidden;
-  if (box.hidden) return;
+  openPage("model");
   box.replaceChildren(h("div", { class: "note" }, "Checking the model file..."));
   let m;
   try {
@@ -1221,8 +1339,6 @@ async function openProgram(file, offset) {
     status("Cutting the program out of the file (in memory)…");
     const meta = await postForm("/api/inspect/extract", fd, "Sending the file…");
     await openAnalysis(meta.analysis_id, `${file.name} @${offset}`);
-    $("inspectview").hidden = true;
-    toResult();
   } catch (e) {
     status(`Could not open the program: ${e.message}`, true);
   }
@@ -1230,14 +1346,13 @@ async function openProgram(file, offset) {
 
 function drawInspect(file, j) {
   const box = $("inspectview"), v = j.verdict;
-  box.hidden = false;
   const progs = j.programs.map((p) => [
     p.location, `${p.format} ${p.bits}-bit${p.is_dll ? " DLL" : ""}${p.machine ? " " + p.machine : ""}`, String(p.offset), fmtBytes(p.size),
     p.ml && p.ml.available ? `${Math.min(100, Math.floor(Math.round(p.ml.malicious_probability * 1e6) / 1e4))}%` : (p.ml ? p.ml.reason : ""),
     p.format === "PE" ? h("button", { class: "ghost", onclick: () => openProgram(file, p.offset) }, "Open full analysis") : "",
   ]);
   box.replaceChildren(
-    h("div", { class: "row" }, h("h2", { class: "mh" }, "Inspect any file"), h("button", { class: "ghost", onclick: () => { box.hidden = true; } }, "Close")),
+    h("div", { class: "row" }, h("h2", { class: "mh" }, "Inspect any file")),
     lamp(v.light, v.label, v.percent, true),
     h("p", {}, v.basis),
     h("div", { class: "note" }, v.caution),
@@ -1250,12 +1365,13 @@ function drawInspect(file, j) {
     ...(j.programs.length ? [h("h3", {}, "Programs inside"), table(["Where", "Kind", "Starts at byte", "Size", "Model score", ""], progs)] : []),
     h("div", { class: "note" }, j.scope),
   );
-  box.scrollIntoView({ block: "nearest" });
+  openPage("inspectview");
 }
 
 $("inspectbtn").addEventListener("click", () => $("inspectfile").click());
 $("inspectfile").addEventListener("change", () => { const f = $("inspectfile").files[0]; $("inspectfile").value = ""; if (f) inspectAny(f); });
 
+openPage("start");
 refreshNet();
 setInterval(refreshNet, 30000);
 // Only when MAMZO runs in an ordinary browser tab: closing the tab would leave the program running.
