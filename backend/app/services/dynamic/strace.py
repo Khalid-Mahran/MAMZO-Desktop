@@ -14,7 +14,7 @@ _NEWFD = {"socket", "accept", "accept4", "eventfd", "eventfd2", "epoll_create", 
 _HEAD = re.compile(r"^\s*(?:\[pid\s+(\d+)\]\s+|(\d+)\s+)?(?:(\d{9,}\.\d+|\d{1,2}:\d{2}:\d{2}(?:\.\d+)?|\d+\.\d+)\s+)?(.*)$")
 _CALL = re.compile(r"^([a-z_][a-z0-9_]{1,40})\((.*)$")
 _RET = re.compile(r"\)\s*=\s*(-?\d+|0x[0-9a-f]+|\?)(?:<[^>]*>)?(?:\s+([A-Z][A-Z0-9]{1,20})\b.*|\s+\(.*|\s+<\d+\.\d+>)?\s*$")
-_STR = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_STR = re.compile(r'"((?:[^"\\]|\\.)*)(?:"|\\?$)')  # a text that is cut ends with the line, or every quote would start a new search
 _FAMILY = re.compile(r"sin6?_port=htons\((\d+)\)")
 _ADDR = re.compile(r'inet_addr\("([\d.]+)"\)|inet_pton\(AF_INET6, "([0-9a-fA-F:.]+)"')
 _NOISE = re.compile(r"^/(?:etc/ld\.so|lib|usr/lib|usr/share/(?:locale|zoneinfo)|usr/local/lib|proc/self/maps$|dev/(?:null|urandom|tty)$|etc/localtime$|etc/nsswitch\.conf$|sys/devices/system/cpu)")
@@ -48,41 +48,48 @@ def _clip(s, n=300) -> str:
 
 
 _MEMFD = "\0memfd:"  # no path can hold a zero byte, so no file name can pretend to be one
+_AT = re.compile(r'(\d+|AT_FDCWD)(?:<([^>]*)>)?, ""')  # with strace -y the folder is written beside its number
 _SPAWN = ("fork", "vfork", "clone", "clone3")
 _NAMED = {"open", "openat", "openat2", "creat", "execve", "execveat", "connect", "unlink", "unlinkat", "rmdir", "rename", "renameat", "renameat2", "chmod", "fchmodat", "truncate"}
 
 
-def parse(text: str) -> dict:
-    """{events, counts, lines, first, last, truncated}. Event: {ref, time, pid, cat, act, target, detail, failed}."""
-    events, counts, waiting, tables, cwd, links, wrote, used = [], {}, {}, {}, {}, {}, {}, [0, 0]
+def parse(text: str, folder: str = "") -> dict:
+    """{events, counts, lines, first, last, truncated}. Event: {ref, time, pid, cat, act, target, detail, failed}. `folder`: where the program was started, when it is known."""
+    events, counts, waiting, tables, base, links, wrote, used = [], {}, {}, {}, {}, {}, {}, [0, 0]
     seen, starting = set(), []
     up, same = {}, {}  # process -> the one that started it; thread -> the process whose files it shares
     in_proc = blind = room = 0
     ended = None
 
     def files(p):
-        return tables.setdefault(p, {})
+        """[files the process opened or closed itself, its own folder]"""
+        return tables.setdefault(p, [{}, None])
+
+    def held(p, fd):
+        """(path, opened for writing) of a file number: its own, or the one it had from its parent when it was started."""
+        own = files(p)[0]
+        return own[fd] if fd in own else base.get(p, ({}, ""))[0].get(fd)
 
     def keep(p, fd, value):
-        if len(files(p)) < 20000:
-            files(p)[fd] = value
+        if len(files(p)[0]) < 20000 or fd in files(p)[0]:
+            files(p)[0][fd] = value
+
+    def where_is(p):
+        return files(p)[1] or base.get(p, ({}, folder if p == root or not base else ""))[1]
 
     def born(child, parent):
         """A child starts with a copy of the open files of its parent. What the parent does later does not change the copy."""
         nonlocal room
-        have = files(parent)
+        have = {**base.get(parent, ({}, ""))[0], **files(parent)[0]}
         room += len(have)
-        if room < 1_000_000:
-            tables[child] = {**have, **tables.get(child, {})}
-        if parent in cwd:
-            cwd.setdefault(child, cwd[parent])
+        base[child] = (have if room < 1_000_000 else {}, where_is(parent))
 
-    def full(p, name, folder=None):
-        """The whole path of a relative name, when the folder is known from the recording."""
+    def full(p, name, at=None):
+        """The whole path of a relative name, when the folder is known from the recording. `at`: the folder argument of the call."""
         if not name or name[0] in "/\0":
             return name
-        base = (files(p).get(folder) or ("",))[0] if folder and folder.isdecimal() else cwd.get(p, "")
-        return posixpath.normpath(base + "/" + name) if base[:1] == "/" else name
+        top = at and at[2] or ((held(p, at[1]) or ("",))[0] if at and at[1].isdecimal() else where_is(p))
+        return posixpath.normpath(top + "/" + name) if top[:1] == "/" else name
     first = last = None
     total = 0
     root = None
@@ -103,6 +110,8 @@ def parse(text: str) -> dict:
     for n, line in enumerate(text.splitlines(), 1):
         total = n
         if n % 100 == 0:
+            deadline.check()
+        elif len(line) > 6000:
             deadline.check()
         h = _HEAD.match(line[:80000])
         pid, t, rest = h[1] or h[2] or "", h[3], h[4]
@@ -141,7 +150,7 @@ def parse(text: str) -> dict:
                 if pid == root:
                     ended = rest.strip("+ ")
                 else:  # the number can be used again by a new process
-                    for x in (seen, tables, cwd, up, same):
+                    for x in (seen, tables, base, up, same):
                         x.discard(pid) if isinstance(x, set) else x.pop(pid, None)
             continue
         call, args = m[1], m[2]
@@ -155,29 +164,30 @@ def parse(text: str) -> dict:
         if not strs and n > 1 and call in _NAMED and err != "EFAULT" and re.match(r"(?:(?:AT_FDCWD|\d+), )?0x[0-9a-f]+", args) and (call != "connect" or "{" not in args):
             blind += 1
         if call in _NAMED and call != "connect":
-            at = re.match(r'(\d+|AT_FDCWD), ""', bare)
-            path = full(pid, path, at and at[1])
+            at = _AT.match(bare)
+            path = full(pid, path, at)
             for _ in range(5):
                 if call in ("unlink", "unlinkat", "rename", "renameat", "renameat2") or path not in links:
                     break
                 path = links[path]
         if call == "chdir" and ret == "0" and full(pid, path)[:1] == "/":
-            cwd[pid] = full(pid, path)
-        elif call == "fchdir" and ret == "0" and (files(pid).get(args.split(")")[0].strip()) or ("",))[0][:1] == "/":
-            cwd[pid] = files(pid)[args.split(")")[0].strip()][0]
+            files(pid)[1] = full(pid, path)
+        elif call == "fchdir" and ret == "0" and (fd := re.match(r"(\d+)", args)):
+            to = (held(pid, fd[1]) or ("",))[0]
+            files(pid)[1] = to if to[:1] == "/" else "?"  # an unknown folder: names in it stay as they are
         if call == "close":
             fd = re.match(r"(\d+)", args)
             if fd:
-                files(pid).pop(fd[1], None)  # the number is free; the next socket often gets it
+                keep(pid, fd[1], None)  # the number is free; the next socket often gets it
         elif call in ("dup", "dup2", "dup3") or (call == "fcntl" and "F_DUPFD" in args):
             fd = re.match(r"(\d+)", args)
             if fd and num:
-                keep(pid, num, files(pid).get(fd[1]))
+                keep(pid, num, held(pid, fd[1]))
         elif call in ("pipe", "pipe2", "socketpair"):
             for x in re.findall(r"\[(\d+), (\d+)\]", args)[:1]:
-                files(pid).pop(x[0], None), files(pid).pop(x[1], None)
+                keep(pid, x[0], None), keep(pid, x[1], None)
         if num and call in _NEWFD:
-            files(pid).pop(num, None)
+            keep(pid, num, None)
         if call in _SPAWN and "CLONE_UNTRACED" in args:
             add(n, t, pid, "evasion", "try to start a child that a recorder cannot follow" if err else "start a child that a recorder cannot follow", num or "", err=err)
         if num and call in _SPAWN and len(up) < 20000:
@@ -206,7 +216,7 @@ def parse(text: str) -> dict:
                 add(n, t, pid, "file", "read", path, err=err)
         elif call in ("write", "pwrite64", "writev", "pwritev", "pwritev2") and not err:
             fd = re.match(r"(\d+)", args)
-            where, may = (fd and files(pid).get(fd[1])) or (None, False)
+            where, may = (fd and held(pid, fd[1])) or (None, False)
             where = where if may else None  # a number left over from a file that was only read
             body = "".join(strs)
             if where and re.match(r"/proc/\d+/mem$", where):
@@ -216,16 +226,22 @@ def parse(text: str) -> dict:
             elif where:
                 add(n, t, pid, "file", "write", where)
         elif call in ("unlink", "unlinkat", "rmdir"):
+            if not err:
+                links.pop(path, None)
             add(n, t, pid, "file", "delete", path, err=err)
         elif call in ("rename", "renameat", "renameat2") and len(strs) > 1:
-            at = re.search(r'"", (\d+|AT_FDCWD), ""', bare)
-            to = full(pid, strs[1], at and at[1])
+            at = _AT.search(bare, bare.find('""') + 2)
+            to = full(pid, strs[1], at)
             if path in wrote and not err:
                 wrote[to] = n
+            if not err:
+                links.pop(to, None)
+                if path in links:
+                    links[to] = links.pop(path)
             add(n, t, pid, "file", "rename", path, "to " + to, err)
         elif call in ("symlink", "symlinkat", "link", "linkat") and len(strs) > 1:
-            at = re.search(r'"", (\d+|AT_FDCWD), ""', bare)
-            to = full(pid, strs[1], at and at[1])
+            at = _AT.search(bare, bare.find('""') + 2)
+            to = full(pid, strs[1], at)
             what = strs[0] if strs[0][:1] == "/" else posixpath.normpath(posixpath.dirname(to) + "/" + strs[0]) if to[:1] == "/" and call.startswith("sym") else strs[0]
             if not err and len(links) < 5000:
                 if call.startswith("sym"):
@@ -237,7 +253,7 @@ def parse(text: str) -> dict:
             add(n, t, pid, "file", "write" if not err else "try to write", path, err=err)
         elif call == "fchmod":
             fd, mode = re.match(r"(\d+)", args), re.search(r",\s*(0[0-7]+)", args)
-            where = fd and files(pid).get(fd[1])
+            where = fd and held(pid, fd[1])
             if where:
                 add(n, t, pid, "file", "make executable" if mode and int(mode[1], 8) & 0o111 else "change rights", where[0], mode[1] if mode else "", err)
         elif call in ("chmod", "fchmodat"):
@@ -249,7 +265,7 @@ def parse(text: str) -> dict:
             line_args = " ".join(strs[skip:skip + bare[a:z].count('""')]) if 0 <= a < z else ""
             own = path in wrote
             fd = re.match(r"(\d+)", args) if call == "execveat" and not path else re.match(r"/proc/(?:self|\d+)/fd/(\d+)$", path)
-            where = fd and files(pid).get(fd[1])
+            where = fd and held(pid, fd[1])
             if where:
                 path = where[0]
                 own = path in wrote

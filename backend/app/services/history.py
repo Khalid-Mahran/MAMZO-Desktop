@@ -6,6 +6,7 @@ proof that two files belong to the same attack, and no probability is computed.
 """
 import json
 import re
+import time
 import uuid
 from pathlib import Path
 
@@ -52,9 +53,20 @@ def save(db: Session, analysis_id: uuid.UUID, fp: dict) -> None:
     db.commit()
 
 
+class InUse(Exception):
+    """Windows does not delete a file that is open."""
+
+
 def remove_files(stored_path: str) -> None:
     for end in ("", ".static.json", ".code.json", ".evidence.json", ".evidence.json.lock"):
-        Path(stored_path + end).unlink(missing_ok=True)
+        for i in range(10):
+            try:
+                Path(stored_path + end).unlink(missing_ok=True)
+                break
+            except PermissionError as err:
+                if i == 9:
+                    raise InUse() from err
+                time.sleep(0.05)
 
 
 def delete(db: Session, item: Investigation) -> None:

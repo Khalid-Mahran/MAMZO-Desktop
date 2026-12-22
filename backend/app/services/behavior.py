@@ -308,7 +308,7 @@ def ioc_rows(st: dict, items: list) -> list:
     not_plain = set(st.get("iocs_not_in_file") or [])
     for k, t in (("urls", "url"), ("ipv4", "ip"), ("hosts", "host"), ("emails", "email"), ("registry_keys", "registry"), ("file_paths", "path"), ("exfil_endpoints", "webhook"), ("browser_data_paths", "browser data"), ("family_markers", "marker")):
         for v in (st.get("iocs") or {}).get(k) or []:
-            put(t, v, "text in the file", ("compressed in the archive" if st.get("detected_type") == "zip" else "decoded") if v in not_plain else "yes")
+            put(t, v, "text in the file", "compressed in the archive" if st.get("detected_type") == "zip" else "decoded" if v in not_plain else "yes")
     for it in items:
         f, k, tag = it["findings"], it["kind"], it["name"]
         yes = lambda x: {True: "yes", False: "no"}.get(x.get("in_file"), "")

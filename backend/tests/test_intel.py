@@ -61,8 +61,10 @@ def test_found(monkeypatch):
 @pytest.mark.parametrize("status,state", [(404, "not_found"), (401, "bad_key"), (403, "bad_key"), (429, "rate_limited"), (500, "error")])
 def test_statuses(monkeypatch, status, state):
     intel.set_key("virustotal", "k")
-    monkeypatch.setattr(intel, "_fetch", fake(status))
+    monkeypatch.setattr(intel, "_fetch", fake(status, {"error": {"code": "X"}}))
     assert intel.vt_lookup(H)["state"] == state
+    monkeypatch.setattr(intel, "_fetch", fake(status))  # a page of a proxy, not of VirusTotal
+    assert intel.vt_lookup(H)["state"] == ("rate_limited" if status == 429 else "error")
 
 
 def test_offline(monkeypatch):
@@ -83,7 +85,7 @@ def test_key_file_private_and_hidden():
 
 def test_test_key(monkeypatch):
     intel.set_key("virustotal", "k")
-    monkeypatch.setattr(intel, "_fetch", fake(404))
+    monkeypatch.setattr(intel, "_fetch", fake(404, {"error": {"code": "X"}}))
     assert intel.vt_test()["ok"] is True
     monkeypatch.setattr(intel, "_fetch", fake(401))
     assert intel.vt_test()["ok"] is False
@@ -149,7 +151,7 @@ def test_hybrid_found_uses_header_and_hash_only(monkeypatch):
     assert r["threat_score"] == 100 and r["av_detect"] == 77 and r["families"] == ["Trojan.X"]
 
 
-@pytest.mark.parametrize("status,body,state", [(200, {"reports": []}, "not_found"), (200, {}, "not_found"), (401, {}, "bad_key"), (429, {}, "rate_limited"), (500, {}, "error")])
+@pytest.mark.parametrize("status,body,state", [(200, {"reports": []}, "not_found"), (200, {}, "error"), (401, {"message": "no"}, "bad_key"), (401, {}, "error"), (429, {}, "rate_limited"), (500, {}, "error")])
 def test_hybrid_states(monkeypatch, status, body, state):
     intel.set_key("hybrid", "h" * 30)
     monkeypatch.setattr(intel, "_fetch", fake(status, body))
@@ -161,11 +163,14 @@ def test_hybrid_no_key_offline_and_test(monkeypatch):
     intel.set_key("hybrid", "h" * 30)
     monkeypatch.setattr(intel, "_fetch", fake(0, boom=True))
     assert intel.ha_lookup(H)["state"] == "offline"
-    f = fake(200, {})
+    f = fake(200, {"auth_level": 100})
     monkeypatch.setattr(intel, "_fetch", f)
     assert intel.ha_test()["ok"] is True and f.calls[0][0].endswith("/api/v2/key/current")
     monkeypatch.setattr(intel, "_fetch", fake(403))
     assert intel.ha_test()["ok"] is False
+    monkeypatch.setattr(intel, "_fetch", fake(200, {"status": "login required"}))
+    assert intel.ha_test()["ok"] is False
+    intel.update_service("hybrid", enabled=False) if hasattr(intel, "update_service") else None
 
 
 def test_desktop_only_answers_to_local_host_names():

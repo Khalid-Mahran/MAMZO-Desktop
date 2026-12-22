@@ -264,16 +264,20 @@ def _requests(side, server, room: int):
         out.append({"method": m.group(1).decode(), "url": _url(host, m.group(2), server) if not tunnel else _text(m.group(2), 300), "host": _text(host, 200),
                     "user_agent": _text(h.get(b"user-agent", b""), 200), "body_bytes": size, "frame": f, "last_frame": lf, "t": t, "tl": lt})
         pos = end
-        if tunnel:
+        if tunnel and not data.startswith(b"CONNECT ", pos):  # a proxy that asked for a password gets a second CONNECT
             break
     return out, gap
 
 
-def _responses(side, requests):
-    """The answers in order, each as (number of its request, answer), and whether every byte of this direction is in the capture."""
+def _responses(side, requests, late):
+    """The answers in order, each as (number of its request, answer), and whether every byte of this direction is in the capture.
+    `late`: the capture began in the middle of the connection, so the first answers can belong to requests that are not in it."""
     data, marks, gap = side.join()
-    pos, out, k = 0, [], 0
+    pos, out, k, n = 0, [], 0, 0
     while pos < len(data) and k < len(requests):
+        n += 1
+        if n % 200 == 0:
+            deadline.check()
         m = _RESP.match(data, pos)
         if not m:
             break
@@ -285,17 +289,15 @@ def _responses(side, requests):
             pos = body  # interim answer, the real one follows
             continue
         f, t = _at(marks, pos)
-        if f is not None and f < requests[k]["frame"]:
-            method = "GET"  # it was sent before the first request in the capture: the answer to one that is not in it
-        else:
-            method = requests[k]["method"]
+        early = late and k == 0 and f is not None and f < requests[0]["frame"]
+        method = "GET" if early else requests[k]["method"]
         whole = method == "HEAD" or code in (101, 204, 304) or method == "CONNECT" and code < 300
         closing = b"content-length" not in h and b"chunked" not in h.get(b"transfer-encoding", b"").lower()
         end, size = (body, 0) if whole else _body_end(data, body, h, True)
         if not whole and closing and (gap or not side.fin):
             size = None  # the body ends when the connection closes, and that is not in the capture
         lf, _ = _at(marks, max(pos, min(end, len(data)) - 1))
-        if f is None or f >= requests[k]["frame"]:
+        if not early:
             out.append((k, {"status": code, "frame": f, "last_frame": lf, "t": t, "content_type": _text(h.get(b"content-type", b""), 100), "body_bytes": size}))
             k += 1
         pos = end
@@ -449,6 +451,8 @@ def parse(buf, opts: dict) -> dict:
             streams.append(s)
         s["packets"] += 1
         s["t1"] = t
+        if syn:
+            s["syn"] = True
         if a == s["server"] and not flags & 4:
             s["up"] = True  # the server answered with something else than a refusal
         elif a == s["server"]:
@@ -493,7 +497,7 @@ def parse(buf, opts: dict) -> dict:
                 s["client"], s["server"] = s["server"], s["client"]
         if reqs:
             holes += gap
-            resps, unsure = _responses(v, reqs)
+            resps, unsure = _responses(v, reqs, not s.get("syn"))
             for i, r in enumerate(reqs):
                 a = resps.get(i)
                 lost += bool(unsure and not a)

@@ -24,6 +24,8 @@ def server_command() -> tuple[str, list[str], str | None]:
     if getattr(sys, "frozen", False):
         if sys.platform.startswith("win"):
             return sys.executable, ["--mcp"], "The packaged Windows app has no console, so it cannot be an MCP server. Run MAMZO from source on Windows (python desktop/launcher.py --mcp)."
+        if "/AppTranslocation/" in sys.executable:  # macOS runs a downloaded app from a temporary place that disappears
+            return sys.executable, ["--mcp"], "Move MAMZO to the Applications folder, open it from there, and come back here."
         return sys.executable, ["--mcp"], None
     launcher = Path(__file__).resolve().parents[3] / "desktop" / "launcher.py"
     return sys.executable, [str(launcher), "--mcp"], None

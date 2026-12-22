@@ -3,7 +3,9 @@
 The API key lives in a small file next to the database (owner-only permissions) and is
 never sent back to the browser: the UI only learns whether a key exists and its last 4 characters.
 """
+import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -158,7 +160,7 @@ def _fetch(url: str, headers: dict, timeout: float = 15.0) -> tuple[int, dict]:
         with opener.open(req, timeout=timeout) as r:
             try:
                 body = json.loads(r.read(2_000_000).decode("utf-8", "replace"))
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise BadReply() from None
             if not isinstance(body, dict):
                 raise BadReply()
@@ -166,9 +168,20 @@ def _fetch(url: str, headers: dict, timeout: float = 15.0) -> tuple[int, dict]:
     except urllib.error.HTTPError as e:
         try:
             body = json.loads(e.read(200_000).decode("utf-8", "replace"))
-        except ValueError:
+        except (ValueError, RecursionError, OSError, http.client.HTTPException):
             body = {}
         return e.code, body if isinstance(body, dict) else {}
+    except http.client.HTTPException:
+        raise BadReply() from None
+
+
+def _as(kind, v):
+    """The value when it has the expected type, otherwise an empty one: an answer from outside can hold anything."""
+    return v if isinstance(v, kind) else kind()
+
+
+def _count(v):
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
 def _net_problem(exc: Exception, name: str) -> dict:
@@ -196,20 +209,24 @@ def vt_lookup(sha256: str) -> dict:
         return _net_problem(exc, "VirusTotal")
     link = f"https://www.virustotal.com/gui/file/{sha256}"
     if status == 200:
-        a = (body.get("data") or {}).get("attributes") or {}
-        stats = a.get("last_analysis_stats") or {}
-        cls = a.get("popular_threat_classification") or {}
-        names = [n.get("value") for n in (cls.get("popular_threat_name") or []) if isinstance(n, dict)][:5]
+        a = _as(dict, _as(dict, body.get("data")).get("attributes"))
+        if not a:
+            return _net_problem(BadReply(), "VirusTotal")
+        stats = _as(dict, a.get("last_analysis_stats"))
+        cls = _as(dict, a.get("popular_threat_classification"))
+        names = [n.get("value") for n in _as(list, cls.get("popular_threat_name")) if isinstance(n, dict)][:5]
         return {
             "state": "found", "sha256": sha256, "link": link,
-            "stats": {k: int(stats.get(k, 0)) for k in ("malicious", "suspicious", "harmless", "undetected", "timeout", "failure", "type-unsupported")},
-            "threat_label": cls.get("suggested_threat_label"),
+            "stats": {k: _count(stats.get(k)) for k in ("malicious", "suspicious", "harmless", "undetected", "timeout", "failure", "type-unsupported")},
+            "threat_label": _as(str, cls.get("suggested_threat_label")) or None,
             "threat_names": [str(n) for n in names if n],
-            "type": a.get("type_description"),
+            "type": _as(str, a.get("type_description")) or None,
             "first_seen": a.get("first_submission_date"),
             "last_analysis": a.get("last_analysis_date"),
-            "names": [str(n) for n in (a.get("names") or [])][:5],
+            "names": [str(n) for n in _as(list, a.get("names"))][:5],
         }
+    if status in (401, 403, 404) and not _as(dict, body.get("error")).get("code"):
+        return _net_problem(BadReply(), "VirusTotal")  # VirusTotal always names its error; a page of a proxy does not
     if status == 404:
         return {"state": "not_found", "sha256": sha256, "link": link,
                 "message": "VirusTotal has no record of this file. That does not mean it is safe, only that nobody uploaded it there."}
@@ -255,8 +272,9 @@ def ha_lookup(sha256: str) -> dict:
         return _net_problem(exc, "Hybrid Analysis")
     link = f"https://hybrid-analysis.com/sample/{sha256}"
     if status == 200:
-        reports = body.get("reports") if isinstance(body, dict) else None
-        reports = [r for r in reports if isinstance(r, dict)] if isinstance(reports, list) else []
+        if not isinstance(body.get("reports"), list):
+            return _net_problem(BadReply(), "Hybrid Analysis")
+        reports = [r for r in body["reports"] if isinstance(r, dict)]
         if not reports:
             return {"state": "not_found", "sha256": sha256, "link": link,
                     "message": "Hybrid Analysis has no finished report for this file. That does not mean it is safe."}
@@ -269,12 +287,12 @@ def ha_lookup(sha256: str) -> dict:
             try:
                 st2, summary = _fetch(f"{HA_BASE}/api/v2/report/{rid}/summary", headers)
                 detail = summary if st2 == 200 and isinstance(summary, dict) else {}
-            except (OSError, BadReply):
+            except (OSError, BadReply, ValueError):
                 detail = {}  # the verdicts above are still useful without the summary
 
         def pick(key):
             v = detail.get(key, (best or {}).get(key))
-            return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+            return v if _count(v) is not None else None
 
         families = sorted({str(r["vx_family"]) for r in [detail, *done] if r.get("vx_family")})[:5]
         envs = []
@@ -290,6 +308,8 @@ def ha_lookup(sha256: str) -> dict:
             "families": families, "environments": list(dict.fromkeys(envs))[:6],
             "last_analysis": str(started) if started else None,
         }
+    if status in (401, 403) and not body:
+        return _net_problem(BadReply(), "Hybrid Analysis")
     if status in (401, 403):
         return {"state": "bad_key", "message": "Hybrid Analysis rejected the API key (or this key level may not search)."}
     if status == 429:
@@ -301,10 +321,14 @@ def ha_test() -> dict:
     e = _entry("hybrid")
     if e is None:
         return {"ok": False, "state": "no_key", "message": "Add your Hybrid Analysis API key first."}
+    if not e["enabled"]:
+        return {"ok": False, "state": "disabled", "message": "This service is switched off in Services."}
     try:
-        status, _ = _fetch(f"{HA_BASE}/api/v2/key/current", {"api-key": e["key"], "user-agent": "Falcon Sandbox", "accept": "application/json"})
+        status, body = _fetch(f"{HA_BASE}/api/v2/key/current", {"api-key": e["key"], "user-agent": "Falcon Sandbox", "accept": "application/json"})
     except (OSError, BadReply, ValueError) as exc:
         return {"ok": False, **_net_problem(exc, "Hybrid Analysis")}
+    if status in (200, 401, 403) and not (body if status != 200 else any(re.search("key|auth|user", str(k)) for k in body)):
+        return {"ok": False, **_net_problem(BadReply(), "Hybrid Analysis")}
     if status == 200:
         return {"ok": True, "state": "ok", "message": "Key works."}
     if status in (401, 403):
@@ -331,7 +355,7 @@ def read_clipboard_key() -> dict:
     if not cmd:
         return {"ok": False, "message": "No clipboard tool found. Click the box and paste with Ctrl+V."}
     try:
-        text = subprocess.run(cmd, capture_output=True, timeout=5, text=True).stdout.strip()
+        text = subprocess.run(cmd, capture_output=True, timeout=5, text=True, errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return {"ok": False, "message": "Could not read the clipboard. Click the box and paste with Ctrl+V."}
     if not _KEYLIKE.match(text):

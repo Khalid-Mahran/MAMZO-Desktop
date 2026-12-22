@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const ODD = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb]/g;
 const code = (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0");
 const vis = (s) => String(s).replace(/\r\n/g, "\n").replace(ODD, code);
-const line = (s) => vis(s).replace(/[\n\t]/g, code);
+const line = (s) => vis(String(s).replace(/\\(?=u[0-9a-f]{4})/g, "\\\\")).replace(/[\n\t]/g, code);  // a name that already holds such a code gets a second backslash
 const RAW = new Map();  // shown name -> the real one, for requests to the server
 const LONG = new Set(["rule", "log", "output", "note", "text_block"]);  // texts of MAMZO itself or of a program, where lines are wanted
 function tame(o, key) {
@@ -41,6 +41,7 @@ const short = (s, n) => { const c = Array.from(s); return c.length > n ? c.slice
 const mid = (s, n) => { const c = Array.from(line(s)); return c.length > n ? c.slice(0, n - 11).join("") + "…" + c.slice(-10).join("") : c.join(""); };  // the end of a name says what kind of file it is
 const cut = (all, n, what) => (all.length > n ? [h("div", { class: "note" }, `The first ${n} of ${all.length} ${what} are shown. Save JSON in the Report tab holds all of them.`)] : []);
 const retry = (act) => h("button", { class: "ghost", onclick: act }, "Try again");
+const NOTSAVED = "Not saved. Is the file open in another program, or the folder read-only?";
 const NODEAD = "MAMZO does not answer. Is the program still open?";
 const fmtBytes = (n) => (n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB");
 
@@ -180,6 +181,7 @@ const csvCell = (v) => {
   return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
 };
 
+const PASS = new WeakMap();  // the password for files that joined a running batch
 let BATCH = null, ROWS = [];  // the files of the running batch; the rows of the last one
 async function analyzeMany(fileList) {
   const files = [...fileList].slice(0, BATCH_MAX);
@@ -187,6 +189,7 @@ async function analyzeMany(fileList) {
   if (BATCH) {  // files that come while a batch runs join it
     const room = [...fileList].slice(0, Math.max(0, BATCH_MAX - BATCH.length));
     BATCH.push(...room);
+    if ((await Promise.all(room.map(isZip))).some(Boolean) && $("zippw").value) { const late = $("zippw").value; $("zippw").value = ""; room.forEach((f) => PASS.set(f, late)); }
     BATCH.over = BATCH.over || room.length < fileList.length;
     return;
   }
@@ -201,7 +204,7 @@ async function analyzeMany(fileList) {
     PREFIX = `File ${i + 1} of ${files.length}: ${f.name}. `;
     status("");
     try {
-      const meta = await upload(f, pw);
+      const meta = await upload(f, PASS.get(f) || pw);
       const idx = await openAnalysis(meta.analysis_id, f.name, { quiet: true, noShow: true });
       rows.push({ name: f.name, sid: idx == null ? null : SESSIONS[idx].id, d: idx == null ? null : SESSIONS[idx].DATA, err: null });
     } catch (e) {
@@ -711,8 +714,10 @@ function saver(name, text, label) {
   return h("button", { class: "ghost", onclick: async () => {
     if (typeof text === "function") { try { text = await text(); } catch { return status("Not saved: " + NODEAD, true); } }
     if (window.pywebview && window.pywebview.api) {
-      const r = await window.pywebview.api.save_text(name, text);
-      status(r.saved ? "Saved to " + r.path : "");
+      try {
+        const r = await window.pywebview.api.save_text(name, text);
+        status(r.saved ? "Saved to " + r.path : "");
+      } catch { status(NOTSAVED, true); }
     } else {
       // Browser mode (no native window): fall back to a normal download.
       const a = document.createElement("a");
@@ -804,8 +809,10 @@ async function saveDocx(url, name, busy) {
   const blob = await r.blob();
   if (window.pywebview && window.pywebview.api && window.pywebview.api.save_b64) {
     const b64 = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.readAsDataURL(blob); });
-    const out = await window.pywebview.api.save_b64(name, b64);
-    status(out.saved ? "Saved to " + out.path : "");
+    try {
+      const out = await window.pywebview.api.save_b64(name, b64);
+      status(out.saved ? "Saved to " + out.path : "");
+    } catch { status(NOTSAVED, true); }
   } else {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -825,7 +832,10 @@ function Report() {
   const mine = SESSIONS[CUR];
   if (!REPORT_MD) return [h("div", { class: "note" }, "The report could not be read."), retry(async () => { mine.REPORT_MD = await reportText(mine.id); if (SESSIONS[CUR] === mine) { REPORT_MD = mine.REPORT_MD; if (ACTIVE === "Report") render(); } })];
   return [h("div", { class: "row" }, wordButton(), saver(`mamzo_report_${DATA.triage.hashes.sha256.slice(0, 12)}.md`, REPORT_MD, "Save Markdown…"),
-          saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, async () => { const r = await fetch(`/api/reports/${mine.id}?format=json`); if (!r.ok) throw new Error(); return JSON.stringify(await r.json(), null, 2); }, "Save JSON…")),
+          saver(`mamzo_result_${DATA.triage.hashes.sha256.slice(0, 12)}.json`, async () => {
+            const [analysis, evidence, behavior] = await Promise.all(["results", "evidence", "behavior"].map(async (x) => { const r = await fetch(`/api/analysis/${mine.id}/${x}`); if (!r.ok) throw new Error(); return r.json(); }));
+            return JSON.stringify({ analysis, evidence, behavior }, null, 2);
+          }, "Save JSON…")),
     h("pre", {}, REPORT_MD),
     h("h3", {}, "Verdict light"), lampOfData(),
     h("div", { class: "note" }, "Colour and percentage come from the EMBER2024 model score only. Red from 90%, amber from 50%, green below 50%. It is a raw model score, not a probability and not proof; green means no strong sign, not safe.")];
@@ -962,7 +972,7 @@ function drawServices() {
     name.addEventListener("change", async () => { await intelCall("PATCH", t.id, { name: name.value.trim() }); await reload(); });
     return h("div", { class: "row svcrow" }, on, name,
       h("span", { class: "note" }, `${t.title} · key ${info.hint}`),
-      h("button", { class: "ghost", onclick: async () => { say("Testing…"); const r = await intelCall("POST", t.id + "/test"); say(`${info.name}: ${r.message}`, r.ok ? "good" : "bad"); } }, "Test"),
+      h("button", { class: "ghost", onclick: async () => { say("Testing…"); let r; try { r = await intelCall("POST", t.id + "/test"); } catch { return say(NODEAD, "bad"); } say(`${info.name}: ${r.message}`, r.ok ? "good" : "bad"); } }, "Test"),
       h("button", { class: "ghost", onclick: async () => { await intelCall("PUT", t.id, { api_key: "" }); await reload(); } }, "Remove"));
   });
 
@@ -1518,7 +1528,7 @@ async function saveCsv(id) {
   try {
     const r = await fetch(`/api/analysis/${id}/iocs.csv`);
     if (!r.ok) return status(`Could not make the CSV: ${await detail(r)}`, true);
-    const text = await r.text(), name = `mamzo_iocs_${id.slice(0, 8)}.csv`;
+    const text = "\ufeff" + await r.text(), name = `mamzo_iocs_${id.slice(0, 8)}.csv`;
     if (window.pywebview && window.pywebview.api && window.pywebview.api.save_text) { await window.pywebview.api.save_text(name, text).then((x) => status(x.saved ? "Saved to " + x.path : "")); return; }
     const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: name });
     a.click();

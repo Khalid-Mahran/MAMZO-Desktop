@@ -125,7 +125,7 @@ The log file `mamzo.log` is in the same folder. Reports go where you save them; 
 
 ## Build from source
 
-Needs Python 3.11 or newer.
+Needs Python 3.11, 3.12 or 3.13.
 
 ```bash
 pip install -r requirements-desktop.txt

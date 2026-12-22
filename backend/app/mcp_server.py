@@ -121,14 +121,20 @@ def _uuid(value: str) -> uuid.UUID:
         raise ToolError("analysis_id must be an id returned by analyze_file or list_analyses.")
 
 
+class Exact(str):
+    """Text that is safe already and must stay as it is."""
+
+
 def _defang(v):
     """Strings from a sample reach an AI client: break out of code spans and link syntax, defang URLs, drop control characters."""
+    if isinstance(v, Exact):
+        return str(v)
     if isinstance(v, str):
         return defang_text(v)
     if isinstance(v, list):
         return [_defang(x) for x in v]
     if isinstance(v, dict):
-        return {_defang(k): _defang(x) for k, x in v.items()}
+        return {_defang(k): x if k == "rule" and isinstance(x, str) else list(x) if k == "yara_rules" and isinstance(x, list) else _defang(x) for k, x in v.items()}  # a changed rule would not match any more; its lines are printable ASCII
     return v
 
 
@@ -316,7 +322,7 @@ def get_report(analysis_id: str, format: str = "markdown") -> dict:
         b = behavior.build(st, ev, cached_code(item))
         rep = report_mod.build_report({"filename": item.filename}, st, {"items": ev, "links": correlate.correlate(st, ev)} if ev else None, {**b, "actions": behavior.action_list(b)})
         if format == "markdown":
-            return _cap(report_mod.to_markdown(rep))
+            return _cap(Exact(report_mod.to_markdown(rep)))  # its values were made safe one by one
         return _cap(rep)
 
 

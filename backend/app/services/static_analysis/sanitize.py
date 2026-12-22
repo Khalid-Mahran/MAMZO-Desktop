@@ -23,6 +23,11 @@ _SLACK = re.compile(r"((?<![\w-])(?:https?://)?hooks\.slack\.com/services/T\w{4,
 _TELEGRAM = re.compile(r"(\bbot\d{6,12}:)([A-Za-z0-9_-]{20,})", re.I)
 _TG_BARE = re.compile(r"(?<![\w:-])(\d{8,10}:)(AA[\w-]{33})(?![\w-])")
 _TAIL = re.compile(r"((?:webhooks/\d{5,25}[^\w\u27e6]{1,3}|\bbot\d{6,12}:|services/T\w{4,30}/B\w{4,30}[^\w\u27e6]{1,3}))([\w.~-]{1,})(?:\u2026)?$", re.I)  # a secret cut at a string limit
+# Other credentials: a password in an address, a key in a query, and tokens that are known by their first letters.
+_URLPW = re.compile(r"(\b[a-z][a-z0-9+.-]{1,15}://[^\s:/@\"'<>\u27e6]{0,64}:)((?!\u27e6)[^\s/@\"'<>]{1,128})(?=@[\w\[])", re.I)
+_QUERY = re.compile(r"([?&;](?:access_?token|auth(?:_?key|_?token)?|api_?key|token|key|pass(?:word|wd)?|pwd|secret|sig(?:nature)?)=)((?!\u27e6)[^\s&\"'<>#]{6,})", re.I)
+_PREFIX = re.compile(r"((?<![\w-])(?:gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-|sk_live_|rk_live_|sk-ant-|AKIA|ASIA|AIza|npm_|hf_))([\w-]{12,})")
+_PEM = re.compile(r"(-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----)((?!\s*\u27e6)[^-]{8,})")
 _OPEN, _CLOSE = "\u27e6", "\u27e7"
 REDACTED_URL = re.compile(r"(?:https?://)?[\w.:/\-]*" + _OPEN + r"redacted:sha256-[0-9a-f]{8}" + _CLOSE, re.I)
 
@@ -31,19 +36,36 @@ def _tag(m) -> str:
     return m.group(1) + _OPEN + "redacted:sha256-" + hashlib.sha256(m.group(2).encode("utf-8", "replace")).hexdigest()[:8] + _CLOSE
 
 
-_QUICK = re.compile(r"webhooks|services[/\\]T|bot\d|\d:AA", re.I)
+_QUICK = re.compile(r"webhooks|services[/\\]T|bot\d|\d:AA|://[^\s/@]{0,200}@|[?&;]\w{0,12}(?:token|key|auth|pass|pwd|secret|sig)\w{0,6}=|gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-|[sr]k_live_|sk-ant-|AKIA|ASIA|AIza|npm_|hf_|PRIVATE KEY", re.I)
+_ALL = (_DISCORD, _SLACK, _TELEGRAM, _TG_BARE, _TAIL, _URLPW, _QUERY, _PREFIX, _PEM)
 
 
 def redact_secrets(text: str) -> str:
     """Idempotent and linear in the length of the text. Call it BEFORE cutting a string to a length limit.
-    Escaped slashes, percent-encoding, fullwidth letters and zero-width characters are undone on a working copy; when a secret is
-    found, the cleaned and redacted copy is returned, otherwise the text is returned untouched."""
+    A secret that is written plainly is replaced in place. Escaped slashes, percent-encoding, fullwidth letters and zero-width characters
+    are undone on a working copy; when a secret is found only there, the cleaned and redacted copy is returned."""
     if not text or not _QUICK.search(text):
         if text and (not text.isascii() or "%" in text or "\\/" in text):
             pass  # the encoded forms below may still hide a keyword: fall through
         else:
             return text
-    work = text
+    plain = _hash_all(text)
+    work = _decoded(text)
+    if work == text:
+        return plain
+    if not _QUICK.search(work):
+        return plain
+    out = _hash_all(work)
+    return plain if out == work or _decoded(plain) == out else out  # the text keeps its own spelling when that hides nothing
+
+
+def _hash_all(text: str) -> str:
+    for rx in _ALL:
+        text = rx.sub(_tag, text)
+    return text
+
+
+def _decoded(work: str) -> str:
     if not work.isascii():
         work = _strip_invisible(unicodedata.normalize("NFKC", work), joiners=True)
     if "\\/" in work:
@@ -57,12 +79,20 @@ def redact_secrets(text: str) -> str:
         if un == work:
             break
         work = un
-    if not _QUICK.search(work):
-        return text
-    out = work
-    for rx in (_DISCORD, _SLACK, _TELEGRAM, _TG_BARE, _TAIL):
-        out = rx.sub(_tag, out)
-    return out if out != work else text
+    return work
+
+
+def hide_key_lines(strings: list) -> list:
+    """A private key stands in a file as many short lines: everything between BEGIN and END is hashed."""
+    inside = 0
+    for i, s in enumerate(strings):
+        if "PRIVATE KEY-----" in s:
+            inside = 0 if "-----END" in s.rsplit("-----BEGIN", 1)[-1] else 200
+        elif inside:
+            inside -= 1
+            if re.fullmatch(r"[A-Za-z0-9+/=:, -]{4,120}", s):
+                strings[i] = _OPEN + "redacted:sha256-" + hashlib.sha256(s.encode()).hexdigest()[:8] + _CLOSE
+    return strings
 
 
 def scrub(text: str) -> str:

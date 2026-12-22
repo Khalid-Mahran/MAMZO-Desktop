@@ -26,7 +26,10 @@ def delete_analysis(analysis_id: uuid.UUID, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Analysis not found")
     if analysis_runner.busy(item):
         raise HTTPException(status_code=409, detail="This analysis is still running")
-    history.delete(db, item)
+    try:
+        history.delete(db, item)
+    except history.InUse:
+        raise HTTPException(status_code=409, detail="This file is still in use, for example by a scan. Try again in a moment.")
     return {"deleted": 1}
 
 
@@ -38,7 +41,11 @@ def delete_all(db: Session = Depends(get_db)):
         if analysis_runner.busy(item):
             busy += 1
             continue
-        history.delete(db, item)
+        try:
+            history.delete(db, item)
+        except history.InUse:
+            busy += 1
+            continue
         n += 1
     analysis_runner.remove_orphans(db)
     return {"deleted": n, "still_running": busy}

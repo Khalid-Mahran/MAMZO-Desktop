@@ -3,7 +3,7 @@ import re
 from urllib.parse import urlsplit
 
 from app.services.static_analysis import deadline
-from app.services.static_analysis.sanitize import REDACTED_URL, redact_secrets, scrub
+from app.services.static_analysis.sanitize import REDACTED_URL, redact_secrets, scrub, hide_key_lines
 
 _MAXLEN = 300
 
@@ -52,7 +52,7 @@ def extract_strings(data: bytes, min_len: int, cap: int, whole: bool = False) ->
             break
         keep(utf16_all, m, 2, "utf-16-le")
     truncated = len(ascii_all) > cap or len(utf16_all) > cap
-    return {"ascii": ascii_all[:cap], "utf16": utf16_all[:cap], "truncated": truncated}
+    return {"ascii": hide_key_lines(ascii_all[:cap]), "utf16": hide_key_lines(utf16_all[:cap]), "truncated": truncated}
 
 
 _URL = re.compile(r"https?://[^\s\"'<>\\]{4,200}", re.I)
@@ -215,7 +215,7 @@ def find_iocs(strings: dict, totals: dict | None = None) -> dict:
         paths += _PATH.findall(s)
         browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
     urls = [re.sub(r"^(https?://[^/]*\.(?:com|org|net))0[^/]?$", r"\1", _trim(u), flags=re.I) for u in urls]  # the byte after the address in a certificate is an ASCII 0
-    urls = [u for u in urls if "%" not in u.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1] and not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
+    urls = [u for u in urls if "%" not in u.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1] and not _boring_url(u) and not ("\u27e6redacted:" in u and re.search(r"discord|slack|bot\d", u, re.I))]  # a webhook is listed only in exfil_endpoints, with its secret hashed
     ips = [i for i in ips if not _boring_ip(i)]
     if totals is not None:
         totals.update({k: n for k, n in (("web addresses", len(set(urls))), ("IP addresses", len(set(ips))), ("host names", len(set(hosts))), ("e-mail addresses", len(set(emails))), ("registry keys", len(set(regs))), ("file paths", len(set(paths)))) if n > 200})

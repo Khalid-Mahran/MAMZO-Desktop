@@ -56,7 +56,7 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
             for r in f["dns"]:
                 put(net, r["name"].lower(), w, f"{tag}: DNS lookup in frame {r['first_frame']}")
                 for a in r["answers"]:
-                    names.setdefault(a, r["name"].lower())
+                    names.setdefault(a, set()).add(r["name"].lower())
             for r in f["conversations"]:
                 if pcap.to_everybody(r["server"]):
                     continue
@@ -85,7 +85,7 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
                 v = (r.get("process_id") or {}).get("value", "")
                 if v.isdecimal():
                     pids.setdefault(int(v), {})[w] = f"{tag}: line {r['process_id']['line']}"
-    for a, name in names.items():  # the capture shows which address the name got, and whether that address answered
+    for a, name in ((a, x) for a, all_names in names.items() for x in sorted(all_names)):  # the capture shows which address the name got, and whether that address answered
         got = net.get(a, {}).get("pcap", "")
         if got and "NO ANSWER" not in got and "REFUSED" not in got and "DNS lookup" in net.get(name, {}).get("pcap", ""):
             net[name]["pcap"] = f"{net[name]['pcap'].replace('DNS lookup', 'name lookup')}, which gave {a}; then {got}"

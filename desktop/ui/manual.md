@@ -21,7 +21,7 @@ On Linux, closing the MAMZO window stops it. If MAMZO opened in an ordinary brow
 
 ### Run from source (optional)
 
-Needs Python 3.11 or newer.
+Needs Python 3.11, 3.12 or 3.13.
 
 ```
 git clone https://github.com/Khalid-Mahran/MAMZO-Desktop.git
@@ -289,6 +289,12 @@ Upgrade on Linux: close MAMZO, unpack the new version and run its install.sh. Th
 | Windows SmartScreen blocks MAMZO.exe | More info, then Run anyway |
 | The sample vanished after download | Antivirus removed it. Use a password ZIP or an isolated VM |
 | An encrypted ZIP is not opened | Enter the password before choosing the file |
+| An encrypted ZIP in the History lost its contents after an update | A new version analyses old files again, and the password was never stored. Type it and choose the ZIP again |
+| "The stored copy of this file is missing or cannot be opened" | The antivirus removed or blocked the copy in MAMZO's data folder. Work in an isolated VM and exclude that folder there |
+| Windows opens a browser tab instead of a window | Install the Microsoft Edge WebView2 Runtime |
+| `MAMZO.exe scan FILE` prints nothing on Windows | The packaged Windows app has no console. Run the command from source: python desktop/launcher.py scan FILE |
+| "Move MAMZO to the Applications folder" on macOS | Drag MAMZO.app to Applications and open it from there; a downloaded app runs from a temporary place |
+| "Docker on this computer translates Intel programs" | On a Mac with Apple silicon Docker may not be able to record Linux programs. Use an Intel or AMD computer |
 | Linux opens a browser tab | Install Chromium (sudo apt install chromium) and start MAMZO again: it then has its own window |
 | VirusTotal tab says no API key | Add a key in Services |
 | The Graph shows one dot | A single .exe has no relations. Try a ZIP or a file with URLs |

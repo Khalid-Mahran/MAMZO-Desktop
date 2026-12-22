@@ -52,16 +52,28 @@ def analyze(name: str, buf, opts: dict | None = None, sample=None) -> dict:
     if len(buf) > MAX_BYTES:
         raise EvidenceError(f"File is larger than {MAX_BYTES // (1024 * 1024)} MB")
     deadline.start(SECONDS)
-    kind = detect(bytes(buf[:65536]))
+    first = bytes(buf[:4])
+    if first[:3] == b"\xef\xbb\xbf" or first[:2] in (b"\xff\xfe", b"\xfe\xff"):  # text saved by a Windows program
+        head = bytes(buf[:65536]).decode("utf-8-sig" if first[:1] == b"\xef" else "utf-16", "replace").encode("utf-8", "replace")
+    else:
+        head = None
+    if head and not trace.looks_like(bytes(buf[:65536])):
+        kind = detect(head)
+        if kind in ("strace", "speakeasy", "memtext") and len(buf) <= 130 * 1024 * 1024:
+            plain = bytes(buf).decode("utf-8-sig" if first[:1] == b"\xef" else "utf-16", "replace").encode("utf-8", "replace")
+        else:
+            plain = buf
+    else:
+        kind, plain = detect(bytes(buf[:65536])), buf
     sha = hashlib.sha256()
     for i in range(0, len(buf), 1 << 20):
         sha.update(buf[i:i + (1 << 20)])
     from app.services.dynamic import findings
 
     if kind in ("strace", "speakeasy"):
-        found = findings.parse_file(kind, buf)
+        found = findings.parse_file(kind, plain)
     else:
-        found = {"pcap": pcap, "trace": trace, "dump": minidump, "memtext": memtext}[kind].parse(buf, opts or {})
+        found = {"pcap": pcap, "trace": trace, "dump": minidump, "memtext": memtext}[kind].parse(plain, opts or {})
     if kind in ("strace", "speakeasy", "dump"):
         findings.mark_hidden(found, sample)
     return _redact_tree({"kind": kind, "kind_label": KINDS[kind], "name": name, "sha256": sha.hexdigest(), "size_bytes": len(buf), "findings": found})

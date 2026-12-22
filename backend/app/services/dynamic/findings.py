@@ -138,7 +138,7 @@ def from_speakeasy(rep: dict) -> dict:
 
 
 def from_strace(text: str, guest: dict | None = None) -> dict:
-    p = strace.parse(text)
+    p = strace.parse(text, "/work" if guest else "")
     g = guest or {}
     resolvers = {str(x) for x in g.get("resolvers") or []} | {"127.0.0.1", "127.0.0.53", "::1"}
     notes = []
@@ -172,6 +172,8 @@ def from_strace(text: str, guest: dict | None = None) -> dict:
             first["target"] = strace._clip(str(g.get("program") or ""))
         if not started:
             notes = ["The program did NOT start" + (f" ({first['failed']})" if first else "") + ", so nothing is known about its behaviour. It may be made for another processor or need libraries that the sandbox does not have."] + [n for n in notes if "No notable" not in n]
+            if "PTRACE_TRACEME" in str(g.get("output")) and "not implemented" in str(g.get("output")):
+                notes = ["The program did NOT start: Docker on this computer translates Intel programs in a way that cannot be recorded. The fault is not in the program. A Linux VM on an Intel or AMD computer can run it."]
             if g.get("output"):
                 notes.append("Message: " + strace._clip(str(g["output"]), 250))
     texts = [str(m.get("text"))[:400] for m in g.get("memory") or [] if isinstance(m, dict)]

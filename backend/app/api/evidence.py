@@ -14,7 +14,7 @@ from app.api.analysis import _result_for
 from app.core.database import get_db
 from app.models.investigation import Investigation
 from app.services import behavior, evidence
-from app.services.analysis_runner import _open_sample, still_there, write_private
+from app.services.analysis_runner import GONE, _open_sample, still_there, write_private
 from app.services.dynamic import findings, sandbox
 from app.services.evidence import EvidenceError, correlate, store
 from app.services.static_analysis import codemap, deadline, elf_parse, reference, yara_scan
@@ -96,7 +96,7 @@ def _sample(item: Investigation):
         with _open_sample(item.stored_path) as data:
             yield data
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
+        raise HTTPException(status_code=404, detail=GONE)
 
 
 def _code_path(item) -> Path:
@@ -195,7 +195,7 @@ def yara_scan_sample(analysis_id: uuid.UUID, rules: UploadFile | None = File(Non
     text = None
     if rules is not None:
         raw = rules.file.read(yara_scan.MAX_RULES + 1)
-        text = raw.decode("utf-8", "replace")
+        text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
     try:
         with _open_sample(item.stored_path) as data:
             out = yara_scan.scan(data, text)
@@ -206,7 +206,7 @@ def yara_scan_sample(analysis_id: uuid.UUID, rules: UploadFile | None = File(Non
             gaps.append("Only the first 256 MB of the file were scanned.")
         return {**out, "not_scanned": " ".join(gaps) or None}
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
+        raise HTTPException(status_code=404, detail=GONE)
     except yara_scan.YaraError as err:
         raise HTTPException(status_code=422, detail=str(err))
 
@@ -232,4 +232,4 @@ def compare_original(analysis_id: uuid.UUID, file: UploadFile = File(...), db: S
     except AnalysisTimeout:
         raise HTTPException(status_code=504, detail="The comparison took too long and was stopped")
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="Sample file not found in quarantine")
+        raise HTTPException(status_code=404, detail=GONE)

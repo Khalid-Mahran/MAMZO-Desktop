@@ -52,6 +52,15 @@ def fail(text: str) -> None:
         pass
     if sys.platform.startswith("linux") and shutil.which("notify-send") and os.environ.get("DISPLAY", os.environ.get("WAYLAND_DISPLAY")):
         subprocess.run(["notify-send", "MAMZO", text], stderr=subprocess.DEVNULL, timeout=10, check=False)
+    elif getattr(sys, "frozen", False) and os.environ.get("MAMZO_HEADLESS") != "1":  # the packaged apps have no console to print on
+        try:
+            if sys.platform == "win32":
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(0, text, "MAMZO", 0x10)
+            elif sys.platform == "darwin":
+                subprocess.run(["osascript", "-e", "on run a", "-e", 'display alert "MAMZO" message (item 1 of a)', "-e", "end run", text], timeout=120, check=False)
+        except (OSError, AttributeError, subprocess.SubprocessError):
+            pass
     sys.exit(1)
 
 
@@ -213,6 +222,12 @@ def show_native_window(port: int) -> bool:
     except Exception:
         return False
     try:
+        if sys.platform == "win32":
+            from webview.platforms import winforms
+
+            if getattr(winforms, "renderer", "") == "mshtml":  # the old Internet Explorer engine would show an empty window
+                say("The Microsoft Edge WebView2 Runtime is not installed. MAMZO opens in the browser instead.")
+                return False
         api = Api()
         api._window = webview.create_window(
             "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TICKET']}", js_api=api, width=1320, height=860,
@@ -285,6 +300,8 @@ def main() -> None:
         from app.services.static_analysis.yara_scan import child_main as yara_main
         yara_main()
         return
+    if getattr(sys, "frozen", False) and len(sys.argv) == 2 and os.path.isfile(sys.argv[1]):  # a file dropped on the program: open the window
+        del sys.argv[1]
     if sys.argv[1:] and "--mcp" not in sys.argv[1:]:  # the command line, also in the packaged app; a wrong command gets the usage text
         sys.path.insert(0, str(HOME / "backend"))
         from app.cli import entry

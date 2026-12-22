@@ -61,6 +61,19 @@ def _seconds(text: str):
     return ((h * 60 + mi) * 60 + s) * 10**7 + int((m[4] or "").ljust(7, "0"))
 
 
+def _days_after(first: str, now: str, base) -> int | None:
+    """Days between two dates as Procmon wrote them. Which number is the month is known only when the first date is the one the user gave."""
+    a, b = ([int(x) for x in re.findall(r"\d+", s)[:3]] for s in (first, now))
+    for y, m, d in ((0, 1, 2), (2, 0, 1), (2, 1, 0)):
+        try:
+            one, two = (date(x[y] + (2000 if x[y] < 100 else 0), x[m], x[d]) for x in (a, b))
+        except (ValueError, IndexError):
+            continue
+        if one == base or m == 1 and y == 0 or max(a[m], a[d], b[m], b[d]) > 12:
+            return (two - one).days
+    return None
+
+
 class _Bytes(io.RawIOBase):
     """Read an mmap or bytes as a stream without copying it."""
 
@@ -112,7 +125,8 @@ def parse(buf, opts: dict) -> dict:
     tcol = next((c for c in ("time of day", "date & time", "relative time") if c in ix), None)
     procs, ops, groups, matched, total, bad = Counter(), Counter(), {g: [] for g in GROUPS}, 0, 0, 0
     counts, remotes, pids, persist = Counter(), {}, Counter(), []
-    lo = hi = prev = day_text = None
+    lo = hi = prev = day_text = first_day = None
+    dates: dict = {}
     odd_words = 0
     days = 0
     try:
@@ -130,10 +144,14 @@ def parse(buf, opts: dict) -> dict:
                 ticks, odd_words = None, odd_words + 1
             if ticks is not None:
                 if tcol == "date & time":
-                    d = re.sub(r"[^\d./-]+", " ", _TIME.split(row[ix[tcol]][:60])[0]).strip()
-                    days += day_text is not None and d != day_text
-                    day_text = d
-                elif prev is not None and prev - ticks > 3600 * 10**7:
+                    day_text = re.sub(r"[^\d./-]+", " ", _TIME.split(row[ix[tcol]][:60])[0]).strip()
+                    if day_text not in dates and len(dates) < 5000:
+                        dates[day_text] = _days_after(first_day, day_text, base) if dates else 0
+                        first_day = first_day or day_text
+                        if dates[day_text] is None:
+                            dates[day_text] = len(dates) - 1
+                    days = dates.get(day_text, days)
+                elif prev is not None and prev - ticks > 3 * 3600 * 10**7:
                     days += 1  # events are in time order, so a jump back means that the recording ran past midnight
                 elif prev is not None and days and ticks - prev > 23 * 3600 * 10**7:
                     days -= 1  # two events around midnight in the wrong order

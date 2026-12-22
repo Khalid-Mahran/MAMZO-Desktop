@@ -11,10 +11,16 @@ for k, v in {"DATABASE_URL": "sqlite://", "REDIS_URL": "redis://127.0.0.1:1/0", 
     os.environ.setdefault(k, v)
 
 from app.services import evidence
-from app.services.dynamic import findings, guest, strace
+from app.services.dynamic import findings, strace
 from app.services.evidence import correlate
 from app.services.static_analysis import packing, sanitize
 from test_evidence import C, REQ, RESP, S, _eth, _ip4, _tcp, pcap, talk
+
+
+try:
+    from app.services.dynamic import guest
+except ImportError:  # Windows: this part runs only inside the Linux container
+    guest = None
 
 
 def acts(text):
@@ -100,6 +106,7 @@ def test_missing_parts_of_a_run_are_said():
     assert strace.parse(run + "7 clone(child_stack=NULL, flags=CLONE_UNTRACED|SIGCHLD) = -1 EPERM (Operation not permitted)\n")["events"][-1]["cat"] == "evasion"
 
 
+@pytest.mark.skipif(guest is None, reason="runs in the Linux container")
 def test_closed_and_large_files_are_listed(tmp_path, monkeypatch):
     real = os.walk
     monkeypatch.setattr(guest.os, "walk", lambda top: real(tmp_path) if top == "/work" else iter(()))

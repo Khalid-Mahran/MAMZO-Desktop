@@ -4,6 +4,7 @@ Status flow (matches docs/api-contract.md): queued -> running -> completed | fai
 No database schema change: the result is a JSON file `<stored_path>.static.json` (mode 0600).
 """
 import contextlib
+import errno
 import json
 import logging
 import mmap
@@ -28,18 +29,28 @@ log = logging.getLogger("mamzo.analysis")
 TIME_LIMIT = float(os.environ.get("MAMZO_ANALYSIS_SECONDS", "120"))
 
 
+GONE = "The stored copy of this file is missing or cannot be opened. An antivirus program may have removed or blocked it."
 LARGE_BYTES = 64 * 1024 * 1024  # above this the file is memory-mapped, not read into RAM
 
 
 @contextlib.contextmanager
 def _open_sample(path: str):
     """Yield the sample as bytes (small) or a read-only mmap (large). The OS pages it in on demand."""
-    with open(path, "rb") as f:
-        if os.fstat(f.fileno()).st_size > LARGE_BYTES:
-            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                yield mm
-        else:
-            yield f.read()
+    small = None
+    try:
+        f = open(path, "rb")
+        if os.fstat(f.fileno()).st_size <= LARGE_BYTES:
+            with f:
+                small = f.read()  # closed before the work starts: Windows cannot delete a file that is open
+    except OSError as err:
+        if err.errno in (errno.ENOENT, errno.EINVAL, errno.EACCES, errno.EPERM):  # an antivirus program removes a sample or refuses to open it
+            raise FileNotFoundError(err.errno, GONE) from err
+        raise
+    if small is not None:
+        yield small
+        return
+    with f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+        yield mm
 
 
 class AnalysisError(Exception):
@@ -198,7 +209,7 @@ def _run(db: Session, item: Investigation) -> dict:
             raise AnalysisError(404, "This analysis was deleted")
         item.status = "failed"
         db.commit()
-        raise AnalysisError(404, "Sample file not found in quarantine")
+        raise AnalysisError(404, GONE)
     except (deadline.AnalysisTimeout, BufferError) as err:
         if isinstance(err, BufferError) and str(item.id) not in _timed_out:
             log.exception("analysis %s failed", item.id)

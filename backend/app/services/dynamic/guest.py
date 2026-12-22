@@ -42,6 +42,9 @@ def fence():
         code = []
         ins = lambda c, k, t=0, f=0: code.append(struct.pack("<HBBI", c, t, f, k & 0xFFFFFFFF))  # noqa: E731
         ins(LD, 0)
+        if clone == 56:
+            ins(0x35, 0x40000000, 0, 1), ins(RET, 0x50000 | 38)  # the same calls under other numbers (x32)
+        ins(J, 424, 0, 1), ins(RET, deny)  # pidfd_send_signal: which process it reaches cannot be seen here
         for nr in kills:  # process 1 and the recorder are out of reach; a signal to "everybody" would hit them too, so it is answered and not sent
             ins(J, nr, 0, 9), ins(LD, 16)
             ins(J, 1, 5, 0), ins(J, me, 4, 0), ins(J, -me, 3, 0), ins(J, 0, 3, 0), ins(J, -1, 2, 0)
