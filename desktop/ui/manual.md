@@ -161,7 +161,7 @@ The **Inspect any file** button (next to **Choose files**) opens a file that is 
 - every Windows program (PE) found inside or after the file, with where it starts, its size and its model score; a program is accepted only if its headers are valid, so random bytes that happen to read "MZ" are ignored;
 - Linux programs (ELF), which are found but not scored;
 - ZIP, RAR or 7z archives hidden in pictures, media or unknown files;
-- the verdict light for the worst program found. A picture, sound, video or plain text file with no program in it is green with no percentage. A document (PDF, Office, RTF, HTML) is grey, because macros, scripts and links in it are not checked. An archive is grey, because its contents are compressed and were not checked; a script is grey, because the model cannot score it.
+- the verdict light for the worst program found. A picture, sound, video or plain text file with no program in it is green with no percentage. Documents, mails, scripts and archives have no light; they get one of the three answers above.
 
 Press **Open full analysis** next to a program to cut it out in memory and open it in the normal tabs. Limits: files up to 200 MB; data hidden in pixels or sound (steganography) and programs that are compressed or encrypted inside the file cannot be seen. The normal **Choose files** button still accepts only programs and ZIP files; for anything else it tells you to use **Inspect any file**.
 
