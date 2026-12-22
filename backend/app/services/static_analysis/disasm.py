@@ -13,7 +13,8 @@ import pefile
 from app.services.static_analysis import dotnet
 
 MAX_INSTRUCTIONS = 200
-NO_ENTRY = "This file has no entry point: it is a library that other programs call."
+NO_ENTRY = "This library has no entry point: other programs call its functions."
+NO_LINK = "This is an object file: it is not linked yet and has no entry point."
 MAX_BYTES = 2048
 
 
@@ -46,8 +47,8 @@ def _elf_entry(data, max_instructions: int) -> dict:
         return {**no, "reason": str(e)}
     how = {62: ("x64", capstone.CS_ARCH_X86, capstone.CS_MODE_64), 3: ("x86", capstone.CS_ARCH_X86, capstone.CS_MODE_32), 183: ("ARM64", capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM),
            40: ("ARM", capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM)}.get(elf["machine"])
-    if not elf["entry"]:
-        return {**no, "reason": NO_ENTRY}
+    if not elf["entry"] and elf["type"] in (1, 3):
+        return {**no, "reason": NO_LINK if elf["type"] == 1 else NO_ENTRY}
     start = elf["entry"]
     if elf["machine"] == 40 and start & 1:  # ARM: an odd address means the short Thumb instructions
         start, how = start - 1, ("ARM (Thumb)", capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
@@ -108,9 +109,9 @@ def disassemble_entry(data: bytes, max_instructions: int = MAX_INSTRUCTIONS) -> 
                 "instructions": [], "calls": []}
     name, cs_arch, cs_mode = arch
     entry_rva = pe.OPTIONAL_HEADER.AddressOfEntryPoint
-    if not entry_rva:
-        return {"supported": False, "reason": NO_ENTRY, "instructions": [], "calls": []}
     managed = dotnet.byte_code_only(pe)
+    if not entry_rva and (managed or pe.is_dll()):
+        return {"supported": False, "reason": "This is a .NET program: Windows starts its byte code by itself, so there is no processor code at an entry point. Open it with ILSpy or dnSpy." if managed else NO_ENTRY, "instructions": [], "calls": []}
     base = pe.OPTIONAL_HEADER.ImageBase
     try:
         offset = pe.get_offset_from_rva(entry_rva)

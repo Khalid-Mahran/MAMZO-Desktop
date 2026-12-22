@@ -140,7 +140,7 @@ def build(root: dict, root_data: bytes, max_depth: int = 10, max_nodes: int = 50
         with z:
             place = 0
             try:
-                with deadline.earlier(RESERVE):
+                with deadline.earlier(min(RESERVE, deadline.left() / 4)):
                     for place, info in enumerate(infos):
                         deadline.check()
                         if info.is_dir():

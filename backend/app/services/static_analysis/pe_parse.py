@@ -171,6 +171,19 @@ MAX_RESOURCES = 200
 MAX_RESOURCE_ENTROPY_BYTES = 8 * 1024 * 1024
 
 
+def _symbols(data, at: int, n: int) -> bool:
+    """Do these bytes look like a real symbol table? Nearly every entry names a section that can exist and a known kind of symbol."""
+    k = good = seen = 0
+    while k < min(n, 400):
+        e = bytes(data[at + 18 * k:at + 18 * k + 18])
+        if len(e) < 18:
+            return False
+        seen += 1
+        good += -2 <= int.from_bytes(e[12:14], "little", signed=True) <= 200 and (e[16] <= 18 or 100 <= e[16] <= 107 or e[16] == 255) and e[17] < 20
+        k += 1 + e[17]
+    return good >= 0.9 * seen
+
+
 def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
     """Overlay = bytes after the last section. Signature = the Authenticode blob in the security directory.
 
@@ -216,7 +229,7 @@ def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
         at, n = pe.FILE_HEADER.PointerToSymbolTable, pe.FILE_HEADER.NumberOfSymbols
         if at == end and n:
             names = int.from_bytes(data[at + 18 * n:at + 18 * n + 4], "little")
-            if ov_size <= 18 * n + max(names, 4) + 512:
+            if 18 * n + names <= ov_size <= 18 * n + max(names, 4) + 512 and _symbols(data, at, n):
                 overlay["looks_like"] = "symbol table of the compiler"
     if after:
         overlay["after_signature"] = after

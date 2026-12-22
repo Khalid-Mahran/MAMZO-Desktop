@@ -151,7 +151,7 @@ def parse(buf, opts: dict) -> dict:
                         if dates[day_text] is None:
                             dates[day_text] = len(dates) - 1
                     days = dates.get(day_text, days)
-                elif prev is not None and prev - ticks > 3 * 3600 * 10**7:
+                elif prev is not None and (prev - ticks > 12 * 3600 * 10**7 or prev >= 18 * 3600 * 10**7 and prev - ticks > 3 * 3600 * 10**7):
                     days += 1  # events are in time order, so a jump back means that the recording ran past midnight
                 elif prev is not None and days and ticks - prev > 23 * 3600 * 10**7:
                     days -= 1  # two events around midnight in the wrong order

@@ -90,7 +90,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
             _table(doc, ["Type", "Detail"], [[i["type"], i["detail"]] for i in a["indicators"]])
     elif st.get("elf"):
         el = st["elf"]
-        _kv(doc, [(k.replace("_", " "), ", ".join(v) if isinstance(v, list) else v) for k, v in el.items() if k not in ("sections", "segments", "anomalies")])
+        _kv(doc, [(k.replace("_", " "), ", ".join(v) if isinstance(v, list) else v) for k, v in el.items() if k not in ("overlay", "sections", "segments", "anomalies")])
         _table(doc, ["Section", "Size", "Entropy", "Flags"], [[s["name"], s["size"], s["entropy"], ("X " if s["executable"] else "") + ("W" if s["writable"] else "")] for s in el.get("sections", [])])
         if el.get("anomalies"):
             doc.add_heading("Odd things in the header", 2)

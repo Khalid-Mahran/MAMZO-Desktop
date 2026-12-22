@@ -35,3 +35,9 @@ def none() -> bool:
     """True when no time at all is left."""
     t = _until.get()
     return t is not None and time.monotonic() > t
+
+
+def left() -> float:
+    """Seconds until the limit; a large number when there is none."""
+    t = _until.get()
+    return 1e9 if t is None else max(0.0, t - time.monotonic())

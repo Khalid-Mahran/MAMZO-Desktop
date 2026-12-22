@@ -111,7 +111,10 @@ def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
         ar.append("يبدو أن الملف مضغوط أو يخفي شيفرته، وهذا شائع في البرمجيات الخبيثة، لكن بعض البرامج السليمة تفعله أيضًا.")
 
     ov = (st.get("structure") or st.get("elf") or {}).get("overlay") or {}
-    if (ov.get("size") or 0) >= 1024 and ov.get("looks_like") != "symbol table of the compiler" and "pyinstaller_bundle" not in kinds:
+    if (ov.get("size") or 0) >= 1024 and ov.get("looks_like") == "symbol table of the compiler" and ov["size"] > 4 << 20:
+        en.append(f"{ov['size']} bytes stand behind the end of the program and are declared as a symbol table of the compiler. That is a lot for one.")
+        ar.append(f"يوجد بعد نهاية البرنامج {ov['size']} بايت مسجلة على أنها جدول رموز المترجم، وهذا حجم كبير لجدول كهذا.")
+    elif (ov.get("size") or 0) >= 1024 and ov.get("entropy") != 0 and ov.get("looks_like") != "symbol table of the compiler" and "pyinstaller_bundle" not in kinds:
         en.append(f"{ov['size']} bytes stand behind the end of the program" + (f" (they begin like a {ov['looks_like']})" if ov.get("looks_like") else "") + ". Installers keep their files there, and some programs hide data there.")
         ar.append(f"يوجد بعد نهاية البرنامج بيانات إضافية حجمها {ov['size']} بايت. برامج التثبيت تضع ملفاتها هناك، وبعض البرامج تخفي بيانات هناك.")
 

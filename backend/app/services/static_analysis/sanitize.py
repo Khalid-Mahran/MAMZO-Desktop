@@ -26,7 +26,8 @@ _TAIL = re.compile(r"((?:webhooks/\d{5,25}[^\w\u27e6]{1,3}|\bbot\d{6,12}:|servic
 # Other credentials: a password in an address, a key in a query, and tokens that are known by their first letters.
 _URLPW = re.compile(r"(\b[a-z][a-z0-9+.-]{1,15}://[^\s:/@\"'<>\u27e6]{0,64}:)((?!\u27e6)[^\s/@\"'<>]{1,128})(?=@[\w\[])", re.I)
 _QUERY = re.compile(r"([?&;](?:access_?token|auth(?:_?key|_?token)?|api_?key|token|key|pass(?:word|wd)?|pwd|secret|sig(?:nature)?)=)((?!\u27e6)[^\s&\"'<>#]{6,})", re.I)
-_PREFIX = re.compile(r"((?<![\w-])(?:gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-|sk_live_|rk_live_|sk-ant-|AKIA|ASIA|AIza|npm_|hf_))([\w-]{12,})")
+_PREFIX = re.compile(r"((?<![\w-])(?:gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-|sk_live_|rk_live_|sk-ant-|AKIA|ASIA|AIza))([\w-]{12,})")
+_PREFIX2 = re.compile(r"((?<![\w-])(?:npm_(?=[A-Za-z0-9]{36}\b)|hf_(?=[A-Za-z0-9]{30,}\b)))([A-Za-z0-9]{30,})")
 _PEM = re.compile(r"(-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----)((?!\s*\u27e6)[^-]{8,})")
 _OPEN, _CLOSE = "\u27e6", "\u27e7"
 REDACTED_URL = re.compile(r"(?:https?://)?[\w.:/\-]*" + _OPEN + r"redacted:sha256-[0-9a-f]{8}" + _CLOSE, re.I)
@@ -37,7 +38,7 @@ def _tag(m) -> str:
 
 
 _QUICK = re.compile(r"webhooks|services[/\\]T|bot\d|\d:AA|://[^\s/@]{0,200}@|[?&;]\w{0,12}(?:token|key|auth|pass|pwd|secret|sig)\w{0,6}=|gh[pousr]_|github_pat_|xox[abeprs]-|xapp-|glpat-|[sr]k_live_|sk-ant-|AKIA|ASIA|AIza|npm_|hf_|PRIVATE KEY", re.I)
-_ALL = (_DISCORD, _SLACK, _TELEGRAM, _TG_BARE, _TAIL, _URLPW, _QUERY, _PREFIX, _PEM)
+_ALL = (_DISCORD, _SLACK, _TELEGRAM, _TG_BARE, _TAIL, _URLPW, _QUERY, _PREFIX, _PREFIX2, _PEM)
 
 
 def redact_secrets(text: str) -> str:
@@ -83,15 +84,14 @@ def _decoded(work: str) -> str:
 
 
 def hide_key_lines(strings: list) -> list:
-    """A private key stands in a file as many short lines: everything between BEGIN and END is hashed."""
-    inside = 0
+    """A private key stands in a file as many short lines: those between BEGIN and END are hashed. Without an END there is no key, only its name."""
     for i, s in enumerate(strings):
-        if "PRIVATE KEY-----" in s:
-            inside = 0 if "-----END" in s.rsplit("-----BEGIN", 1)[-1] else 200
-        elif inside:
-            inside -= 1
-            if re.fullmatch(r"[A-Za-z0-9+/=:, -]{4,120}", s):
-                strings[i] = _OPEN + "redacted:sha256-" + hashlib.sha256(s.encode()).hexdigest()[:8] + _CLOSE
+        if "PRIVATE KEY-----" not in s or "-----BEGIN" not in s or "-----END" in s.rsplit("-----BEGIN", 1)[-1]:
+            continue
+        end = next((k for k in range(i + 1, min(i + 200, len(strings))) if "-----END" in strings[k]), None)
+        for k in range(i + 1, end or i):
+            if re.fullmatch(r"[A-Za-z0-9+/=]{4,120}", strings[k]):
+                strings[k] = _OPEN + "redacted:sha256-" + hashlib.sha256(strings[k].encode()).hexdigest()[:8] + _CLOSE
     return strings
 
 

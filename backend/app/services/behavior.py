@@ -234,7 +234,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
                 base = re.split(r"[\\/]", e["target"].lower())[-1]
                 if e["act"] == "start the sample":
                     made.add(e["target"])
-                elif e["act"] in ("delete", "delete at the next start") and not e.get("failed") and (e["target"] in made or (name and base == name)):
+                elif not e.get("origin") and e["act"] in ("delete", "delete at the next start") and not e.get("failed") and (e["target"] in made or (name and base == name)):
                     put("T1070.004", "seen", tag, f"it deletes {'its own file' if name and base == name else 'a program it had placed'}: {e['target'][:140]} ({_ref(k, f, e)})")
                     break
             mine = [e for e in f["events"] if not e.get("origin")]
@@ -246,7 +246,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
             acts = {e["act"] for e in mine}
             if {"write into another process", "change a thread of another process"} <= acts:
                 put("T1055.012", "seen", tag, "it writes into another process and then changes where the thread of that process goes on" + (", after removing the image of the process" if "remove the image of a process" in acts else ""))
-            clock = f["counts"].get("read the clock", 0)
+            clock = sum(e.get("times", 1) for e in mine if e["act"] == "read the clock") if any(e.get("origin") for e in f["events"]) else f["counts"].get("read the clock", 0)
             if clock >= 1000:
                 put("T1497.003", "seen", tag, f"it reads the clock {clock} times")
             odd = [m for m in f.get("odd_memory") or [] if m.get("program_header")]
@@ -280,7 +280,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
         elif k == "pcap":
             for r in f["http"]:
                 if r["request_utc"]:
-                    line.append({"time": r["request_utc"], "source": tag, "what": r["method"], "target": r["url"] + (f" -> {r['status']}" if r["status"] else " (answer not in the capture)" if r.get("answer") == "unknown" else " (no answer)"), "ref": f"frame {r['request_frame']}", "times": 1})
+                    line.append({"time": r["request_utc"], "source": tag, "what": r["method"], "target": r["url"] + (f" -> {r['status']}" if r["status"] else " (answered, but not with HTTP)" if r.get("answer") == "other" else " (answer not in the capture)" if r.get("answer") == "unknown" else " (no answer)"), "ref": f"frame {r['request_frame']}", "times": 1})
             for r in f["dns"]:
                 if r["time_utc"]:
                     line.append({"time": r["time_utc"], "source": tag, "what": "DNS lookup", "target": r["name"], "ref": f"frame {r['first_frame']}", "times": 1})

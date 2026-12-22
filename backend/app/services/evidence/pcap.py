@@ -271,7 +271,7 @@ def _requests(side, server, room: int):
 
 
 def _responses(side, requests, late):
-    """The answers in order, each as (number of its request, answer), and whether every byte of this direction is in the capture.
+    """The answers in order, each as (number of its request, answer), whether packets are missing, and whether something that is not HTTP follows.
     `late`: the capture began in the middle of the connection, so the first answers can belong to requests that are not in it."""
     data, marks, gap = side.join()
     pos, out, k, n = 0, [], 0, 0
@@ -304,7 +304,8 @@ def _responses(side, requests, late):
         pos = end
         if code == 101 or method == "CONNECT" and code < 300:
             break
-    return dict(out), gap or pos != len(data) and k < len(requests)
+    rest, begun = pos < len(data) and k < len(requests), data[pos:pos + 5] == b"HTTP/"
+    return dict(out), gap or rest and (late or begun), rest and not begun
 
 
 def _sni(data: bytes) -> str | None:
@@ -497,14 +498,14 @@ def parse(buf, opts: dict) -> dict:
                 s["client"], s["server"] = s["server"], s["client"]
         if reqs:
             holes += gap
-            resps, unsure = _responses(v, reqs, not s.get("syn"))
+            resps, unsure, other_talk = _responses(v, reqs, not s.get("syn"))
             for i, r in enumerate(reqs):
                 a = resps.get(i)
                 lost += bool(unsure and not a)
                 http.append({"stream": s["id"], "client": _ep(s["client"]), "server": _ep(s["server"]), "method": r["method"], "host": r["host"], "url": r["url"],
                              "user_agent": r["user_agent"], "request_utc": iso(r["t"]), "request_frame": r["frame"], "request_last_frame": r["last_frame"], "request_body_bytes": r["body_bytes"],
                              "status": a and a["status"], "response_utc": a and iso(a["t"]), "response_frame": a and a["frame"], "response_last_frame": a and a["last_frame"],
-                             "response_type": a and a["content_type"], "response_body_bytes": a and a["body_bytes"], "answer": "yes" if a else "unknown" if unsure or not v.segs and v.base is None else "none",
+                             "response_type": a and a["content_type"], "response_body_bytes": a and a["body_bytes"], "answer": "yes" if a else "other" if other_talk and not unsure else "unknown" if unsure or not v.segs and v.base is None else "none",
                              "seconds": round(a["t"] - r["t"], 3) if a and a["t"] is not None and r["t"] is not None else None, "_t": r["t"] or 0})
         elif 53 in (s["client"][1], s["server"][1]):  # DNS over TCP: every message has its length in front
             for side in (c, v):

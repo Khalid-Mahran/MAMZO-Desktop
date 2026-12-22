@@ -89,7 +89,7 @@ def parse(text: str, folder: str = "") -> dict:
         if not name or name[0] in "/\0":
             return name
         top = at and at[2] or ((held(p, at[1]) or ("",))[0] if at and at[1].isdecimal() else where_is(p))
-        return posixpath.normpath(top + "/" + name) if top[:1] == "/" else name
+        return posixpath.normpath(top.rstrip("/") + "/" + name) if top[:1] == "/" else name
     first = last = None
     total = 0
     root = None
@@ -242,7 +242,7 @@ def parse(text: str, folder: str = "") -> dict:
         elif call in ("symlink", "symlinkat", "link", "linkat") and len(strs) > 1:
             at = _AT.search(bare, bare.find('""') + 2)
             to = full(pid, strs[1], at)
-            what = strs[0] if strs[0][:1] == "/" else posixpath.normpath(posixpath.dirname(to) + "/" + strs[0]) if to[:1] == "/" and call.startswith("sym") else strs[0]
+            what = strs[0] if strs[0][:1] == "/" else posixpath.normpath(posixpath.dirname(to).rstrip("/") + "/" + strs[0]) if to[:1] == "/" and call.startswith("sym") else strs[0]
             if not err and len(links) < 5000:
                 if call.startswith("sym"):
                     links[to] = what

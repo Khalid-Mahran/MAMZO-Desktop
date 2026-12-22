@@ -43,7 +43,7 @@ def _evidence(ev: dict) -> dict:
         if k == "pcap":
             body |= {"frames": f["frames"], "first_packet": f["first_packet_utc"], "last_packet": f["last_packet_utc"], "http_exchanges": f["http_total"], "answered": f["http_answered"],
                      "http": [f"frame {r['request_frame']} {r['request_utc']} {r['method']} {r['url']} -> "
-                              + (f"{r['status']} in frame {r['response_frame']}" if r["status"] else "answer not in the capture" if r.get("answer") == "unknown" else "no answer") for r in f["http"][:60]],
+                              + (f"{r['status']} in frame {r['response_frame']}" if r["status"] else "answered, but not with HTTP" if r.get("answer") == "other" else "answer not in the capture" if r.get("answer") == "unknown" else "no answer") for r in f["http"][:60]],
                      "dns_names": [r["name"] for r in f["dns"][:60]], "tls_server_names": sorted({r["server_name"] for r in f["tls"]})[:60],
                      "repeated_connections": [f"{c['client']} -> {c['server']}:{c['port']}, {c['connections']} times, median gap {c['repeats']['median_seconds']} s"
                                               for c in f["conversations"] if c["repeats"] and c["repeats"]["regular"]]}
