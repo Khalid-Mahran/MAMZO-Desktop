@@ -128,7 +128,7 @@ def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: d
                 "archive_members": (st.get("archive") or {}).get("entries"),
             },
             "4_code_analysis": {
-                "obfuscation_techniques": st["packing"]["indicators"] or "no packing indicators found",
+                "obfuscation_techniques": [i for i in st["packing"]["indicators"] if i["type"] != "pyinstaller_bundle"] or "no packing indicators found",
                 "archive_indicators": (st.get("archive") or {}).get("indicators"),
                 "suspicious_code_segments": "see the code map in the Disassembly tab",
                 "embedded_resources": _resource_summary(st.get("resources")),
@@ -148,8 +148,9 @@ def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: d
             },
             "7_detection_and_signatures": {
                 "av_detection": NP,
-                "yara_rules": [r["rule"] for r in (st.get("yara") or {}).get("rules", [])] or "no rule generated (no usable indicators)",
-                "mitre_attack": [f"{m['technique_id']} {m['name']}" for m in st.get("mitre", [])] or ND,
+                "yara_rules": [r["rule"] for r in (st.get("yara") or {}).get("rules", [])] or "no rule generated (no specific string; imports alone are not enough)",
+                "mitre_attack": [f"{m['technique_id']} {m['name']}" for m in st.get("mitre", [])] or _weak(st),
+                "rules_matched": [f"{h['rule_id']} {h['name']} ({h['strength']})" for h in st.get("heuristics") or []] or "none",
                 "mitre_note": "mapped from imports/strings indicators, not observed behavior",
                 "ecosystem_graph": {
                     "nodes": len((st.get("graph") or {}).get("nodes", [])),
@@ -174,6 +175,11 @@ def build_report(info: dict, st: dict, evidence: dict | None = None, behavior: d
             "11_verdict_light": verdict_light(st),
         },
     }
+
+
+def _weak(st: dict) -> str:
+    ids = sorted({t for h in st.get("heuristics") or [] for t in h["techniques"]})
+    return "none kept" + (f"; only weak rules point to {', '.join(ids)}, see section 9b or the Behavior tab" if ids else "")
 
 
 def _resource_summary(res: dict | None):
@@ -218,6 +224,11 @@ def to_markdown(rep: dict) -> str:
             L += _evidence_md(body)
         else:
             for k, v in body.items():
+                if k == "yara_rules" and isinstance(v, list):  # kept exactly, or the rule would not match; every line is printable ASCII
+                    L.append("- **yara rules**:")
+                    for rule in v:
+                        L += ["", "```yara", *rule.split("\n"), "```", ""]
+                    continue
                 L.append(f"- **{k.replace('_', ' ')}**: {_fmt(v)}")
         L.append("")
     return "\n".join(L)

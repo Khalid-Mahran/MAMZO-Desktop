@@ -147,6 +147,22 @@ def _cert_info(cert) -> dict:
     }
 
 
+def _unsigned_room(table: bytes) -> int:
+    """Bytes in the certificate table that belong to no signature. The table is not covered by the signature, so data can be hidden there."""
+    at = extra = 0
+    while at + 8 <= len(table):
+        n = struct.unpack_from("<I", table, at)[0]
+        if n < 8 or at + n > len(table):
+            break
+        body = table[at + 8:at + n]
+        if body[:1] == b"\x30" and len(body) > 4:
+            k = body[1] & 127 if body[1] & 128 else 0
+            used = 2 + k + (int.from_bytes(body[2:2 + k], "big") if k else body[1])
+            extra += len(body[used:].rstrip(b"\0"))
+        at += (n + 7) & ~7
+    return extra + len(table[at:].rstrip(b"\0"))
+
+
 def verify(data, pe: pefile.PE) -> dict:
     """Never raises. `integrity` is one of: valid_for_this_file, file_modified_after_signing, signature_broken, not_checked."""
     out = {"integrity": "not_checked", "digest_match": None, "signature_math": None, "signer": None, "signers": 0,
@@ -162,6 +178,7 @@ def verify(data, pe: pefile.PE) -> dict:
             out["detail"] = "unsupported certificate entry (only PKCS#7 signatures are read)"
             return out
         blob = bytes(data[off + 8:off + dw_len])
+        out["hidden_bytes"] = _unsigned_room(bytes(data[off:off + length]))
         sd = _signed_data(blob)
         algo, signed_digest, content_raw = _spc_digest(sd)
         actual = authenticode_hash(data, pe, algo)
@@ -190,7 +207,7 @@ def verify(data, pe: pefile.PE) -> dict:
             out["integrity"] = "valid_for_this_file"
         else:
             out["integrity"] = "not_checked"
-        out["detail"] = "Offline check only. valid_for_this_file means the signature fits this exact file, not that the signer is trusted."
+        out["detail"] = "Offline check only. valid_for_this_file means the signed parts of the file were not changed, not that the signer is trusted. The table of the signature itself is not signed."
     except Exception as exc:  # hostile or damaged blobs must never stop the analysis
         out["integrity"], out["detail"] = "not_checked", f"could not read the signature ({type(exc).__name__})"
     return out

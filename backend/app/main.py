@@ -7,6 +7,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import OperationalError
 
+from app.version import VERSION
+
 from app.api import aiconnect, analysis, evidence, files, health, history, inspectfile, intel, modelinfo
 
 _desktop = bool(os.environ.get("MAMZO_SETTINGS"))
@@ -52,7 +54,7 @@ app = FastAPI(
     docs_url=None if _desktop else "/docs", redoc_url=None if _desktop else "/redoc", openapi_url=None if _desktop else "/openapi.json",
     title="MAMZO API",
     description="Multi-Artifact Malware Zone Observer",
-    version="0.2.1",
+    version=VERSION,
 )
 
 app.add_middleware(BodyLimit)

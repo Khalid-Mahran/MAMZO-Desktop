@@ -350,6 +350,8 @@ def light_for(prob) -> str:
 
 _SCRIPT_NAME = re.compile(r"\.(?:ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta|sh|py|pyw|pl|rb|php|lnk|reg|scr|jar)$", re.I)
 
+_PLAIN_NAME = re.compile(r"\.(?:txt|csv|tsv|log|md|json|ini)$", re.I)  # opening these shows text and starts nothing
+
 
 def _verdict(execs: list, ident: dict, name: str = "") -> dict:
     scored = [e for e in execs if (e.get("ml") or {}).get("available")]
@@ -373,6 +375,9 @@ def _verdict(execs: list, ident: dict, name: str = "") -> dict:
     if ident["format"] == "SCRIPT" or _SCRIPT_NAME.search(name):
         return {"light": "grey", "label": "No verdict", "percent": None,
                 "basis": "This is a script or another file that can run commands. The model only scores Windows (PE) programs, so read it before you run it.", "caution": CAUTION}
+    if ident["kind"] not in ("image", "media") and not (ident["kind"] == "text" and _PLAIN_NAME.search(name)):
+        return {"light": "grey", "label": "Not checked: no program found", "percent": None,
+                "basis": f"No program was found inside ({ident['description']}). Files like this can hold macros, scripts or links that start something, and those are not checked here.", "caution": CAUTION}
     what = "This file is not a program and no program was found inside it" if ident["kind"] != "program" else "No valid program found"
     return {"light": "green", "label": "No program found", "percent": None, "basis": what + ".", "caution": CAUTION}
 

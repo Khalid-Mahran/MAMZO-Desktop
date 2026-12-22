@@ -150,7 +150,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
                        ("Chat webhooks / bot endpoints", "exfil_endpoints"), ("Gateway-style URLs (.php .asp .bin)", "gateway_urls"),
                        ("Browser / chat-app data paths", "browser_data_paths"), ("Text typical of stealers / ransomware / onion services", "family_markers")):
         vals = st["iocs"].get(key, [])
-        doc.add_heading(f"{label} ({len(vals)})", 2)
+        doc.add_heading(f"{label} ({len(vals)})" + (", the first 100 are shown" if len(vals) > 100 else ""), 2)
         _bullets(doc, vals[:100]) if vals else doc.add_paragraph("none")
 
     doc.add_heading("6. Heuristics and ATT&CK", 1)
@@ -178,7 +178,7 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     doc.add_heading("8. YARA", 1)
     rules = (st.get("yara") or {}).get("rules", [])
     if not rules:
-        doc.add_paragraph("No rule generated: no usable strings or imports.")
+        doc.add_paragraph("No rule generated: no specific string was found, and imports alone are not enough.")
     for ru in rules:
         doc.add_paragraph(clean(ru["artifact"]), style="Heading 3")
         _mono(doc, ru["rule"])

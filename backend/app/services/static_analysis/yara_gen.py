@@ -5,6 +5,8 @@ review them and test against clean files before use.
 """
 import re
 
+from app.services.static_analysis.strings_iocs import _is_gateway
+
 MAX_STRINGS = 8
 MAX_IMPORTS = 4
 WANTED = ("process_injection", "network", "anti_analysis", "hooking", "service_control", "crypto", "kernel")
@@ -14,7 +16,9 @@ GENERIC_IMPORTS = {"InternetOpen", "InternetOpenA", "InternetOpenW", "connect", 
                    "getaddrinfo", "gethostbyname"}
 GENERIC_STRINGS = ("schemas.microsoft.com", "schemas.openxmlformats", "www.w3.org", "microsoft.com/", "windowsupdate",
                    "google\\update", "google.com/", "verisign.com", "digicert.com", "symantec.com", "sectigo.com",
-                   "github.com", "python.org", "apache.org", "currentversion\\run", "software\\microsoft\\windows\\currentversion\\explorer", "openssl.org", "mozilla.org", "thawte", "usertrust", "sectigo", "comodo", "ocsp.", "nsis.sf.net", "sysprep", "gnu.org")
+                   "github.com", "python.org", "apache.org", "currentversion\\run", "software\\microsoft\\windows\\currentversion\\explorer", "openssl.org", "mozilla.org", "thawte", "usertrust", "sectigo", "comodo", "ocsp.", "nsis.sf.net", "sysprep", "gnu.org",
+                   "numpy.org", "scipy.org", "launchpad.net", "qt.io", "curl.se", "curl.haxx.se", "spdx.org", "kitware.com", "adobe.com", "pypi.org", "readthedocs", "debian.org", "ubuntu.com", "sourceforge.net", "rust-lang.org", "golang.org", "zlib.net", "unicode.org",
+                   "stackoverflow.com", "sqlite.org", "boost.org", "llvm.org", "khronos.org", "ietf.org", "iana.org", "wikipedia.org", "bugzilla", "example.com", "globalsign.", "letsencrypt", "entrust.net", "godaddy.com", "wixtoolset", "electronjs.org", "chromium.org", "nodejs.org", "java.com", "oracle.com", "opensource.org", "creativecommons.org")
 _SAFE = re.compile(r"^[\x20-\x7e]{5,200}\Z")
 _SYSTEM_PATH = re.compile(r"(?i)^[a-z]:\\(?:windows|program files|programdata|users)\\")  # system folders: clean software has such paths too
 
@@ -38,6 +42,9 @@ def _rule(art: dict) -> str | None:
             break
     # Imports alone are too common to identify anything (three WinINet or service APIs match every updater or installer): a specific string is required.
     if not strings:
+        return None
+    # One ordinary web address is in many unrelated programs: a second string, a watched import or a drop-point style address is needed.
+    if len(strings) == 1 and not imports and re.match(r"https?://", strings[0], re.I) and not _is_gateway(strings[0]) and not re.match(r"https?://\d", strings[0]) and (art.get("is_pe", True) or art.get("is_elf")):
         return None
     name = "MAMZO_" + art["sha256"][:12]
     is_pe = art.get("is_pe", True)  # a script or config inside a ZIP has no MZ header and no imports

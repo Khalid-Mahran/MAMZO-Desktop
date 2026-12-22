@@ -5,6 +5,7 @@ closer (same file, shared component, same import structure, shared network indic
 proof that two files belong to the same attack, and no probability is computed.
 """
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.fingerprint import Fingerprint
 from app.models.investigation import Investigation
 from app.services import app_settings
+from app.services.static_analysis.strings_iocs import says_nothing
 
 MIN_JACCARD = 0.6
 MIN_IMPORTS = 5  # tiny import sets are too common to say anything
@@ -66,6 +68,21 @@ def delete(db: Session, item: Investigation) -> None:
     db.commit()
 
 
+_RUNTIME = re.compile(r"^(?:msvcr|msvcp|vcruntime|ucrtbase|api-ms-win-|libgcc|libstdc|libwinpthread|python3)")
+# What the start-up code of the compiler imports into every program.
+_STARTUP = set("""queryperformancecounter getcurrentprocessid getcurrentthreadid getsystemtimeasfiletime gettickcount initializeslisthead rtlcapturecontext rtllookupfunctionentry rtlvirtualunwind
+isdebuggerpresent unhandledexceptionfilter setunhandledexceptionfilter getcurrentprocess terminateprocess isprocessorfeaturepresent getmodulehandlea getmodulehandlew getstartupinfoa getstartupinfow
+entercriticalsection leavecriticalsection initializecriticalsection initializecriticalsectionandspincount deletecriticalsection getlasterror setlasterror tlsalloc tlsgetvalue tlssetvalue tlsfree sleep virtualprotect virtualquery
+getprocaddress loadlibrarya loadlibraryw loadlibraryexw freelibrary getcommandlinea getcommandlinew exitprocess getstdhandle heapalloc heapfree heaprealloc getprocessheap heapsize rtlunwind rtlunwindex raiseexception encodepointer decodepointer
+multibytetowidechar widechartomultibyte getacp getoemcp getcpinfo isvalidcodepage getenvironmentstringsw freeenvironmentstringsw getstringtypew lcmapstringw getfiletype writefile getmodulefilenamew getmodulefilenamea
+__libc_start_main __cxa_finalize __gmon_start__ _itm_deregistertmclonetable _itm_registertmclonetable __stack_chk_fail __errno_location""".split())
+
+
+def _own(names) -> set:
+    """The imports that the author chose, without those that the compiler adds to every program."""
+    return {n for n in names if not _RUNTIME.match(n) and n.rsplit(".", 1)[-1] not in _STARTUP}
+
+
 def _jaccard(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
@@ -80,12 +97,12 @@ def compare(a: dict, b: dict) -> dict:
         reasons.append({"kind": "shared_component", "detail": f"{len(shared_nodes)} file(s) with the same SHA-256 appear in both", "items": shared_nodes[:20]})
     if a["imphash"] and a["imphash"] == b["imphash"]:
         reasons.append({"kind": "same_imphash", "detail": f"Same import hash {a['imphash']}"})
-    ia, ib = set(a["imports"]), set(b["imports"])
+    ia, ib = _own(a["imports"]), _own(b["imports"])
     if len(ia) >= MIN_IMPORTS and len(ib) >= MIN_IMPORTS:
         j = _jaccard(ia, ib)
         if j >= MIN_JACCARD:
             reasons.append({"kind": "similar_imports", "detail": f"Import overlap {j:.2f} (Jaccard, threshold {MIN_JACCARD})", "value": round(j, 3)})
-    net = sorted(set(a["network"]) & set(b["network"]))
+    net = sorted(u for u in set(a["network"]) & set(b["network"]) if not says_nothing(u))
     if net:
         reasons.append({"kind": "shared_network_indicator", "detail": f"{len(net)} URL/IP indicator(s) in both", "items": net[:20]})
     return {"reasons": reasons}

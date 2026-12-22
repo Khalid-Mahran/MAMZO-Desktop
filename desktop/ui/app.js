@@ -659,7 +659,7 @@ function saver(name, text, label) {
 
 function Yara() {
   const out = [...YaraScan(), h("div", { class: "note" }, DATA.yara.note)];
-  if (!DATA.yara.rules.length) out.push(h("div", {}, "No rule generated: no usable strings or imports."));
+  if (!DATA.yara.rules.length) out.push(h("div", {}, "No rule generated: no specific string was found, and imports alone are not enough."));
   DATA.yara.rules.forEach((r) => out.push(h("h3", {}, r.artifact), h("div", { class: "row" }, saver(`${r.sha256.slice(0, 12)}.yar`, r.rule)), h("pre", {}, r.rule)));
   return out;
 }
@@ -1375,7 +1375,7 @@ function CodeMap() {
     ...(c.call_sites.length ? [h("h3", {}, "Where interesting functions are called"), table(["Function", "Calls", "Places (inside function)", "Why it matters"], c.call_sites.map((s) => [s.function, String(s.calls), s.places.map((p) => p.address + (p.inside ? ` (${p.inside})` : "")).join(", "), s.note]))] : []),
     ...(c.decode_loops.length ? [h("h3", {}, "Loops that may decode data"), table(["Loop at", "XOR at", "Key"], c.decode_loops.map((l) => [l.address, l.xor_at, l.key]))] : []),
     ...(c.stack_text.length ? [h("h3", {}, "Text built piece by piece in memory"), table(["At", "Text"], c.stack_text.map((x) => [x.address, x.text]))] : []),
-    ...(c.tricks.length ? [h("h3", {}, "Instructions used to notice an analyst"), table(["At", "Instruction"], c.tricks.map((x) => [x.address, x.instruction]))] : []),
+    ...(c.tricks.length ? [h("h3", {}, "Instructions that read the clock, the CPU or system tables (also in normal programs)"), table(["At", "Instruction"], c.tricks.map((x) => [x.address, x.instruction]))] : []),
     h("div", { class: "note" }, c.note)];
 }
 

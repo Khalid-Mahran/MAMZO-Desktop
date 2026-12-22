@@ -46,9 +46,47 @@ def _elf_entry(data, max_instructions: int) -> dict:
     off = elf_parse.to_offset(elf, elf["entry"])
     if how is None or elf["e"] != "<" or off is None:
         return {**no, "reason": "The entry point is not in the file" if how else "Only x86, x64 and ARM programs are listed"}
-    out = [{"address": f"0x{i.address:x}", "bytes": i.bytes.hex(), "mnemonic": i.mnemonic, "operands": i.op_str, "note": None} for i in capstone.Cs(how[1], how[2]).disasm(bytes(data[off:off + MAX_BYTES]), elf["entry"], max_instructions)]
-    return {"supported": True, "arch": how[0], "entry_rva": f"0x{elf['entry']:x}", "image_base": "0x0", "truncated": len(out) >= max_instructions, "instructions": out, "calls": [],
+    names = _elf_calls(data, elf) if elf["machine"] in (3, 62) else {}
+    out = [{"address": f"0x{i.address:x}", "bytes": i.bytes.hex(), "mnemonic": i.mnemonic, "operands": i.op_str, "note": names.get(i.address)} for i in capstone.Cs(how[1], how[2]).disasm(bytes(data[off:off + MAX_BYTES]), elf["entry"], max_instructions)]
+    return {"supported": True, "arch": how[0], "entry_rva": f"0x{elf['entry']:x}", "image_base": "0x0", "truncated": len(out) >= max_instructions, "instructions": out, "calls": sorted({i["note"] for i in out if i["note"]}),
             "note": "Linear disassembly from the entry point. Not a decompiler; data bytes may be shown as instructions."}
+
+
+def _elf_calls(data, elf) -> dict:
+    """Address of a call or jump -> the library function it goes to, near the entry point."""
+    from app.services.static_analysis import elf_parse
+
+    slots = elf_parse.plt_names(data, elf, elf_parse.symbols(data, elf))
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64 if elf["machine"] == 62 else capstone.CS_MODE_32)
+    got = next((s["va"] for n in (".got.plt", ".got") for s in elf["sections"] if s["name"] == n), 0)
+
+    def slot(i):
+        m = re.search(r"\[(?:(rip|ebx) ([+-]) )?(0x[0-9a-f]+)\]", i.op_str)
+        if not m:
+            return None
+        n = int(m[3], 16) * (-1 if m[2] == "-" else 1)
+        return slots.get(n + (i.address + i.size if m[1] == "rip" else got if m[1] == "ebx" else 0))
+
+    def name(i):
+        if "[" in i.op_str:
+            return slot(i)
+        try:
+            off = elf_parse.to_offset(elf, int(i.op_str, 16))
+        except ValueError:
+            return None
+        for j in md.disasm(bytes(data[off:off + 16]), int(i.op_str, 16), 2) if off is not None else []:  # a small jump to the library
+            if j.mnemonic.endswith("jmp"):
+                return slot(j)
+            if not j.mnemonic.startswith("endbr"):
+                return None
+        return None
+
+    off = elf_parse.to_offset(elf, elf["entry"])
+    out = {}
+    for i in md.disasm(bytes(data[off:off + MAX_BYTES]), elf["entry"], 400):
+        if i.mnemonic.split()[-1] in ("call", "jmp") and (n := name(i)):
+            out[i.address] = n
+    return out
 
 
 def disassemble_entry(data: bytes, max_instructions: int = MAX_INSTRUCTIONS) -> dict:

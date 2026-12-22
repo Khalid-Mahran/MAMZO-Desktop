@@ -38,6 +38,18 @@ def _dotnet(pe, data) -> dict | None:
         return {"runtime_version": None, "note": "A CLR header is present but could not be read."}
 
 
+def _repro(pe) -> bool:
+    """Debug entry type 16: the linker wrote a hash where the build time normally is."""
+    d = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+    if len(d) < 7 or not d[6].VirtualAddress:
+        return False
+    try:
+        raw = pe.get_data(d[6].VirtualAddress, min(d[6].Size, 28 * 32))
+    except pefile.PEFormatError:
+        return False
+    return any(struct.unpack_from("<I", raw, i + 12)[0] == 16 for i in range(0, len(raw) - 27, 28))
+
+
 def describe(pe, data) -> dict:
     out = {"imphash": None, "dotnet": None, "anomalies": [], "tls_callbacks": None, "rich_header": None}
     try:
@@ -65,7 +77,11 @@ def describe(pe, data) -> dict:
                 if sec is not first and nm.lower() not in (".text", "code", ".code"):
                     an.append({"type": "entry_point_in_unusual_section", "detail": f"entry point is in {nm}, not the first or code section"})
         ts = pe.FILE_HEADER.TimeDateStamp
-        if ts == 0:
+        repro = any(d.struct.Type == 16 for d in getattr(pe, "DIRECTORY_ENTRY_DEBUG", None) or []) or _repro(pe)
+        out["timestamp_is_hash"] = repro
+        if repro:
+            pass  # a reproducible build: the field holds a hash of the file, not a time
+        elif ts == 0:
             an.append({"type": "zero_timestamp", "detail": "compile timestamp is 0 (stripped or reproducible build)"})
         elif ts > 1893456000:  # after 2030
             an.append({"type": "future_timestamp", "detail": "compile timestamp is far in the future (likely forged)"})

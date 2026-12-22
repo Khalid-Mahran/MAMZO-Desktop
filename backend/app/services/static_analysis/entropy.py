@@ -19,7 +19,7 @@ def _entropy(counts: list) -> float:
     n = sum(counts)
     if n == 0:
         return 0.0
-    return round(-sum((c / n) * math.log2(c / n) for c in counts if c), 4)
+    return abs(round(sum((c / n) * math.log2(c / n) for c in counts if c), 4))
 
 
 def is_sampled(size: int) -> bool:

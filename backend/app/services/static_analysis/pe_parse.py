@@ -64,7 +64,7 @@ API_TABLE = {
     "recv": ("network", "Receives data from a socket"),
     "gethostbyname": ("network", "Resolves a host name"),
     "getaddrinfo": ("network", "Resolves a host name"),
-    "DnsQuery": ("network", "Sends a DNS query"),
+    **{f"DnsQuery{x}": ("network", "Sends a DNS query") for x in ("", "_A", "_W", "_UTF8", "Ex")},
     "RegCreateKeyEx": ("registry_modification", "Creates a registry key"),
     "RegSetKeyValue": ("registry_modification", "Writes a registry value"),
     "RegDeleteValue": ("registry_modification", "Deletes a registry value"),
@@ -83,7 +83,7 @@ API_TABLE = {
     "OpenProcess": ("process_access", "Opens another process"),
     "CreateToolhelp32Snapshot": ("process_access", "Lists processes or modules"),
     "ZwLoadDriver": ("kernel", "Loads a driver"),
-    "ZwSetSystemInformation": ("kernel", "Changes system information from kernel mode"),
+    "ZwSetSystemInformation": ("kernel", "Changes system information; needs high rights"),
     "PsSetCreateProcessNotifyRoutine": ("kernel", "Registers a process-creation callback (driver)"),
     "PsSetLoadImageNotifyRoutine": ("kernel", "Registers an image-load callback (driver)"),
     "IoCreateDevice": ("kernel", "Creates a device object (driver)"),
@@ -270,7 +270,7 @@ def list_imports(pe: pefile.PE) -> list:
     return out
 
 
-def list_exports(pe: pefile.PE, cap: int = 200) -> list:
+def list_exports(pe: pefile.PE, cap: int = 2000) -> list:
     exp = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
     if not exp:
         return []

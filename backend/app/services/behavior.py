@@ -32,7 +32,7 @@ ADVICE = {
     "T1071.001": ("Web requests from a program that is not a browser; the same gap between requests; the user agent.", "Block the addresses at the proxy or firewall, and look for them in older proxy logs."),
     "T1105": ("Sysmon 11 (file created) for programs and scripts written by a program that also uses the network.", "Block program downloads for normal users at the proxy."),
     "T1112": ("Sysmon 12 to 14 (registry) for the keys in the evidence.", "Limit who can change machine keys."),
-    "T1547.001": ("Sysmon 13 on ...\\CurrentVersion\\Run and the Startup folder.", "Remove the value and the file it points to; list the autostart entries of all machines with Autoruns."),
+    "T1547.001": ("Sysmon 13 (registry value set) on ...\\CurrentVersion\\Run, and Sysmon 11 (file created) in the Startup folder.", "Remove the value and the file it points to; list the autostart entries of all machines with Autoruns."),
     "T1546.004": ("Changes in ~/.bashrc, ~/.profile and /etc/profile.d.", "Remove the added lines; compare the file with the one of a clean user."),
     "T1547.013": ("New files in ~/.config/autostart.", "Remove the entry and the program it starts."),
     "T1547.004": ("Sysmon 13 on ...\\Winlogon\\Shell and Userinit.", "Set the value back to the one of a clean machine and remove the file it points to."),
@@ -173,13 +173,13 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
             t["evidence"].append({"level": level, "source": source, "text": text})
 
     for h in st.get("heuristics") or []:
-        cap = h["rule_id"].startswith(("C-", "H-INJECT", "H-ANTIDEBUG", "H-REGWRITE", "H-PACKER", "H-UPX", "H-ENTROPY"))
+        cap = h["rule_id"].startswith("C-")  # one function or a high entropy alone is a hint
         for tid in h["techniques"]:
             put(tid, "can" if cap else "hint", "file", f"{h['name']}: " + "; ".join(str(e["detail"])[:120] for e in h["evidence"][:2]))
     for s in (code or {}).get("call_sites") or []:
         tid = _CATEGORY.get(s["category"])
         if tid:
-            put(tid, "can", "code", f"{s['function']} is called at {', '.join(p['address'] for p in s['places'][:4])}")
+            put(tid, "can" if (tech.get(tid) or {"levels": {}})["levels"].get("can") else "hint", "code", f"{s['function']} is called at {', '.join(p['address'] for p in s['places'][:4])}")
     if (code or {}).get("decode_loops"):
         loops = code["decode_loops"]
         put("T1140", "hint", "code", f"{len(loops)} loop(s) with XOR, the first at {loops[0]['address']} (key {loops[0]['key']}); checksums look like this too")
@@ -304,9 +304,9 @@ def ioc_rows(st: dict, items: list) -> list:
     for k, v in st["triage"]["hashes"].items():
         put(k, v, "the sample", "")
     not_plain = set(st.get("iocs_not_in_file") or [])
-    for k, t in (("urls", "url"), ("ipv4", "ip"), ("emails", "email"), ("registry_keys", "registry"), ("file_paths", "path"), ("exfil_endpoints", "webhook")):
+    for k, t in (("urls", "url"), ("ipv4", "ip"), ("emails", "email"), ("registry_keys", "registry"), ("file_paths", "path"), ("exfil_endpoints", "webhook"), ("browser_data_paths", "browser data"), ("family_markers", "marker")):
         for v in (st.get("iocs") or {}).get(k) or []:
-            put(t, v, "text in the file", "decoded" if v in not_plain else "yes")
+            put(t, v, "text in the file", ("compressed in the archive" if st.get("detected_type") == "zip" else "decoded") if v in not_plain else "yes")
     for it in items:
         f, k, tag = it["findings"], it["kind"], it["name"]
         yes = lambda x: {True: "yes", False: "no"}.get(x.get("in_file"), "")

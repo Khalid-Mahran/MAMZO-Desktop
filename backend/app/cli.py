@@ -1,6 +1,6 @@
 """Command line: python -m app.cli scan FILE [--lang en|ar] [--json] [--stix OUT.json]
 
-Static only: the file is read as bytes, never run. `evidence` reads recordings made elsewhere. Exit code of scan: 0 = green, 1 = amber, 2 = red, 3 = no verdict, 64 = bad input.
+Static only: the file is read as bytes, never run. `evidence` reads recordings made elsewhere. Exit code of scan: 0 = green (this does not mean safe), 1 = amber, 2 = red, 3 = no verdict, 64 = bad input.
 """
 import argparse
 import hashlib
@@ -10,6 +10,8 @@ import sys
 
 from app.services import validation
 from app.services.static_analysis import explain, inspector, pipeline, report, stix_export
+
+from app.version import VERSION
 
 _EXIT = {"green": 0, "amber": 1, "red": 2, "grey": 3}
 _DOT = {"red": "RED", "amber": "AMBER", "green": "GREEN", "grey": "GREY"}
@@ -65,6 +67,8 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
             print(" -", r)
         for t in st["graph"]["truncated"][:20]:
             print(f" ! NOT checked ({t['reason']}): {t['detail']}")
+        if lamp["light"] == "grey":
+            print(lamp["meaning"])
         print(ex["what_to_do_" + lang])
         print(ex["caution_" + lang])
     if stix_out:
@@ -119,6 +123,7 @@ def _evidence(a) -> int:
 
 def main(argv=None) -> int:
     ap = _Parser(prog="mamzo", description="Static malware triage. This command reads the file and does not run it.")
+    ap.add_argument("--version", action="version", version=f"MAMZO {VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("scan", help="scan one file")
     s.add_argument("file")

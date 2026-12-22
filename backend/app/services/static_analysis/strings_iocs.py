@@ -108,7 +108,7 @@ def _valid_ip(s: str) -> bool:
 
 
 _BORING_HOST = re.compile(r"(?:^|\.)(?:microsoft|windowsupdate|verisign|digicert|thawte|symcb|symcd|usertrust|sectigo|comodoca|"
-                          r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)\d{0,2}$", re.I)
+                          r"globalsign|godaddy|entrust|geotrust|letsencrypt|w3|openssl|mozilla|apache|xmlsoap|purl|schemas\.openxmlformats)\.(?:com|org|net)(?:0.?|\d{0,2})$", re.I)
 _OID_PREFIX = ("2.5.", "1.3.6.", "1.2.840.", "2.16.840.", "1.3.14.", "2.23.")
 
 
@@ -121,6 +121,18 @@ def _is_gateway(u: str) -> bool:
     if not path or not _GATEWAY_EXT.search(path + "?"):
         return False
     return "/" not in path or bool(re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?", host))
+
+
+_DOC_HOST = re.compile(r"(?:^|\.)(?:numpy|scipy|python|pypi|launchpad|qt|curl|spdx|kitware|adobe|github|gnu|debian|ubuntu|sourceforge|zlib|unicode|sqlite|boost|llvm|ietf|gitlab|stackoverflow|readthedocs|wikipedia|rust-lang|golang|nodejs|chromium|google|example)\.(?:com|org|net|io|se|dev)$", re.I)
+
+
+def says_nothing(u: str) -> bool:
+    """Vendor, licence and documentation addresses that unrelated programs share."""
+    try:
+        host = (urlsplit(u).hostname or "").rstrip(".") if "://" in u else ""
+    except ValueError:
+        return False
+    return bool(host) and bool(_BORING_HOST.search(host) or _DOC_HOST.search(host))
 
 
 def _boring_url(u: str) -> bool:
@@ -171,7 +183,7 @@ def _hashed(s: str) -> list:
     return out
 
 
-def find_iocs(strings: dict) -> dict:
+def find_iocs(strings: dict, totals: dict | None = None) -> dict:
     text = [redact_secrets(x) for x in list(strings["ascii"]) + list(strings["utf16"])]  # idempotent: also covers strings from other readers
     urls, ips, emails, regs, paths = [], [], [], [], []
     hooks, browser, marks = [], [], set()
@@ -187,9 +199,11 @@ def find_iocs(strings: dict) -> dict:
         regs += _REG.findall(s)
         paths += _PATH.findall(s)
         browser += [m.group(0) for m in _BROWSER_DATA.finditer(s)]
-    urls = [_trim(u) for u in urls]
+    urls = [re.sub(r"^(https?://[^/]*\.(?:com|org|net))0[^/]?$", r"\1", _trim(u), flags=re.I) for u in urls]  # the byte after the address in a certificate is an ASCII 0
     urls = [u for u in urls if "%" not in u.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1] and not _boring_url(u) and "\u27e6redacted:" not in u]  # a webhook is listed only in exfil_endpoints, with its secret hashed
     ips = [i for i in ips if not _boring_ip(i)]
+    if totals is not None:
+        totals.update({k: n for k, n in (("web addresses", len(set(urls))), ("IP addresses", len(set(ips))), ("e-mail addresses", len(set(emails))), ("registry keys", len(set(regs))), ("file paths", len(set(paths)))) if n > 200})
     return {
         "urls": _uniq(urls),
         "ipv4": _uniq(ips),

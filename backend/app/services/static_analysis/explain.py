@@ -24,26 +24,26 @@ _STRONG = ("C-INJECT", "C-HOLLOW")
 _AR_CAP = {
     "C-INJECT": "يستطيع حقن شيفرة داخل برنامج آخر",
     "C-HOLLOW": "يستطيع تفريغ برنامج آخر وتشغيل شيفرته الخاصة مكانه (process hollowing)",
-    "C-KEYLOG": "يستطيع تسجيل ما يُكتب على لوحة المفاتيح",
+    "C-KEYLOG": "يستطيع مراقبة لوحة المفاتيح (تستخدم هذه الدوال برامج تسجيل المفاتيح وبعض البرامج العادية أيضًا)",
     "C-DLEXEC": "يستطيع تنزيل شيء من الشبكة ثم تشغيل برنامج",
     "C-SERVICE": "يستطيع تثبيت خدمة ويندوز وتشغيلها",
     "C-SOCKET": "يستطيع الاتصال بجهاز عبر الشبكة",
     "C-HTTP": "يستطيع التحدث مع مواقع الويب",
     "C-PROCENUM": "يستطيع سرد البرامج قيد التشغيل",
     "C-ENCFILES": "يستطيع المرور على الملفات وتشفير بيانات (قد يكون برنامج فدية، وليس دليلًا)",
-    "C-PRIV": "يستطيع رفع صلاحياته",
+    "C-PRIV": "يستطيع تفعيل صلاحية موجودة لديه أصلًا",
     "C-ANTIDBG": "يستطيع التحقق مما إذا كانت أداة تحليل تراقبه",
 }
 
 
 _EN_CAP = {
-    "C-INJECT": "inject code into another program", "C-HOLLOW": "empty another program and run its own code in it (process hollowing)", "C-KEYLOG": "record what is typed on the keyboard",
+    "C-INJECT": "inject code into another program", "C-HOLLOW": "empty another program and run its own code in it (process hollowing)", "C-KEYLOG": "watch the keyboard (key loggers use these functions, and so do some normal window programs)",
     "C-DLEXEC": "download something and then start a program", "C-SERVICE": "install and start a Windows service", "C-SOCKET": "connect to another computer over the network", "C-HTTP": "talk to web sites",
-    "C-PROCENUM": "list the running programs", "C-ENCFILES": "go through files and encrypt data (this can be ransomware; it is not proof)", "C-PRIV": "raise its own rights", "C-ANTIDBG": "check whether an analysis tool is watching it",
+    "C-PROCENUM": "list the running programs", "C-ENCFILES": "go through files and encrypt data (this can be ransomware; it is not proof)", "C-PRIV": "switch on a right that it already has", "C-ANTIDBG": "check whether an analysis tool is watching it",
 }
 _SIG = {
-    "valid_for_this_file": ("It carries a digital signature that fits this file, so the file was not changed after signing. Whether the signer can be trusted is not checked.",
-                            "يحمل توقيعًا رقميًا يطابق هذا الملف، أي أنه لم يتغير بعد التوقيع. لا تتحقق الأداة من أن الموقّع موثوق."),
+    "valid_for_this_file": ("It carries a digital signature that fits this file: the signed parts were not changed after signing. Whether the signer can be trusted is not checked.",
+                            "يحمل توقيعًا رقميًا يطابق هذا الملف، أي أن الأجزاء الموقّعة لم تتغير بعد التوقيع. لا تتحقق الأداة من أن الموقّع موثوق."),
     "file_modified_after_signing": ("It carries a digital signature, but the file was CHANGED after it was signed. Do not trust the name of the publisher.",
                                     "يحمل توقيعًا رقميًا، لكن الملف تغيّر بعد توقيعه. لا تثق باسم الناشر."),
     "signature_broken": ("It carries a digital signature that is broken. Do not trust the name of the publisher.", "يحمل توقيعًا رقميًا تالفًا. لا تثق باسم الناشر."),
@@ -67,7 +67,16 @@ def explain(st: dict) -> dict:
         ar.append(f"من الدوال التي يستوردها: {_AR_CAP.get(h['rule_id'], h['name'])}. هذا ما يستطيع فعله وليس دليلًا على أنه فعله.")
 
     pk = st.get("packing") or {}
-    if pk.get("indicators"):
+    kinds = {i["type"] for i in pk.get("indicators") or []}
+    run = {s["name"] for s in (st.get("structure") or {}).get("sections") or [] if "X" in str(s.get("flags", "")).upper().replace("EXECUTE", "X") or s.get("executable")}
+    hides = kinds & {"known_packer_section", "packer_section_name", "upx_marker"} or any(i["type"] == "high_section_entropy" and (i["section"] in run or str(i["section"]).startswith("segment")) for i in pk.get("indicators") or [])
+    if "pyinstaller_bundle" in kinds:
+        en.append("It is a Python program packed into one file with PyInstaller, which many normal programs use.")
+        ar.append("هو برنامج بايثون مجمّع في ملف واحد بأداة PyInstaller، وهذا شائع في البرامج العادية.")
+    if "high_section_entropy" in kinds and not hides:
+        en.append("A data part of the file is compressed or encrypted. Pictures and other packed data look like this too.")
+        ar.append("جزء من بيانات الملف مضغوط أو مشفّر، والصور والبيانات المضغوطة تبدو هكذا أيضًا.")
+    if hides:
         en.append("The file looks packed or hides its code, which malware often does but legitimate software also does.")
         ar.append("يبدو أن الملف مضغوط أو يخفي شيفرته، وهذا شائع في البرمجيات الخبيثة، لكن بعض البرامج السليمة تفعله أيضًا.")
 
@@ -76,6 +85,10 @@ def explain(st: dict) -> dict:
         e, a = _SIG.get((sig.get("verification") or {}).get("integrity"), ("It carries a digital signature, but this tool could not check it.", "يحمل توقيعًا رقميًا، لكن الأداة لم تتمكن من فحصه."))
         en.append(e)
         ar.append(a)
+        if (sig.get("verification") or {}).get("hidden_bytes"):
+            n = sig["verification"]["hidden_bytes"]
+            en.append(f"{n} extra bytes stand in the table of the signature. The signature does not cover them, so something can be hidden there.")
+            ar.append(f"يوجد {n} بايت إضافي في جدول التوقيع لا يغطيها التوقيع، وقد يُخفى فيها شيء.")
     elif st.get("detected_type") == "pe":
         en.append("The file holds no digital signature, so there is no named publisher to check. (Windows keeps the signature of many of its own files in a separate catalog, which is not read here.)")
         ar.append("لا يحمل الملف توقيعًا رقميًا بداخله، فلا يوجد ناشر معروف يمكن التحقق منه. (يحفظ ويندوز توقيع كثير من ملفاته في كتالوج منفصل لا تقرؤه الأداة.)")

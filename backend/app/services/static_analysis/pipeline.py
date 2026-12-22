@@ -72,7 +72,10 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
             pk["indicators"].append({"type": "high_section_entropy", "section": f"segment at {s['address']}", "detail": f"entropy {s['entropy']} > 7.0 in executable bytes"})
             pk["assessment"] = "indicators present: confirm with a packer detector (e.g. Detect-It-Easy)"
     decoded = decode_strings.find(data) if detected_type == "pe" else None
-    base = strings_iocs.find_iocs(full)
+    totals: dict = {}
+    base = strings_iocs.find_iocs(full, totals)
+    if len(exports) >= 2000:
+        totals["exported functions"] = "more than 2000"
     iocs = packing.merge_script_iocs({k: list(v) for k, v in base.items()}, pk)
     if decoded:
         for k, vals in decode_strings.iocs_from(decoded).items():
@@ -101,10 +104,11 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "iocs_not_in_file": not_plain,
         "coverage": COVERAGE,
         "limitations": LIMITATIONS,
+        "cut_lists": totals,
     }
 
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 def _add_members(result: dict, evidence: list) -> None:
@@ -155,7 +159,7 @@ def analyze(
     if detected_type == "zip":
         _add_members(result, eco["evidence"])
     result["coverage"] = {**COVERAGE, **EXTRA_COVERAGE}
-    result["limitations"] = LIMITATIONS_V2
+    result["limitations"] = [f"Only the first {len(result['exports']) if k == 'exported functions' else 200} of {n} {k} are listed." for k, n in result["cut_lists"].items()] + LIMITATIONS_V2
     return _redact_tree(result)
 
 
