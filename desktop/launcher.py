@@ -165,6 +165,7 @@ def show_app_window(open_url: str) -> bool:
     """
     import shutil
     import subprocess
+    import tempfile
 
     env = dict(os.environ)
     env.pop("MAMZO_TOKEN", None)
@@ -178,11 +179,13 @@ def show_app_window(open_url: str) -> bool:
         if not exe:
             continue
         begin = time.monotonic()
-        try:
-            code = subprocess.run([exe, f"--app={open_url}", f"--user-data-dir={data_dir() / 'window'}", "--class=MAMZO", "--window-size=1280,860", "--no-first-run", "--no-default-browser-check",
-                                   "--disable-sync", "--disable-extensions", "--disable-background-networking"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
-        except OSError:
-            continue
+        # A profile for this run only: with a shared one the browser hands the window to an older MAMZO that is still open, and ends at once.
+        with tempfile.TemporaryDirectory(prefix="mamzo-window-", ignore_cleanup_errors=True) as profile:
+            try:
+                code = subprocess.run([exe, f"--app={open_url}", f"--user-data-dir={profile}", "--class=MAMZO", "--window-size=1280,860", "--no-first-run", "--no-default-browser-check",
+                                       "--disable-sync", "--disable-extensions", "--disable-background-networking"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+            except OSError:
+                continue
         if code == 0 or time.monotonic() - begin > 5:
             return True
     return False
