@@ -180,7 +180,18 @@ async function reportText(id) {
   try { const m = await fetch(`/api/reports/${id}?format=markdown`); return m.ok ? await m.text() : ""; } catch { return ""; }
 }
 
+// Everything that is not a program or a plain archive goes to the check for documents, mails and scripts.
+const OFFICE = /\.(?:(?:doc|xls|ppt)[xmb]|(?:dot|xlt|pot|pps)[xm]|(?:xla|ppa)m|od[tspg]|vsd[xm])$/i;
+async function isProgram(file) {
+  if (OFFICE.test(file.name)) return false;
+  try {
+    const b = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    return (b[0] === 0x4d && b[1] === 0x5a) || (b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46) || (b[0] === 0x50 && b[1] === 0x4b);
+  } catch { return true; }
+}
+
 async function analyze(file) {
+  if (!(await isProgram(file))) return inspectAny(file);
   try {
     status("Uploading to quarantine…");
     const meta = await upload(file);
@@ -220,6 +231,12 @@ async function analyzeMany(fileList) {
     PREFIX = `File ${i + 1} of ${files.length}: ${f.name}. `;
     status("");
     try {
+      if (!(await isProgram(f))) {
+        const fd = new FormData();
+        fd.append("file", f);
+        rows.push({ name: f.name, sid: null, doc: await postForm("/api/inspect", fd, "Sending the file…"), file: f });
+        continue;
+      }
       const meta = await upload(f, PASS.get(f) || pw);
       const idx = await openAnalysis(meta.analysis_id, f.name, { quiet: true, noShow: true });
       rows.push({ name: f.name, sid: idx == null ? null : SESSIONS[idx].id, d: idx == null ? null : SESSIONS[idx].DATA, err: null });
@@ -246,6 +263,7 @@ const sigShort = (sg) => !sg ? "n/a" : !sg.present ? "none" : ({ valid_for_this_
 const rowIdx = (r) => (r.sid == null ? -1 : SESSIONS.findIndex((t) => t.id === r.sid));
 
 function batchRow(r) {
+  if (r.doc) { const j = r.doc, n = (j.answer ? j.answer.findings.filter((x) => x.level !== "info").length : 0) + j.findings.filter((x) => x.level === "high").length; return [r.name, j.file_type.format, j.hashes.sha256.slice(0, 16), fmtBytes(j.size_bytes), "", `${n} finding${n === 1 ? "" : "s"}`, "", "", j.verdict.label, ""]; }
   if (r.sid == null) return [r.name, r.err === "deleted" ? "" : "refused", "", "", "", "", "", "", "", r.err || "failed"];
   const d = r.d, hits = d.risk.terms.heuristic_hits;
   const pk = d.packing.inside && d.packing.inside.length ? `inside: ${d.packing.inside.length} packed` : [...new Set(d.packing.indicators.map((i) => i.type === "known_packer_section" ? i.packer : ({ upx_marker: "UPX", packer_section_name: "UPX", pyinstaller_bundle: "PyInstaller", high_section_entropy: "high entropy" }[i.type] || i.type)))].join(", ");
@@ -262,10 +280,10 @@ function drawBatch(rows) {
   const box = $("batch");
   ROWS = rows;
   const data = rows.map(batchRow);
-  const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", "Model verdict", ""];
+  const head = ["File", "Type", "SHA-256 (start)", "Size", "Nodes", "Strong / weak hits", "Packing", "Signature", "Answer", ""];
   const csv = [head.slice(0, 9).concat(["Note"]), ...data].map((r) => r.map(csvCell).join(",")).join("\n");
-  const open = async (i) => { const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); };
-  const view = data.map((r, i) => r.map((c, j) => (j === 0 && rows[i].sid != null ? h("button", { class: "link", title: `Open ${c}`, onclick: () => open(i) }, c) : j === 9 ? (rows[i].sid != null ? h("div", {}, c ? h("div", { class: "status err" }, c) : "", h("button", { class: "ghost", onclick: () => open(i) }, "Open")) : c) : c)));
+  const open = async (i) => { if (rows[i].doc) return drawInspect(rows[i].file, rows[i].doc); const k = rowIdx(rows[i]); if (k >= 0) show(k); else await openAnalysis(rows[i].sid, rows[i].name); };
+  const view = data.map((r, i) => r.map((c, j) => (j === 0 && (rows[i].sid != null || rows[i].doc) ? h("button", { class: "link", title: `Open ${c}`, onclick: () => open(i) }, c) : j === 9 ? (rows[i].sid != null || rows[i].doc ? h("div", {}, c ? h("div", { class: "status err" }, c) : "", h("button", { class: "ghost", onclick: () => open(i) }, "Open")) : c) : c)));
   $("batchbtn").hidden = false;
   box.replaceChildren(h("h2", {}, `Batch results (${rows.length} files)`),
     h("div", { class: "row" }, saver("mamzo_batch.csv", "\ufeff" + csv),
@@ -538,6 +556,7 @@ function Overview() {
   const t = DATA.triage, pk = DATA.packing;
   return [
     ...Unread(),
+    ...(DATA.answer && DATA.answer.step !== "quiet" ? AnswerBlock(DATA.answer, true) : []),
     h("h3", {}, "Verdict"),
     lampOfData(),
     ...(((SESSIONS[CUR].BEH || {}).alarm || []).length ? [h("div", { class: "status warnbox" }, `The run showed that the program ${[...new Set(SESSIONS[CUR].BEH.alarm.map((x) => x.what))].join(", ")}. Treat it as suspicious, whatever colour the light has.`)] : []),
@@ -927,10 +946,10 @@ function HybridAnalysis() {
   return [...head, h("div", { class: cls }, HA.message || "Failed."), HA.link ? kv([["Hybrid Analysis page", HA.link]]) : null, again].filter(Boolean);
 }
 
-async function saveDocx(url, name, busy) {
+async function saveDocx(url, name, busy, body) {
   status(busy);
   let r;
-  try { r = await fetch(url); } catch { r = null; }
+  try { r = await fetch(url, body ? { method: "POST", body } : undefined); } catch { r = null; }
   if (!r || !r.ok) return status("Could not build the Word file" + (r ? ": " + await detail(r) : "."), true);
   const blob = await r.blob();
   if (window.pywebview && window.pywebview.api && window.pywebview.api.save_b64) {
@@ -1365,24 +1384,36 @@ async function openProgram(file, offset) {
   }
 }
 
+// The answer to "may I open it?": three steps, no number, and every step names what was found.
+function AnswerBlock(a, small) {
+  const WEIGHT = { high: "serious", warn: "check", info: "note" };
+  return [
+    ...(small ? [h("h3", {}, "Documents and other files in this archive"), h("div", { class: "ans " + a.step }, h("b", {}, a.label_en), h("b", { dir: "rtl", lang: "ar" }, a.label_ar))] : [h("div", { class: "ans big " + a.step }, h("b", {}, a.label_en), h("b", { dir: "rtl", lang: "ar" }, a.label_ar))]),
+    h("div", { class: "why" }, h("p", {}, a.why_en), h("p", { dir: "rtl", lang: "ar" }, a.why_ar)),
+    ...(a.findings.length ? [small ? null : h("h3", {}, "What was found"), table(["Weight", "Where", "Finding"], a.findings.map((f) => [h("span", { class: "tag " + (f.level === "high" ? "serious" : "weak") }, WEIGHT[f.level]), f.where, f.text]))] : []),
+    ...(a.unread.length ? [small ? null : h("h3", {}, "Not checked"), table(["Where", "Why"], a.unread.map((u) => [u.where, u.why]))] : []),
+    ...(small ? [] : [h("h3", {}, "What to do"), h("div", { class: "why" }, h("ul", {}, a.do_en.map((x) => h("li", {}, x))), h("ul", { dir: "rtl", lang: "ar" }, a.do_ar.map((x) => h("li", {}, x))))]),
+  ].filter(Boolean);
+}
 function drawInspect(file, j) {
-  const box = $("inspectview"), v = j.verdict;
+  const box = $("inspectview"), v = j.verdict, a = j.answer;
   const progs = j.programs.map((p) => [
     p.location, `${p.format} ${p.bits}-bit${p.is_dll ? " DLL" : ""}${p.machine ? " " + p.machine : ""}`, String(p.offset), fmtBytes(p.size),
     p.ml && p.ml.available ? `${Math.min(100, Math.floor(Math.round(p.ml.malicious_probability * 1e6) / 1e4))}%` : (p.ml ? p.ml.reason : ""),
     p.format === "PE" ? h("button", { class: "ghost", onclick: () => openProgram(file, p.offset) }, "Open full analysis") : "",
   ]);
   box.replaceChildren(
-    h("div", { class: "row" }, h("h2", { class: "mh" }, "Inspect any file")),
-    lamp(v.light, v.label, v.percent, true),
-    h("p", {}, v.basis),
+    h("div", { class: "row" }, h("h2", { class: "mh" }, line(j.filename)), h("button", { class: "ghost", onclick: () => { const fd = new FormData(); fd.append("file", file); saveDocx("/api/inspect/report", "mamzo_check.docx", "Building the Word report…", fd); } }, "Save as Word (.docx)")),
+    ...(a ? AnswerBlock(a, false) : []),
+    ...(!a || v.light !== "grey" && v.percent != null ? [lamp(v.light, v.label, v.percent, true), h("p", {}, v.basis)] : []),
+    ...(a && a.mail ? [h("h3", {}, "The mail"), kv(Object.entries(a.mail).filter(([, x]) => x))] : []),
+    ...(a && a.links.length ? [h("h3", {}, `Addresses in the file (${a.links.length})`), h("div", { class: "note" }, "An address in the list is not bad by itself. They are text here and cannot be clicked."), table(["Address", "Where", "How"], a.links.slice(0, 200).map((x) => [x.url, x.where, x.how])), ...cut(a.links, 200, "addresses")] : []),
     h("div", { class: "note" }, v.caution),
     h("h3", {}, "File"),
     kv([["Name", j.filename], ["Type", j.file_type.description], ["Size", fmtBytes(j.size_bytes)], ["SHA-256", j.hashes.sha256],
         ["Format ends at byte", j.format_ends_at === null || j.format_ends_at === undefined ? "not determined" : String(j.format_ends_at)],
         ["Programs found", String(j.programs.length)]]),
-    h("h3", {}, "Findings"),
-    j.findings.length ? h("ul", {}, j.findings.map((f) => h("li", { class: "f-" + f.level }, f.text))) : h("div", {}, "Nothing unusual found."),
+    ...(j.findings.length || !a ? [h("h3", {}, "Programs and extra data in the bytes"), j.findings.length ? h("ul", {}, j.findings.map((f) => h("li", { class: "f-" + f.level }, f.text))) : h("div", {}, "Nothing unusual found.")] : []),
     ...(j.programs.length ? [h("h3", {}, "Programs inside"), table(["Where", "Kind", "Starts at byte", "Size", "Model score", ""], progs)] : []),
     h("div", { class: "note" }, j.scope),
   );

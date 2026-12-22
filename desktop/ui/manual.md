@@ -142,6 +142,17 @@ The findings go into the report as section 9a. Limits: 500 MB for a file (60 MB 
 ### Report
 A Word (.docx) report, a Markdown report and the full JSON result, each with its Save... button. After analyzing several files, Experiment report (.docx) writes one Word file for the whole set (table of samples, ATT&CK and IOC counts, limitations) for a lab write-up. Fields MAMZO cannot know, such as the analyst name, say not provided.
 
+### Mails, documents and scripts: "may I open this file?"
+Drop a mail (.eml, .msg), a Word, Excel, PowerPoint, OpenDocument, RTF, PDF or OneNote file, a web page, a script or a shortcut into the window. MAMZO reads its bytes, also of files in files, and gives one of three answers in English and Arabic:
+
+- **Do not open it.** Something can start or fetch a program, or it is a known trick: a macro that starts by itself and runs programs, a template or object from the internet, DDE, an Equation Editor object, a program or script in a mail, a PDF action that starts a program, a page that builds a file by itself, an attached sign-in page, a link that shows another address than it has, or a mail whose sender failed the DMARC check.
+- **Ask before you open it.** It holds macros, scripts, a shortcut or the like without such a combination, or a part could not be read: a password, a damaged part, a RAR or 7z archive.
+- **Nothing found that starts by itself.** This is not proof that the file is safe.
+
+Under the answer stand every finding with its place, what could not be checked, what to do, the head of the mail and all addresses. **Save as Word** writes the same as a report. There is no percentage: the answer comes from fixed rules, and the model knows Windows programs only. No macro is run and no link is opened. Documents in a ZIP are checked too; the answer stands in its Overview. On the command line `scan` ends with 2, 1 or 3 for the three answers.
+
+What it does not see: text that is a trick without any code or link ("please pay to this account"), a new fault in Office or in the PDF reader, and where a link leads today.
+
 ### Inspect any file
 The **Inspect any file** button (next to **Choose files**) opens a file that is not a program: a picture, a PDF, a document, an archive, or anything else. MAMZO reads its bytes and never runs it or opens it in another program. It shows:
 

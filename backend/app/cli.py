@@ -9,7 +9,7 @@ import os
 import sys
 
 from app.services import validation
-from app.services.static_analysis import explain, inspector, pipeline, report, stix_export
+from app.services.static_analysis import documents, explain, inspector, pipeline, report, stix_export
 
 from app.version import VERSION
 
@@ -38,6 +38,8 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
         return 64
     name = validation.sanitize_filename(path.replace("\\", "/").split("/")[-1])
     try:
+        if data[:2] == b"PK" and documents.OFFICE_NAME.search(name):
+            raise validation.ValidationError(415, "a document")
         kind = validation.detect_file_type(data[:8])
     except validation.ValidationError:
         res = inspector.inspect(name, data)  # not a PE or ZIP: look for hidden programs instead
@@ -49,11 +51,20 @@ def _scan(path: str, lang: str, as_json: bool, stix_out: str | None) -> int:
             print(f"type: {res['file_type']['description']}   sha256: {res['hashes']['sha256']}")
             for f in res["findings"]:
                 print(" -", f["text"] if isinstance(f, dict) else f)
+            ans = res.get("answer")
+            for f in ans["findings"] if ans else []:
+                print(f" - [{f['level']}] {f['where']}: {f['text']}")
+            for u in ans["unread"] if ans else []:
+                print(f" ! NOT checked: {u['where']}: {u['why']}")
+            if ans:
+                print(ans["label_" + lang] + ": " + ans["why_" + lang])
+                for d in ans["do_" + lang]:
+                    print("   ", d)
             print(v["basis"])
             print(v["caution"])
         if stix_out:
             print("STIX export needs a full analysis of a PE, ELF or ZIP; not written.", file=sys.stderr)
-        return _EXIT[v["light"]]
+        return {"block": 2, "check": 1}.get((res.get("answer") or {}).get("step"), _EXIT[v["light"]]) if v["light"] == "grey" else _EXIT[v["light"]]
     st = pipeline.analyze(hashlib.sha256(data).hexdigest()[:32], name, kind, data)
     rep = report.build_report({"filename": name}, st)
     ex = rep["sections"]["10_plain_explanation"]

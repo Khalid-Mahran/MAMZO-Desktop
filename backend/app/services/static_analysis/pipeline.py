@@ -145,7 +145,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 def _add_members(result: dict, evidence: list) -> None:
@@ -198,6 +198,10 @@ def analyze(
         _add_members(result, eco["evidence"])
         packed = [ev["name"].split("!", 1)[-1] for ev in eco["evidence"] if any(p["type"] in ("packer_section_name", "known_packer_section") or p["type"] == "upx_marker" and "probably packed" in p["detail"] for p in ev["packing_indicators"])]
         result["packing"]["inside"] = packed[:50]
+        from app.services.static_analysis import deadline, documents
+
+        with deadline.earlier(3):
+            result["answer"] = documents.examine(filename, bytes(data) if len(data) <= documents.TOTAL_BYTES else b"", {"format": "ZIP" if len(data) <= documents.TOTAL_BYTES else "HUGE"}, zip_password)
         result["packing"]["assessment"] = "only the archive itself was measured here; " + (f"packed programs inside: {', '.join(packed[:10])}" + (f" and {len(packed) - 10} more" if len(packed) > 10 else "") if packed else "the programs inside show no packer names")
     result["coverage"] = {**COVERAGE, **EXTRA_COVERAGE}
     result["limitations"] = [f"Only the first {len(result['exports']) if k == 'exported functions' else 200} of {n} {k} are listed." for k, n in result["cut_lists"].items()] + ([f"This is a Go program. Go keeps its texts without separators, and for {len(result['open_end'])} address(es) the end could not be told: the last letters can belong to another text."] if result.get("open_end") else []) + LIMITATIONS_V2

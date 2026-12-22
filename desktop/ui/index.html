@@ -30,11 +30,11 @@
   <div id="status" class="status" role="status" aria-live="polite" hidden></div>
   <section id="start" class="page">
     <div id="drop" class="drop" aria-label="Files to analyze">
-      <h2>Analyze a file</h2>
-      <p>Drop files anywhere in this window. MAMZO reads Windows programs (.exe, .dll), Linux programs (ELF) and ZIP archives, up to 5 GB.</p>
+      <h2>May I open this file?</h2>
+      <p>Somebody received a file and asks whether to open it? Drop it anywhere in this window: a mail (.eml, .msg), a Word, Excel, PowerPoint or PDF document, a script, an archive or a program. MAMZO reads it and never opens it.</p>
       <div class="row"><button id="pick" type="button">Choose files</button>
-      <button id="inspectbtn" type="button" class="ghost" title="Any file: picture, PDF, document, archive. Looks for a program hidden inside it.">Inspect any file</button></div>
-      <p class="note">Several files give a results table. ZIPs inside a ZIP are opened in memory only, and members over 50 MB are skipped.</p>
+      <button id="inspectbtn" type="button" class="ghost" title="Looks for a program hidden in the bytes of any file, for example in a picture">Inspect any file</button></div>
+      <p class="note">Programs up to 5 GB, other files up to 200 MB. Several files give a results table. ZIPs inside a ZIP are opened in memory only, and members over 50 MB are skipped.</p>
       <div class="zpw"><label for="zippw">Password for an encrypted ZIP (optional)</label><input id="zippw" class="secret" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. infected"></div>
       <input id="file" type="file" multiple hidden>
       <input id="inspectfile" type="file" hidden>

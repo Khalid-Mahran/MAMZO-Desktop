@@ -219,6 +219,7 @@ class StaticResultOut(BaseModel):
     pe_extra: Optional[dict] = None
     elf: Optional[dict] = None
     decoded_strings: Optional[dict] = None
+    answer: Optional[dict] = None
     ml: Optional[dict] = None
     iocs_not_in_file: list[str] = []
     made_with: Optional[str] = None

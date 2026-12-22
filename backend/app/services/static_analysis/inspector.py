@@ -387,6 +387,15 @@ def _verdict(execs: list, ident: dict, name: str = "") -> dict:
     return {"light": "green", "label": "No program found", "percent": None, "basis": what + ".", "caution": CAUTION}
 
 
+def _with_answer(verdict: dict, answer: dict, scored: bool) -> dict:
+    """The light stays what the model says about a program. Without one, the words come from what was found in the document."""
+    if scored:
+        return verdict
+    first = next((f["text"] for f in answer["findings"] if f["level"] != "info"), None) or next((u["where"] + ": " + u["why"] for u in answer["unread"]), answer["why_en"])
+    return {**verdict, "light": "grey" if answer["step"] != "quiet" or verdict["light"] != "green" else "green", "label": answer["label_en"], "percent": None, "basis": first,
+            "caution": "This answer comes from what stands in the file, not from the model, and it has no percentage. " + answer["why_en"]}
+
+
 def inspect(name: str, data) -> dict:
     """Never raises on odd input. data may be bytes or a read-only mmap."""
     buf = data if isinstance(data, (bytes, bytearray)) else bytes(data)
@@ -423,10 +432,24 @@ def inspect(name: str, data) -> dict:
         for a in arch:
             findings.append({"level": "warn", "text": f"A {a['format']} archive starts at byte {a['offset']}, inside a file that should not contain one."})
     verdict = _verdict(execs, ident, name)
+    from app.services.static_analysis import documents
     from app.services.static_analysis.pipeline import _redact_tree
+
+    if ident["format"] == "ZIP" and (kind := documents.kind_of(buf)):
+        ident = {**ident, "kind": "document", "description": kind}
+    elif documents.is_shortcut(buf):
+        ident = {**ident, "description": "Windows shortcut"}
+    elif ident["format"] == "TEXT" and name.lower().endswith(".eml"):
+        ident = {**ident, "description": "Mail"}
+    answer = documents.examine(name, buf, ident) if ident["kind"] not in ("program", "image", "media") or documents.is_shortcut(buf) else None
+    if answer:
+        inner = [e for e in execs if not e["whole_file"]]
+        if inner and answer["step"] != "block":
+            answer = documents.raise_to_block(answer, name, "A program stands in the bytes of this file.")
+        verdict = _with_answer(verdict, answer, bool(inner))
     return _redact_tree({
         "filename": name, "size_bytes": len(buf), "hashes": triage.compute_hashes(buf),
         "file_type": ident, "format_ends_at": end, "extra_data": extra,
-        "programs": execs, "embedded_archives": arch, "findings": findings, "verdict": verdict,
+        "programs": execs, "embedded_archives": arch, "findings": findings, "verdict": verdict, "answer": answer,
         "scope": "static scan: the file is never executed, loaded or opened by another program",
     })
