@@ -15,9 +15,6 @@ def _split(ep: str):
     return host.strip("[]").lower(), port
 
 
-_PORTS = {"http": "80", "https": "443", "domain": "53", "ftp": "21", "smtp": "25"}
-
-
 def correlate(static: dict | None, items: list[dict]) -> list[dict]:
     """`static` is the analysis result (or None). Returns [{kind, value, seen: [{where, ref}], meaning}]."""
     net: dict = {}  # host or ip -> {where: ref}
@@ -42,7 +39,7 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
                 put(net, host, w, f"{tag}: HTTP request in frame {r['request_frame']}")
                 put(net, _split(r["server"])[0], w, f"{tag}: HTTP request in frame {r['request_frame']}")
                 if r["host"]:
-                    put(exact, f"http://{r['host']}{r['uri']}", w, f"{tag}: frame {r['request_frame']}")
+                    put(exact, r["url"], w, f"{tag}: frame {r['request_frame']}")
             for r in f["tls"]:
                 put(net, r["server_name"].lower(), w, f"{tag}: TLS server name in connection {r['stream']}")
                 put(net, _split(r["server"])[0], w, f"{tag}: TLS connection {r['stream']}")
@@ -54,7 +51,7 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
             for r in f["remote_endpoints"]:
                 put(net, _split(r["remote"])[0], w, f"{tag}: record {r['first_record']}")
             for p in f["pids"]:
-                pids.setdefault(int(p) if p.isdigit() else p, {})[w] = f"{tag}: {f['pids'][p]} events"
+                pids.setdefault(int(p) if p.isdecimal() else p, {})[w] = f"{tag}: {f['pids'][p]} events"
         elif w == "dump":
             for r in f["urls"]:
                 put(net, _host(r["value"]), w, f"{tag}: address {r['address']}")
@@ -66,15 +63,16 @@ def correlate(static: dict | None, items: list[dict]) -> list[dict]:
         elif w == "memtext":
             for r in f["records"]:
                 v = (r.get("process_id") or {}).get("value", "")
-                if v.isdigit():
+                if v.isdecimal():
                     pids.setdefault(int(v), {})[w] = f"{tag}: line {r['process_id']['line']}"
     for box, kind, meaning in ((exact, "same_url", "The same full address appears in both places."),
                                (net, "same_host", "The same host or address appears in both places.")):
         for v, where in box.items():
             if len(where) > 1:
-                observed = {"pcap", "trace"} & set(where)
+                observed = [a for a in ("pcap", "trace") if a in where and "DNS lookup" not in where[a]]
+                asked = "DNS lookup" in where.get("pcap", "")
                 out.append({"kind": kind, "value": v, "seen": [{"where": a, "ref": b} for a, b in where.items()],
-                            "meaning": meaning + (" It was contacted during the recording." if observed and {"sample", "dump"} & set(where) else "")})
+                            "meaning": meaning + (" It was contacted during the recording." if observed and {"sample", "dump"} & set(where) else " Its name was looked up during the recording; no connection to it by name was seen." if asked and not observed else "")})
     for p, where in pids.items():
         if len(where) > 1:
             out.append({"kind": "same_pid", "value": str(p), "seen": [{"where": a, "ref": b} for a, b in where.items()],

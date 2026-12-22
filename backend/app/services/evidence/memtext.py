@@ -12,6 +12,11 @@ _PROC = re.compile(r"^\s*(?:\[[+*]\]\s*)?Process:\s*(.+?)\s+(?:Pid|PID):?\s*(\d+
 MAX_TEXT = 20 * 1024 * 1024
 
 
+def _lines(text: str):
+    """Lines cut to a sane length: the patterns above slow down on very long runs of spaces."""
+    return (x[:600].strip() for x in text.splitlines())
+
+
 def _decode(head: bytes) -> str:
     return "utf-16" if head[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
 
@@ -21,7 +26,7 @@ def _key(k: str):
 
 
 def looks_like(head: bytes) -> bool:
-    keys = {_key(m[1]) for m in map(_LINE.match, head.decode(_decode(head), "replace").splitlines()) if m}
+    keys = {_key(m[1]) for m in map(_LINE.match, _lines(head.decode(_decode(head), "replace"))) if m}
     return "malware_name" in keys and bool(keys & {"process_name", "process_id"})
 
 
@@ -39,7 +44,7 @@ def parse(buf, opts: dict) -> dict:
         raise EvidenceError("The text is larger than 20 MB.")
     raw = bytes(buf)
     recs, cur, notes, seen = [], None, [], []
-    for n, line in enumerate(raw.decode(_decode(raw), "replace").splitlines(), 1):
+    for n, line in enumerate(_lines(raw.decode(_decode(raw), "replace")), 1):
         p = _PROC.match(line)
         if p:
             seen.append((p[1], int(p[2]), n))

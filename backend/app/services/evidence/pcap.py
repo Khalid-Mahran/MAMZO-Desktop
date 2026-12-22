@@ -15,6 +15,8 @@ MAX_STREAMS = 20_000
 MAX_STREAM_BYTES = 8 * 1024 * 1024  # kept per direction
 MAX_TOTAL_BYTES = 256 * 1024 * 1024
 MAX_ROWS = 500
+MAX_HTTP = 20_000
+MAX_NAMES = 5_000
 _PCAP = {b"\xd4\xc3\xb2\xa1": ("<", 1e6), b"\xa1\xb2\xc3\xd4": (">", 1e6), b"\x4d\x3c\xb2\xa1": ("<", 1e9), b"\xa1\xb2\x3c\x4d": (">", 1e9)}
 _NG = b"\x0a\x0d\x0d\x0a"
 _REQ = re.compile(rb"([A-Z]{3,10}) (\S{1,8192}) HTTP/1\.[01]\r?\n")
@@ -216,10 +218,19 @@ def _text(b: bytes, limit: int) -> str:
     return t if len(t) <= limit else t[:limit - 1] + "…"
 
 
-def _requests(side):
+def _url(host: bytes, uri: bytes, server) -> str:
+    """Full address with secrets hashed. The host must be there when the text is checked: a webhook is recognised by host and path."""
+    if re.match(rb"(?i)[a-z][a-z0-9+.-]*://", uri):
+        return _text(uri, 500)  # request to a proxy: the line already holds the whole address
+    return _text(b"http://" + (host or _ep(server).encode()) + (uri if uri[:1] == b"/" else b"/" + uri), 500)
+
+
+def _requests(side, server, room: int):
     data, marks, gap = side.join()
     pos, out = 0, []
-    while pos < len(data):
+    while pos < len(data) and len(out) < room:
+        if len(out) % 1000 == 0:
+            deadline.check()
         m = _REQ.match(data, pos)
         if not m:
             break
@@ -229,7 +240,8 @@ def _requests(side):
         end, size = _body_end(data, body, h, False)
         f, t = _at(marks, pos)
         lf, _ = _at(marks, max(pos, end - 1))
-        out.append({"method": m.group(1).decode(), "uri": _text(m.group(2), 300), "host": _text(h.get(b"host", b""), 200),
+        host = h.get(b"host", b"")
+        out.append({"method": m.group(1).decode(), "url": _url(host, m.group(2), server) if m.group(1) != b"CONNECT" else _text(m.group(2), 300), "host": _text(host, 200),
                     "user_agent": _text(h.get(b"user-agent", b""), 200), "body_bytes": size, "frame": f, "last_frame": lf, "t": t})
         pos = end
         if m.group(1) == b"CONNECT":
@@ -240,7 +252,7 @@ def _requests(side):
 def _responses(side, methods):
     data, marks, _ = side.join()
     pos, out = 0, []
-    while pos < len(data):
+    while pos < len(data) and len(out) < len(methods):
         m = _RESP.match(data, pos)
         if not m:
             break
@@ -251,7 +263,7 @@ def _responses(side, methods):
         if 100 <= code < 200 and code != 101:
             pos = body  # interim answer, the real one follows
             continue
-        head = len(out) < len(methods) and methods[len(out)] == "HEAD"
+        head = methods[len(out)] == "HEAD"
         end, size = (body, 0) if head or code in (101, 204, 304) else _body_end(data, body, h, True)
         f, t = _at(marks, pos)
         lf, _ = _at(marks, max(pos, end - 1))
@@ -357,7 +369,7 @@ def parse(buf, opts: dict) -> dict:
             sp, dp = struct.unpack_from(">HH", seg)
             if 53 in (sp, dp):
                 r = _dns(bytes(seg[8:]))
-                if r:
+                if r and (len(dns) < MAX_NAMES or (r[1], r[2]) in dns):
                     e = dns.setdefault((r[1], r[2]), {"name": r[1], "type": r[2], "queries": 0, "first_frame": frame, "time_utc": iso(t), "answers": []})
                     e["queries"] += not r[0]
                     e["answers"] = sorted(set(e["answers"]) | set(r[3]))[:20]
@@ -413,9 +425,10 @@ def parse(buf, opts: dict) -> dict:
     for s in streams:
         deadline.check()
         c, v = s["sides"][s["client"]], s["sides"][s["server"]]
-        reqs, gap = _requests(c)
+        room = MAX_HTTP - len(http)
+        reqs, gap = _requests(c, s["server"], room)
         if not reqs and v.segs:  # the direction was guessed wrong
-            r2, g2 = _requests(v)
+            r2, g2 = _requests(v, s["client"], room)
             if r2:
                 reqs, gap, c, v = r2, g2, v, c
                 s["client"], s["server"] = s["server"], s["client"]
@@ -424,7 +437,7 @@ def parse(buf, opts: dict) -> dict:
             resps = _responses(v, [r["method"] for r in reqs])
             for i, r in enumerate(reqs):
                 a = resps[i] if i < len(resps) else None
-                http.append({"stream": s["id"], "client": _ep(s["client"]), "server": _ep(s["server"]), "method": r["method"], "host": r["host"], "uri": r["uri"],
+                http.append({"stream": s["id"], "client": _ep(s["client"]), "server": _ep(s["server"]), "method": r["method"], "host": r["host"], "url": r["url"],
                              "user_agent": r["user_agent"], "request_utc": iso(r["t"]), "request_frame": r["frame"], "request_last_frame": r["last_frame"], "request_body_bytes": r["body_bytes"],
                              "status": a and a["status"], "response_utc": a and iso(a["t"]), "response_frame": a and a["frame"], "response_last_frame": a and a["last_frame"],
                              "response_type": a and a["content_type"], "response_body_bytes": a and a["body_bytes"],
@@ -448,6 +461,10 @@ def parse(buf, opts: dict) -> dict:
         notes.append(f"{fragments} fragmented IP packets were not joined.")
     if holes:
         notes.append(f"{holes} HTTP connection(s) have missing packets or were too long; exchanges after the hole are not listed.")
+    if len(http) >= MAX_HTTP:
+        notes.append(f"Reading stopped at {MAX_HTTP} HTTP requests; the capture holds more.")
+    if len(dns) >= MAX_NAMES:
+        notes.append(f"Only the first {MAX_NAMES} DNS names were kept.")
     if len(http) > MAX_ROWS:
         notes.append(f"{len(http)} HTTP exchanges found, the first {MAX_ROWS} are listed.")
     return {

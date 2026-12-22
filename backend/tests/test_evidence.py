@@ -116,7 +116,7 @@ def test_http_pair_with_frames_and_times():
     for raw in (pcap(talk(REQ, RESP)), pcap(talk(REQ, RESP), endian=">")):
         f = read(raw)
         r = f["http"][0]
-        assert (r["method"], r["host"], r["uri"], r["status"]) == ("POST", "evil.example", "/panel/gate.php", 404)
+        assert (r["method"], r["host"], r["url"], r["status"]) == ("POST", "evil.example", "http://evil.example/panel/gate.php", 404)
         assert (r["request_frame"], r["response_frame"], r["request_body_bytes"], r["response_body_bytes"], r["seconds"]) == (4, 5, 5, 2, 0.25)
         assert (r["client"], r["server"]) == ("10.0.0.5:50000", "203.0.113.45:80")
 
@@ -143,7 +143,7 @@ def test_keep_alive_head_interim_chunked_and_body_that_looks_like_http():
     resps = (b"HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n" + b"HTTP/1.1 100 Continue\r\n\r\n"
              + b"HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n5;x=1\r\nHTTP/\r\n0\r\nT: 1\r\n\r\n" + b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n")
     f = read(pcap(talk(reqs, resps)))
-    assert [(r["uri"], r["status"], r["response_body_bytes"]) for r in f["http"]] == [("/h", 200, 0), ("/c", 201, 5), ("/last", 302, 0)]
+    assert [(r["url"], r["status"], r["response_body_bytes"]) for r in f["http"]] == [("http://a/h", 200, 0), ("http://a/c", 201, 5), ("http://a/last", 302, 0)]
 
 
 def test_link_types_vlan_ipv6_raw_and_fragments():
@@ -177,7 +177,7 @@ def test_dns_tls_name_and_regular_repeats():
 def test_secret_in_a_captured_url_is_hashed():
     tok = "bot123456789:" + "A" * 35
     f = read(pcap(talk(f"GET /{tok}/sendMessage HTTP/1.1\r\nHost: api.telegram.org\r\n\r\n".encode(), RESP)))
-    assert "A" * 35 not in json.dumps(f) and "redacted" in f["http"][0]["uri"]
+    assert "A" * 35 not in json.dumps(f) and "redacted" in f["http"][0]["url"]
 
 
 # ---- trace ----
@@ -335,3 +335,76 @@ def test_api_report_and_cli(client, tmp_path, capsys):
     p.write_bytes(raw), s.write_bytes(tiny_pe())
     assert cli.main(["evidence", str(p), "--sample", str(s)]) == 0 and "404 in frame 5" in capsys.readouterr().out
     assert cli.main(["evidence", str(s)]) == 64
+
+
+# ---- second review ----
+def test_proxy_request_url_is_not_doubled_and_secret_with_query_is_hashed():
+    f = read(pcap(talk(b"GET http://evil.example/a HTTP/1.1\r\nHost: evil.example\r\n\r\n", RESP)))
+    assert f["http"][0]["url"] == "http://evil.example/a"
+    f = read(pcap(talk(b"POST /api/webhooks/123456789/SECRETSECRETSECRET?wait=true HTTP/1.1\r\nHost: discord.com\r\nContent-Length: 0\r\n\r\n", RESP)))
+    assert "SECRETSECRET" not in json.dumps(f)
+
+
+def test_name_lookup_alone_is_not_called_contact():
+    q = b"\x12\x34\1\0\0\1\0\0\0\0\0\0\4evil\7example\0\0\1\0\1"
+    raw = pcap([_eth(_ip4(C, "8.8.8.8", 17, struct.pack(">HHHH", 4000, 53, 8 + len(q), 0) + q))])
+    link = correlate.correlate({"iocs": {"urls": ["http://evil.example/x"], "ipv4": []}}, [evidence.analyze("c", raw, {})])[0]
+    assert link["value"] == "evil.example" and "contacted" not in link["meaning"] and "looked up" in link["meaning"]
+
+
+def test_arabic_am_pm_marks():
+    f = read(CSV.decode().replace(" PM", " م").replace(" AM", " ص").encode(), process="bad.exe", date="2026-12-09", utc_offset=2.0)
+    assert f["events"]["file_writes"][0]["time"] == "2026-12-09T21:59:59.0000001Z" and f["events"]["registry_writes"][0]["time"].startswith("2026-12-09T22:00:01")
+
+
+def test_first_possible_date_does_not_crash():
+    with pytest.raises(evidence.EvidenceError):
+        read(CSV.splitlines()[0] + b'\n"1:00:00 AM","bad.exe","1","WriteFile","C:\\y","SUCCESS",""\n', process="bad.exe", date="0001-01-01", utc_offset=14.0)
+
+
+def test_images_inside_modules_do_not_hide_the_others():
+    regs = [(0x400000 + 0x1000 * i, pe_header().ljust(0x1000, b"\0")) for i in range(1, 60)] + [(0x900000, pe_header())]
+    f = read(dump(regs, modules=[(0x400000, 0x100000, 1, "a.exe")]))
+    assert [x["address"] for x in f["unlisted_images"]] == ["0x900000"]
+
+
+@pytest.mark.parametrize("raw,opts", [
+    (b"Size: a" + b" " * 60000 + b"b\nx", {}),
+    (b"Malware name: a\nPID: 1\nProcess: " + b"a " * 200000 + b"\n", {}),
+    (CSV + b'"1:00:00 AM","Bad.exe","2948","TCP Connect","' + b"->:a " * 24000 + b'!","SUCCESS",""\r\n', {"process": "bad.exe"}),
+])
+def test_text_built_to_stall_is_read_quickly(raw, opts):
+    import time
+    t = time.monotonic()
+    try:
+        read(raw, **opts)
+    except evidence.EvidenceError:
+        pass
+    assert time.monotonic() - t < 3
+
+
+def test_flood_of_tiny_requests_is_capped():
+    one = b"GET / HTTP/1.1\n\n"
+    p = talk(one * 4000, RESP)
+    seg = lambda i: _eth(_ip4(C, S, 6, _tcp(50000, 80, 1001 + i * len(one) * 4000, 24, one * 4000)))
+    f = read(pcap(p + [seg(i) for i in range(1, 8)]))
+    assert f["http_total"] == 20000 and any("Reading stopped" in n for n in f["notes"])
+
+
+def test_report_does_not_claim_the_sample_never_ran(client):
+    aid = client.post("/api/files/upload", files={"file": ("bad.exe", tiny_pe())}).json()["analysis_id"]
+    client.post(f"/api/analysis/{aid}/evidence", files={"file": ("c.pcap", pcap(talk(REQ, RESP)))})
+    from docx import Document
+    text = "\n".join(p.text for p in Document(io.BytesIO(client.get(f"/api/reports/{aid}?format=docx").content)).paragraphs)
+    assert "never executed" not in text and "MAMZO did not execute" in text
+    assert "recorded" in client.get(f"/api/reports/{aid}").json()["scope"]
+
+
+def test_odd_digits_in_a_pid_do_not_break_the_links():
+    items = [evidence.analyze("t.csv", CSV.replace(b"2,948", "2³48".encode()), {"process": "bad.exe"}), evidence.analyze("m.txt", TXT.replace(b"2976", "2³48".encode()), {})]
+    assert isinstance(correlate.correlate(None, items), list)
+
+
+def test_header_with_a_control_character_is_refused_cleanly():
+    with pytest.raises(evidence.EvidenceError, match="column name"):
+        read(CSV.replace(b'"Result","Detail"', b'"Result"\x1c"Detail"', 1))

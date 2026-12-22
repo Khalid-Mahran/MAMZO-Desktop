@@ -11,8 +11,8 @@ from app.services.static_analysis.sanitize import scrub
 
 NEED = {"process name", "pid", "operation", "path", "result"}
 MAX_ROWS = 400
-_TIME = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})(?:[.,](\d{1,7}))?\s*([AaPp])?")
-_REMOTE = re.compile(r"->\s*(.+):([\w-]+)\s*$")
+_TIME = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})(?:[.,٫](\d{1,7}))?\s*([AaPpصم])?")  # Windows in Arabic writes ص and م
+MAX_NAMES = 20_000
 GROUPS = {
     "file_writes": ("WriteFile",), "file_deletes_renames": ("SetDispositionInformationFile", "SetDispositionInformationEx", "SetRenameInformationFile", "SetRenameInformationEx"),
     "registry_writes": ("RegSetValue", "RegCreateKey", "RegDeleteValue", "RegDeleteKey"), "processes": ("Process Create", "Process Start", "Process Exit"),
@@ -41,12 +41,12 @@ def looks_like(head: bytes) -> bool:
 
 def _seconds(text: str):
     """Time of day in ticks of 100 ns, or None."""
-    m = _TIME.search(text or "")
+    m = _TIME.search((text or "")[:60])
     if not m:
         return None
     h, mi, s = int(m[1]), int(m[2]), int(m[3])
     if m[5]:
-        h = h % 12 + (12 if m[5].lower() == "p" else 0)
+        h = h % 12 + (12 if m[5] in "Ppم" else 0)
     if h > 23 or mi > 59 or s > 59:
         return None
     return ((h * 60 + mi) * 60 + s) * 10**7 + int((m[4] or "").ljust(7, "0"))
@@ -68,8 +68,15 @@ class _Bytes(io.RawIOBase):
         return len(part)
 
 
+def _remote(path: str):
+    """The far end of "PC:50000 -> host:port", or None."""
+    _, arrow, far = path[:1000].rpartition("->")
+    host, colon, port = far.strip().rpartition(":")
+    return f"{host}:{port}" if arrow and colon and host and port else None
+
+
 def _clip(s, n=400) -> str:
-    s = scrub(s or "")
+    s = scrub((s or "")[:4000])
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
@@ -87,6 +94,8 @@ def parse(buf, opts: dict) -> dict:
     line = text.readline()
     delim = _delim(line)
     cols = [c.strip().lower() for c in next(csv.reader([line], delimiter=delim))]
+    if not NEED <= set(cols):
+        raise EvidenceError("The first line of the CSV is damaged: a column name is missing.")
     ix = {c: i for i, c in enumerate(cols)}
     tcol = next((c for c in ("time of day", "date & time", "relative time") if c in ix), None)
     procs, ops, groups, matched, total, bad = Counter(), Counter(), {g: [] for g in GROUPS}, 0, 0, 0
@@ -101,7 +110,8 @@ def parse(buf, opts: dict) -> dict:
                 bad += 1
                 continue
             name, rpid = row[ix["process name"]], row[ix["pid"]].replace(",", "").strip()
-            procs[(name, rpid)] += 1
+            if len(procs) < MAX_NAMES or (name, rpid) in procs:
+                procs[(name, rpid)] += 1
             ticks = _seconds(row[ix[tcol]]) if tcol and tcol != "relative time" else None
             if ticks is not None:
                 if prev is not None and prev - ticks > 12 * 3600 * 10**7:
@@ -113,7 +123,8 @@ def parse(buf, opts: dict) -> dict:
             pids[rpid] += 1
             op, path, result = row[ix["operation"]], row[ix["path"]], row[ix["result"]]
             detail = row[ix["detail"]] if "detail" in ix else ""
-            ops[op] += 1
+            if len(ops) < 1000 or op in ops:
+                ops[op] += 1
             when = None
             if ticks is not None:
                 if base:
@@ -129,14 +140,16 @@ def parse(buf, opts: dict) -> dict:
             counts[g] += 1
             ev = {"record": total, "time": when, "pid": rpid, "operation": op, "path": _clip(path), "result": _clip(result, 60), "detail": _clip(detail, 200)}
             if g == "network":
-                m = _REMOTE.search(path)
-                if m:
-                    r = remotes.setdefault(f"{m[1].strip()}:{m[2]}", {"remote": _clip(f"{m[1].strip()}:{m[2]}", 260), "events": 0, "first_record": total, "first_time": when})
+                far = _remote(path)
+                if far and (len(remotes) < MAX_NAMES or far in remotes):
+                    r = remotes.setdefault(far, {"remote": _clip(far, 260), "events": 0, "first_record": total, "first_time": when})
                     r["events"] += 1
-            if op in ("RegSetValue", "RegCreateKey", "WriteFile") and result.upper() == "SUCCESS" and _RUN.search(path) and len(persist) < 50:
+            if op in ("RegSetValue", "RegCreateKey", "WriteFile") and result.upper() == "SUCCESS" and _RUN.search(path[:2000]) and len(persist) < 50:
                 persist.append(ev)
             if len(groups[g]) < MAX_ROWS:
                 groups[g].append(ev)
+    except OverflowError:
+        raise EvidenceError("That capture date is out of range.")
     except csv.Error as err:
         raise EvidenceError(f"The CSV is damaged after record {total}: {err}")
     if not total:

@@ -40,7 +40,7 @@ def _evidence(ev: dict) -> dict:
         body = {"file": e["name"], "sha256": e["sha256"], "size_bytes": e["size_bytes"]}
         if k == "pcap":
             body |= {"frames": f["frames"], "first_packet": f["first_packet_utc"], "last_packet": f["last_packet_utc"], "http_exchanges": f["http_total"], "answered": f["http_answered"],
-                     "http": [f"frame {r['request_frame']} {r['request_utc']} {r['method']} http://{r['host'] or r['server']}{r['uri']} -> "
+                     "http": [f"frame {r['request_frame']} {r['request_utc']} {r['method']} {r['url']} -> "
                               + (f"{r['status']} in frame {r['response_frame']}" if r["status"] else "no response in the capture") for r in f["http"][:60]],
                      "dns_names": [r["name"] for r in f["dns"][:60]], "tls_server_names": sorted({r["server_name"] for r in f["tls"]})[:60],
                      "repeated_connections": [f"{c['client']} -> {c['server']}:{c['port']}, {c['connections']} times, median gap {c['repeats']['median_seconds']} s"
@@ -71,7 +71,7 @@ def build_report(info: dict, st: dict, evidence: dict | None = None) -> dict:
     return {
         "analysis_id": st["analysis_id"],
         "generated_at": st["analyzed_at"],
-        "scope": "static analysis only (no execution)",
+        "scope": "static analysis only (no execution)" if not evidence else "static analysis by MAMZO (it did not execute the sample), plus evidence recorded elsewhere (section 9a)",
         "sections": {
             "1_sample_identification": {
                 "sample_name": info.get("filename"),

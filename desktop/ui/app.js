@@ -1116,7 +1116,25 @@ async function evidenceCall(mine, method, path, fd) {
         if (m.ok) { mine.REPORT_MD = await m.text(); if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD; }
       }
     }
-  } catch { mine.EVMSG = "Request failed"; mine.EVERR = true; }
+  } catch {
+    // WebKit can drop a request that stays open about a minute; the server still finishes reading. Look for the result before giving up.
+    const had = JSON.stringify(((mine.EV || {}).items || []).map((e) => e.id));
+    let done = false;
+    for (let i = 0; method === "POST" && i < 45 && !done; i++) {
+      await new Promise((ok) => setTimeout(ok, 3000));
+      try {
+        const r = await fetch(`/api/analysis/${mine.id}/evidence`);
+        const j = r.ok ? await r.json() : null;
+        if (j && JSON.stringify(j.items.map((e) => e.id)) !== had) {
+          mine.EV = j; done = true;
+          const m = await fetch(`/api/reports/${mine.id}?format=markdown`);
+          if (m.ok) { mine.REPORT_MD = await m.text(); if (SESSIONS[CUR] === mine) REPORT_MD = mine.REPORT_MD; }
+        }
+      } catch { /* try again */ }
+    }
+    mine.EVMSG = done ? "" : "Request failed";
+    mine.EVERR = !done;
+  }
   mine.EVBUSY = false;
   redraw();
 }
@@ -1132,7 +1150,7 @@ function evPcap(f) {
     ...(rep.length ? [h("h3", {}, "Repeated at a steady pace"), table(["From", "To", "Connections", "Median gap", "Typical spread"], rep.map((c) => [c.client, `${c.server}:${c.port}`, String(c.connections), `${c.repeats.median_seconds} s`, `± ${c.repeats.spread_seconds} s`])),
       h("div", { class: "note" }, "Malware that calls home does this, and so do update checkers.")] : []),
     ...(f.http.length ? [h("h3", {}, "HTTP requests and their answers"), table(["Frame", "Time (UTC)", "Request", "Server", "Status", "Answer frame", "After"], f.http.map((r) => [String(r.request_frame), (r.request_utc || "").replace("T", " "),
-      `${r.method} ${r.host || r.server}${r.uri}`, r.server, r.status == null ? "no answer" : String(r.status), r.response_frame == null ? "" : String(r.response_frame), r.seconds == null ? "" : `${r.seconds} s`]))] : []),
+      `${r.method} ${r.url}`, r.server, r.status == null ? "no answer" : String(r.status), r.response_frame == null ? "" : String(r.response_frame), r.seconds == null ? "" : `${r.seconds} s`]))] : []),
     ...(f.dns.length ? [h("h3", {}, "DNS names"), table(["Name", "Type", "Answers", "First frame"], f.dns.map((r) => [r.name, r.type, r.answers.join(", "), String(r.first_frame)]))] : []),
     ...(f.tls.length ? [h("h3", {}, "TLS server names"), table(["Name", "Server", "First frame"], f.tls.map((r) => [r.server_name, r.server, String(r.first_frame)]))] : []),
     h("h3", {}, "Conversations"), table(["From", "To", "Connections", "Payload"], f.conversations.slice(0, 50).map((c) => [c.client, `${c.server}:${c.port}`, String(c.connections), fmtBytes(c.payload_bytes)]))];

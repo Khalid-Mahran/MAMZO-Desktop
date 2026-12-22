@@ -66,7 +66,8 @@ def build(filename: str, st: dict, rep: dict) -> bytes:
     doc.core_properties.author = "MAMZO"
     doc.add_heading("Static Analysis Report", 0)
     p = doc.add_paragraph()
-    r = p.add_run("Static analysis only: the sample was never executed. Findings are indicators, not a verdict.")
+    r = p.add_run("Static analysis only: the sample was never executed. Findings are indicators, not a verdict." if "9a_recorded_evidence" not in rep["sections"]
+                  else "MAMZO did not execute the sample. Section 9a comes from evidence that was recorded elsewhere. Findings are indicators, not a verdict.")
     r.italic = True
     r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
 

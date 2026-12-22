@@ -173,10 +173,12 @@ def parse(buf, opts: dict) -> dict:
                 continue
             pe = _pe_at(bytes(buf[off:off + 2048]))
             if pe:
-                seen_img += 1
                 k = bisect_right(spans, (va, 1 << 65)) - 1
+                if k >= 0 and spans[k][0] <= va < spans[k][1]:
+                    continue  # part of a loaded module, for example a program stored in its resources
+                seen_img += 1
                 if len(images) < 50:
-                    images.append({"address": _hex(va), "inside_module": k >= 0 and spans[k][0] <= va < spans[k][1], **pe})
+                    images.append({"address": _hex(va), **pe})
             continue
         va, usable = R.va(off, len(raw))
         if va is None or (usable < len(raw) and i in (2, 4, 5)):  # half of it belongs to another part of memory
@@ -216,7 +218,7 @@ def parse(buf, opts: dict) -> dict:
         "modules": [{**m, "base": _hex(m["base"])} for m in modules[:300]],
         "marker": {"text": scrub(marker)[:200], "found": bool(marks), "hits": marks} if marker else None,
         "urls": list(urls.values())[:MAX_VALUES], "ips": list(ips.values())[:MAX_VALUES],
-        "unlisted_images": [x for x in images if not x["inside_module"]], "images_not_from_modules_total": seen_img,
+        "unlisted_images": images, "unlisted_images_total": seen_img,
         "notes": notes,
         "caution": "Memory holds text the program never used, and text from Windows itself: a URL here is a lead, not a contact. A program image that is not in the module list "
                    "can be injected or unpacked code, but some normal software does this too. Addresses are valid for this run only. A dump can hold passwords: only the values listed here are kept.",
