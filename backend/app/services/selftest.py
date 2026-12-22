@@ -142,13 +142,14 @@ def run(extra: list = (), say=print) -> int:
         except Exception as e:  # noqa: BLE001  a crash is a result of this test
             bad, seen = [f"{type(e).__name__}: {e}"], ""
         failed += bool(bad)
-        say(f"{'ok  ' if not bad else 'FAIL'}  {title}: {what}, reports and STIX" + (f"  [{seen}]" if seen else ""))
+        say(f"{'ok  ' if not bad else 'FAIL'}  {title}: {what}, reports and STIX" + (f"  [{seen}]" if seen and title.startswith("your file") else ""))
         for b in bad[:6]:
             say(f"      {b}")
     f = findings.from_strace('7 execve("/work/x", ["x"], 0x1 /* 1 vars */) = 0\n7 openat(AT_FDCWD, "/etc/cron.d/x", O_WRONLY|O_CREAT, 0644) = 3\n7 write(3, "* * * * * root /tmp/x", 21) = 21\n', {"program": "/work/x"})
     good = bool(behavior.build({"filename": "x", "heuristics": [], "iocs": {}}, [{"kind": "sandbox", "name": "sandbox", "findings": f}])["alarm"])
     failed += not good
     say(f"{'ok  ' if good else 'FAIL'}  recorded behaviour: a cron entry is reported as a warning")
+    say("info  the model score of the built-in files is not shown: they are tiny and made by hand, so it means nothing")
     say(f"info  model: {'ready' if _model() else 'not installed, so there is no verdict light'}")
     say(f"info  sandbox: {sandbox.status()['message']}")
     say("ALL CHECKS PASSED" if not failed else f"{failed} CHECK(S) FAILED")
