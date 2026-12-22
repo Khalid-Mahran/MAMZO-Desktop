@@ -285,3 +285,9 @@ def test_emulation_reader_ignores_memory_writes_into_itself():
     rep = {"report_version": "7", "runs": [{"pid": 1, "type": "module_entry", "instruction_count": 5, "events": [ev, {**ev, "pid": 9, "path": "explorer.exe"}]}]}
     e = emulation.parse(rep)["events"]
     assert len(e) == 1 and e[0]["target"] == "explorer.exe" and behavior.event_techniques(e[0]) == ["T1055"]
+
+
+def test_many_name_lookups_become_one_line():
+    api = lambda i, n: {"event": "api", "api_name": "kernel32.GetProcAddress", "pos": {"tick": i}, "args": [{"name": "lpProcName", "type": "str", "display": n}]}  # noqa: E731
+    e = emulation.parse({"report_version": "7", "runs": [{"instruction_count": 9, "events": [api(i, n) for i, n in enumerate(["WriteFile", "CreateMutexA", "Sleep", "WriteFile"])]}]})["events"]
+    assert len(e) == 1 and e[0]["target"] == "3 functions" and "CreateMutexA" in e[0]["detail"]

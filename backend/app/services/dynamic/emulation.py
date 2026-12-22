@@ -68,6 +68,7 @@ def _clean(e) -> dict:
 
 def parse(rep: dict) -> dict:
     events, counts, runs, ends = [], {}, [], []
+    names, at = [], None
     tick0 = 0
 
     def add(e, cat, act, target, detail=""):
@@ -109,6 +110,15 @@ def parse(rep: dict) -> dict:
                 name = str(e.get("api_name") or "").split(".")[-1]
                 cat, act = CALLS.get(name) or CALLS.get(_SPLIT.sub("", name)) or (None, None)
                 if not cat or cat in shown.get(tick, ()):
+                    continue
+                if cat == "api":  # an unpacker looks up hundreds of names: one line for all of them
+                    found = _words(e)
+                    if found and len(names) < 2000:
+                        if not names:
+                            add(e, cat, act, "", name)
+                            at = len(events) - 1
+                        if found not in names:
+                            names.append(found)
                     continue
                 if cat == "time" and act == "sleep":
                     ms = _arg(e, "dwmilliseconds", "timeout")
@@ -157,6 +167,11 @@ def parse(rep: dict) -> dict:
                 else:
                     add(e, cat, act, str(e.get("path") or "") + (f"\\{e['value_name']}" if e.get("value_name") else ""), f"{e['size']} bytes" if e.get("size") else "")
         tick0 += n
+    if names and at is not None:
+        first = [n for n in names if CALLS.get(n) or CALLS.get(_SPLIT.sub("", n))]
+        events[at]["act"], events[at]["target"] = "look up functions by name", f"{len(names)} functions"
+        events[at]["detail"] = _s("among them " + ", ".join(first[:12]) if first else ", ".join(names[:12]), 300)
+        events[at].pop("times", None)
     texts = []
     mem = (rep.get("strings") or {}).get("in_memory") if isinstance(rep.get("strings"), dict) else None
     for vals in (mem or {}).values() if isinstance(mem, dict) else []:
