@@ -33,7 +33,7 @@ def _rule(art: dict) -> str | None:
     strings = [s for s in cands if s not in hidden and len(s) >= 12 and not re.match(r"^[A-Za-z]:\\\w+$", s) and not _SYSTEM_PATH.match(s) and _SAFE.match(s) and not any(g in s.lower() for g in GENERIC_STRINGS)][:MAX_STRINGS]
     imports, seen = [], set()
     for i in art["import_indicators"]:
-        if not (_SAFE.match(i["dll"]) and _SAFE.match(i["function"])) or i["function"] in GENERIC_IMPORTS:
+        if not (_SAFE.match(i["dll"]) and _SAFE.match(i["function"])) or i["function"] in GENERIC_IMPORTS or i.get("managed"):  # a function that .NET declares is not in the import table
             continue
         if i["category"] in WANTED and (i["dll"].lower(), i["function"]) not in seen:
             seen.add((i["dll"].lower(), i["function"]))

@@ -11,12 +11,13 @@ from bisect import bisect_right
 import capstone
 import pefile
 
-from app.services.static_analysis import deadline, elf_parse
+from app.services.static_analysis import dotnet, deadline, elf_parse
 from app.services.static_analysis.entropy import shannon
 from app.services.static_analysis.pe_parse import _lookup
 
 MAX_CODE = 6 * 1024 * 1024
 MAX_SECONDS = 12
+PIECE = 256 * 1024
 MAX_SITES = 400
 _NUM = re.compile(r"0x[0-9a-f]+|\b\d+\b")
 _REL = re.compile(r"\[(rip|eip) ([+-]) (0x[0-9a-f]+|\d+)\]")
@@ -88,6 +89,23 @@ def _elf_starts(data, elf, sym) -> set:
     return out
 
 
+class _ByteCode(Exception):
+    """.NET: there is no code for the processor."""
+
+
+def _pieces(md, code: bytes, va: int):
+    """Capstone decodes a whole block before it gives the first instruction, so a large one is given to it in parts and the clock can be read between them."""
+    at = 0
+    while at < len(code):
+        end = at
+        for ins in md.disasm_lite(code[at:at + PIECE + 32], va + at):
+            if ins[0] - va >= at + PIECE:
+                break
+            end = ins[0] - va + ins[1]
+            yield ins
+        at = max(end, at + 1) if end > at else at + PIECE
+
+
 def _sources(data, fmt):
     """(x64?, [(va, offset, size)], slot -> name, entry, known function starts, ranges, global offset table)"""
     if fmt == "pe":
@@ -95,6 +113,8 @@ def _sources(data, fmt):
         try:
             pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY[f"IMAGE_DIRECTORY_ENTRY_{x}"] for x in ("IMPORT", "DELAY_IMPORT", "EXPORT", "TLS")])
             m = pe.FILE_HEADER.Machine
+            if dotnet.byte_code_only(pe):
+                raise _ByteCode()
             if m not in (0x14C, 0x8664):
                 return None
             base = pe.OPTIONAL_HEADER.ImageBase
@@ -144,6 +164,8 @@ def _watch(name: str):
 def build(data, fmt: str) -> dict:
     try:
         src = _sources(data, fmt)
+    except _ByteCode:
+        return {"supported": False, "reason": "This is a .NET program: it holds byte code, not processor code. Open it with ILSpy or dnSpy; the Windows functions that it declares are in the Imports tab."}
     except (pefile.PEFormatError, elf_parse.ElfError, ValueError, IndexError, AttributeError) as e:
         return {"supported": False, "reason": f"The program structure could not be read ({type(e).__name__})."}
     if src is None:
@@ -180,7 +202,7 @@ def build(data, fmt: str) -> dict:
             packed += 1
             continue
         regs, xors, imm, prev = {}, [], [], None
-        for n, (addr, ln, mn, op) in enumerate(md.disasm_lite(code, va)):
+        for n, (addr, ln, mn, op) in enumerate(_pieces(md, code, va)):
             if n % 20000 == 0 and time.monotonic() > stop:
                 cut = True
                 break

@@ -99,6 +99,8 @@ def evaluate(artifacts: list) -> dict:
                                    [{"artifact": who, "detail": ", ".join(c["functions"])}]))
 
         inj = _funcs(art, "process_injection")
+        if set(inj) == {"SetThreadContext"}:  # alone it is part of the Go runtime and of crash handlers
+            inj = []
         if inj and not inj_cap:  # one or two such APIs also appear in debuggers, hooking libraries and security products
             heuristics.append(_hit("H-INJECT", "Process injection APIs (not enough together for a capability)", "weak",
                                    ["T1055"], [{"artifact": who, "detail": ", ".join(sorted(inj))}]))

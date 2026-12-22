@@ -10,7 +10,10 @@ import re
 import capstone
 import pefile
 
+from app.services.static_analysis import dotnet
+
 MAX_INSTRUCTIONS = 200
+NO_ENTRY = "This file has no entry point: it is a library that other programs call."
 MAX_BYTES = 2048
 
 
@@ -43,11 +46,16 @@ def _elf_entry(data, max_instructions: int) -> dict:
         return {**no, "reason": str(e)}
     how = {62: ("x64", capstone.CS_ARCH_X86, capstone.CS_MODE_64), 3: ("x86", capstone.CS_ARCH_X86, capstone.CS_MODE_32), 183: ("ARM64", capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM),
            40: ("ARM", capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM)}.get(elf["machine"])
-    off = elf_parse.to_offset(elf, elf["entry"])
+    if not elf["entry"]:
+        return {**no, "reason": NO_ENTRY}
+    start = elf["entry"]
+    if elf["machine"] == 40 and start & 1:  # ARM: an odd address means the short Thumb instructions
+        start, how = start - 1, ("ARM (Thumb)", capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+    off = elf_parse.to_offset(elf, start)
     if how is None or elf["e"] != "<" or off is None:
         return {**no, "reason": "The entry point is not in the file" if how else "Only x86, x64 and ARM programs are listed"}
     names = _elf_calls(data, elf) if elf["machine"] in (3, 62) else {}
-    out = [{"address": f"0x{i.address:x}", "bytes": i.bytes.hex(), "mnemonic": i.mnemonic, "operands": i.op_str, "note": names.get(i.address)} for i in capstone.Cs(how[1], how[2]).disasm(bytes(data[off:off + MAX_BYTES]), elf["entry"], max_instructions)]
+    out = [{"address": f"0x{i.address:x}", "bytes": i.bytes.hex(), "mnemonic": i.mnemonic, "operands": i.op_str, "note": names.get(i.address)} for i in capstone.Cs(how[1], how[2]).disasm(bytes(data[off:off + MAX_BYTES]), start, max_instructions)]
     return {"supported": True, "arch": how[0], "entry_rva": f"0x{elf['entry']:x}", "image_base": "0x0", "truncated": len(out) >= max_instructions, "instructions": out, "calls": sorted({i["note"] for i in out if i["note"]}),
             "note": "Linear disassembly from the entry point. Not a decompiler; data bytes may be shown as instructions."}
 
@@ -100,6 +108,9 @@ def disassemble_entry(data: bytes, max_instructions: int = MAX_INSTRUCTIONS) -> 
                 "instructions": [], "calls": []}
     name, cs_arch, cs_mode = arch
     entry_rva = pe.OPTIONAL_HEADER.AddressOfEntryPoint
+    if not entry_rva:
+        return {"supported": False, "reason": NO_ENTRY, "instructions": [], "calls": []}
+    managed = dotnet.byte_code_only(pe)
     base = pe.OPTIONAL_HEADER.ImageBase
     try:
         offset = pe.get_offset_from_rva(entry_rva)
@@ -111,7 +122,7 @@ def disassemble_entry(data: bytes, max_instructions: int = MAX_INSTRUCTIONS) -> 
     iat = _iat_map(pe)
     out, calls = [], []
     for ins in md.disasm(code, base + entry_rva):
-        if len(out) >= max_instructions:
+        if len(out) >= max_instructions or managed and out:
             break
         note: Optional[str] = None
         if ins.mnemonic in ("call", "jmp"):
@@ -126,5 +137,6 @@ def disassemble_entry(data: bytes, max_instructions: int = MAX_INSTRUCTIONS) -> 
     return {"supported": True, "arch": name, "entry_rva": f"0x{entry_rva:x}",
             "image_base": f"0x{base:x}", "truncated": len(out) >= max_instructions,
             "instructions": out, "calls": sorted(set(calls)),
-            "note": "Linear disassembly from the entry point. Not a decompiler; "
+            "note": "A .NET program: this one jump starts the .NET runtime, and the rest is byte code. Open it with ILSpy or dnSpy." if managed else
+                    "Linear disassembly from the entry point. Not a decompiler; "
                     "data bytes may be shown as instructions."}

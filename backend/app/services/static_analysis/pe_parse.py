@@ -110,13 +110,25 @@ def _ts(raw: int) -> Optional[str]:
         return None
 
 
+def section_name(pe: pefile.PE, s) -> str:
+    """The name; a long one (from GCC or Go) stands in a table behind the symbols, and the header holds only "/number"."""
+    name = s.Name.rstrip(b"\x00").decode("latin-1")
+    at = pe.FILE_HEADER.PointerToSymbolTable
+    if at and name[:1] == "/" and name[1:].isdigit():
+        p = at + 18 * pe.FILE_HEADER.NumberOfSymbols + int(name[1:])
+        raw = bytes(pe.__data__[p:p + 100]).split(b"\0")[0]
+        if raw and all(32 < c < 127 for c in raw):
+            return raw.decode()
+    return name
+
+
 def describe_structure(pe: pefile.PE) -> dict:
     magic = pe.OPTIONAL_HEADER.Magic
     bits = 32 if magic == 0x10B else 64 if magic == 0x20B else None
     sections = []
     seen_ranges: dict = {}  # overlapping sections often share one raw range: count its bytes once
     for s in pe.sections:
-        name = s.Name.rstrip(b"\x00").decode("latin-1")
+        name = section_name(pe, s)
         rng = (int(s.PointerToRawData), int(s.SizeOfRawData))
         if rng not in seen_ranges:
             seen_ranges[rng] = shannon_range(pe.__data__, rng[0], rng[1])
@@ -200,13 +212,18 @@ def describe_overlay_and_signature(pe: pefile.PE) -> tuple[dict, dict]:
     if ov_size:
         head = bytes(data[end:end + 8])
         overlay.update({"entropy": shannon_range(data, end, ov_size), "first_bytes": head.hex(),
-                        "looks_like": _magic_name(head)})
+                        "looks_like": magic_name(head)})
+        at, n = pe.FILE_HEADER.PointerToSymbolTable, pe.FILE_HEADER.NumberOfSymbols
+        if at == end and n:
+            names = int.from_bytes(data[at + 18 * n:at + 18 * n + 4], "little")
+            if ov_size <= 18 * n + max(names, 4) + 512:
+                overlay["looks_like"] = "symbol table of the compiler"
     if after:
         overlay["after_signature"] = after
     return overlay, signature
 
 
-def _magic_name(head: bytes) -> Optional[str]:
+def magic_name(head: bytes) -> Optional[str]:
     if head[:2] == b"MZ":
         return "PE file"
     if head[:4] == b"PK\x03\x04":
@@ -242,7 +259,9 @@ def list_resources(pe: pefile.PE) -> dict:
                     truncated = True
                     break
                 rva, size = int(d.struct.OffsetToData), int(d.struct.Size)
+                code = int(getattr(lang, "id", None) or 0)
                 entry = {"type": tname, "name": str(n.name) if n.name is not None else str(n.id), "size": size,
+                         "language": (str(pefile.LANG.get(code & 0x3FF, "")).replace("LANG_", "").capitalize() or f"0x{code:04x}") if code else "",
                          "entropy": None, "embedded_pe": False}
                 try:
                     if 0 < size <= MAX_RESOURCE_ENTROPY_BYTES:
@@ -275,7 +294,7 @@ def list_exports(pe: pefile.PE, cap: int = 2000) -> list:
     exp = getattr(pe, "DIRECTORY_ENTRY_EXPORT", None)
     if not exp:
         return []
-    names = [s.name.decode("latin-1") if s.name else f"ord{s.ordinal}" for s in exp.symbols]
+    names = [(s.name.decode("latin-1") if s.name else f"ord{s.ordinal}") + (f" -> {s.forwarder.decode('latin-1')}" if s.forwarder else "") for s in exp.symbols]
     return names[:cap]
 
 
@@ -293,5 +312,5 @@ def import_indicators(imports: list) -> list:
         for fn in lib["functions"]:
             hit = _lookup(fn)
             if hit:
-                out.append({"dll": lib["dll"], "function": fn, "category": hit[0], "note": hit[1], **({"delayed": True} if lib.get("delayed") else {})})
+                out.append({"dll": lib["dll"], "function": fn, "category": hit[0], "note": hit[1], **{k: True for k in ("delayed", "managed") if lib.get(k)}})
     return out

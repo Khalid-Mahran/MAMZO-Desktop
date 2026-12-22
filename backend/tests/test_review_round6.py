@@ -72,3 +72,56 @@ def test_the_csv_names_both_places():
     f, _, _ = emu(ev(1, "net_traffic", server="45.77.12.9", port=4444, type="connect", method="winsock.connect"))
     rows = behavior.ioc_rows({"triage": {"hashes": {}}, "iocs": {"ipv4": ["45.77.12.9"]}}, [{"kind": "sandbox", "name": "s", "findings": f}])
     assert rows == [["ip", "45.77.12.9", "text in the file; s: used", "yes"]] and f["events"][0]["act"] == "connect"
+
+
+# ---- other compilers ----
+def test_go_addresses_get_their_real_end():
+    from app.services.static_analysis import golang
+
+    text = b"xxhttp://weather.lab/nowhttp2: more" + b"http://pair.lab/aNEXT" + b"http://chunkedCreatedIM"
+    base, code_at, data_at = 0x400000, 0, 0x100
+    one, two = data_at + 2, data_at + text.index(b"http://pair")
+    code = b"\x48\x8d\x05" + (one - 7).to_bytes(4, "little") + b"\xbb" + (22).to_bytes(4, "little")
+    pair = (base + two).to_bytes(8, "little") + (17).to_bytes(8, "little")
+    raw = code.ljust(data_at, b"\0") + text + pair
+    urls = ["http://weather.lab/nowhttp2:", "http://pair.lab/aNEXThttp://chunkedCreatedIM", "http://chunkedCreatedIM"]
+    got, unsure = golang.true_urls(raw, urls, [(base, code_at, len(raw))], 64, True)
+    assert got == ["http://weather.lab/now", "http://pair.lab/a"] and unsure == set()
+
+
+def test_functions_that_dotnet_code_declares():
+    import struct
+
+    from app.services.static_analysis import dotnet, yara_gen
+
+    names = b"\0VirtualAllocEx\0kernel32\0"
+    rows = {26: struct.pack("<H", names.index(b"kernel32")), 28: struct.pack("<HHHH", 0, 3, 1, 1)}
+    t = b"\0" * 6 + b"\0\1" + struct.pack("<QQ", sum(1 << k for k in rows), 0) + struct.pack("<II", 1, 1) + b"".join(rows.values())
+    head = b"BSJB" + struct.pack("<HHII", 1, 1, 0, 4) + b"v4\0\0" + struct.pack("<HH", 0, 2)
+    body = 16 + 4 + 4 + (8 + 4) + (8 + 12)
+    md = head + struct.pack("<II", body, len(t)) + b"#~\0\0" + struct.pack("<II", body + len(t), len(names)) + b"#Strings\0\0\0\0" + t + names
+    assert dotnet._read(md) == [{"dll": "kernel32.dll", "functions": ["VirtualAllocEx"], "managed": True}]
+    assert dotnet._read(md[:-30]) == [] or dotnet._read(md[:60]) == []
+    art = {"name": "a", "sha256": "0" * 64, "iocs": {"urls": ["http://a.evil.net/x/gate.php", "http://b.evil.net/y/drop.bin"], "registry_keys": [], "file_paths": []}, "import_indicators": [{"dll": "kernel32.dll", "function": "VirtualAllocEx", "category": "process_injection", "managed": True}]}
+    assert "pe.imports" not in yara_gen._rule(art)
+
+
+def test_programs_of_one_compiler_are_not_similar():
+    from app.services import history
+
+    go = {"triage": {"hashes": {"sha256": "1"}}, "made_with": "Go", "imports": [{"dll": "kernel32.dll", "functions": [f"F{i}" for i in range(40)]}]}
+    a, b = history.build(go, "f" * 32), history.build({**go, "triage": {"hashes": {"sha256": "2"}}}, "f" * 32)
+    assert history.compare(a, b)["reasons"] == []
+
+
+def test_a_file_without_a_start_and_bytes_behind_the_end():
+    from app.services.static_analysis import disasm, elf_parse, explain
+    from test_dynamic import tiny_elf
+
+    e = bytearray(tiny_elf())
+    e[24:32] = b"\0" * 8
+    assert disasm.disassemble_entry(bytes(e))["reason"] == disasm.NO_ENTRY
+    ov = elf_parse.describe(tiny_elf() + b"PK\x03\x04" + b"x" * 3000)["overlay"]
+    assert ov["size"] == 3004 and ov["looks_like"] == "ZIP archive" and not elf_parse.describe(tiny_elf())["overlay"]["present"]
+    say = explain.explain({"detected_type": "elf", "elf": {"overlay": ov}})
+    assert any("3004 bytes stand behind" in x for x in say["reasons_en"]) and any("3004" in x for x in say["reasons_ar"])

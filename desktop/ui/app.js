@@ -506,7 +506,7 @@ function Resources() {
   if (!r) return [];
   if (r.error) return [h("h3", {}, "Resources"), h("div", { class: "note" }, r.error)];
   return [h("h3", {}, `Resources (${r.entries.length}${r.truncated ? ", list shortened" : ""})`),
-    r.entries.length ? table(["Type", "Name", "Size", "Entropy", "Holds a program"], r.entries.map((e) => [e.type, e.name, fmtBytes(e.size), e.entropy == null ? "" : String(e.entropy), e.embedded_pe ? "yes" : ""])) : h("div", {}, "none")];
+    r.entries.length ? table(["Type", "Name", "Language", "Size", "Entropy", "Holds a program"], r.entries.map((e) => [e.type, e.name, e.language || "", fmtBytes(e.size), e.entropy == null ? "" : String(e.entropy), e.embedded_pe ? "yes" : ""])) : h("div", {}, "none")];
 }
 
 function Imports() {
@@ -518,7 +518,7 @@ function Imports() {
     ? table(["DLL", "Function", "Category", "Why it matters"], DATA.import_indicators.map((i) => [i.dll, i.function, i.category, i.note]))
     : h("div", {}, "none"));
   out.push(h("h3", {}, "All imports"));
-  if (DATA.imports.length) { const t = table(["DLL", "Functions"], DATA.imports.map((i) => [i.dll, i.functions.join(", ")])); t.className = "dll"; out.push(t); } else out.push(h("div", {}, "none"));
+  if (DATA.imports.length) { const t = table(["DLL", "Functions"], DATA.imports.map((i) => [i.dll + (i.managed ? " (declared by .NET code)" : ""), i.functions.join(", ")])); t.className = "dll"; out.push(t); } else out.push(h("div", {}, "none"));
   if (DATA.exports.length) out.push(h("h3", {}, "Exports"), h("div", { class: "mono" }, DATA.exports.join(", ")));
   return out;
 }
@@ -1482,7 +1482,7 @@ function CodeMap() {
 
 function Elf(e) {
   if (e.parse_error) return [h("div", { class: "status err" }, "ELF parse error: " + e.parse_error)];
-  return [h("h3", {}, "ELF header"), kv([["Bits", String(e.bits)], ["Machine", e.machine], ["Type", e.type], ["Entry point", e.entry_point], ["Linked", e.linked], ["Interpreter", e.interpreter || "none"], ["Symbols removed", e.stripped ? "yes" : "no"], ["Libraries", e.libraries]]),
+  return [h("h3", {}, "ELF header"), kv([["Bits", String(e.bits)], ["Machine", e.machine], ["Type", e.type], ["Entry point", e.entry_point], ["Linked", e.linked], ["Interpreter", e.interpreter || "none"], ["Symbols removed", e.stripped ? "yes" : "no"], ["Libraries", e.libraries], ["Attached behind the end", e.overlay && e.overlay.present ? `${fmtBytes(e.overlay.size)} at ${e.overlay.offset}${e.overlay.looks_like ? ", begins like a " + e.overlay.looks_like : ""}` : "nothing"]]),
     ...(e.anomalies.length ? [h("h3", {}, "Header anomalies"), table(["Type", "Detail"], e.anomalies.map((a) => [a.type, a.detail]))] : []),
     h("h3", {}, "Loaded parts"), table(["Address", "In the file", "In memory", "Rights", "Entropy"], e.segments.map((s) => [s.address, fmtBytes(s.file_size), fmtBytes(s.memory_size), s.rights, s.entropy == null ? "" : String(s.entropy)])),
     ...(e.sections.length ? [h("h3", {}, "Sections"), table(["Name", "Address", "Size", "Entropy", "Flags"], e.sections.map((s) => [s.name, s.address, fmtBytes(s.size), s.entropy == null ? "" : String(s.entropy), (s.executable ? "X " : "") + (s.writable ? "W" : "")]))] : [])];

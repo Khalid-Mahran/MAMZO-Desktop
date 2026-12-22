@@ -262,7 +262,7 @@ def assess(data: bytes, structure: dict | None) -> dict:
         if packer:
             indicators.append({"type": "known_packer_section", "section": s["name"], "packer": packer,
                                "detail": f"section name used by {packer} (a name alone is not proof)"})
-        if s["high_entropy"]:
+        if s["high_entropy"] and not (s["name"].startswith((".zdebug_", ".debug_")) and not s.get("executable")):  # compilers compress the debug part
             indicators.append(
                 {
                     "type": "high_section_entropy",

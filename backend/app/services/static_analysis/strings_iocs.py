@@ -13,8 +13,9 @@ _LONG_BUDGET = 48 << 20
 _EDGE = 512
 
 
-def extract_strings(data: bytes, min_len: int, cap: int, whole: bool = False) -> dict:
-    """whole=True keeps long strings (one-line JSON, minified scripts) in pieces of 64 K for the indicator search; the lists for the screen are cut."""
+def extract_strings(data: bytes, min_len: int, cap: int, whole: bool = False, skip: tuple = (0, 0)) -> dict:
+    """whole=True keeps long strings (one-line JSON, minified scripts) in pieces of 64 K for the indicator search; the lists for the screen are cut.
+    skip: a range of the file that is not the program itself (its certificate names the servers of the certificate office)."""
     ascii_re = re.compile(rb"[\x20-\x7e]{%d,}" % min_len)
     utf16_re = re.compile(rb"(?:[\x20-\x7e]\x00){%d,}" % min_len)
     ascii_all, utf16_all = [], []
@@ -46,10 +47,14 @@ def extract_strings(data: bytes, min_len: int, cap: int, whole: bool = False) ->
     for m in ascii_re.finditer(data):  # stop at cap + 1: a huge file must not build a huge list
         if len(ascii_all) > cap:
             break
+        if skip[0] <= m.start() < skip[1]:
+            continue
         keep(ascii_all, m, 1, "ascii")
     for m in utf16_re.finditer(data):
         if len(utf16_all) > cap:
             break
+        if skip[0] <= m.start() < skip[1]:
+            continue
         keep(utf16_all, m, 2, "utf-16-le")
     truncated = len(ascii_all) > cap or len(utf16_all) > cap
     return {"ascii": hide_key_lines(ascii_all[:cap]), "utf16": hide_key_lines(utf16_all[:cap]), "truncated": truncated}
@@ -123,7 +128,7 @@ def _is_gateway(u: str) -> bool:
     return "/" not in path or bool(re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?", host))
 
 
-_DOC_HOST = re.compile(r"(?:^|\.)(?:numpy|scipy|python|pypi|launchpad|qt|curl|spdx|kitware|adobe|github|gnu|debian|ubuntu|sourceforge|zlib|unicode|sqlite|boost|llvm|ietf|gitlab|stackoverflow|readthedocs|wikipedia|rust-lang|golang|nodejs|chromium|google|example)\.(?:com|org|net|io|se|dev)$", re.I)
+_DOC_HOST = re.compile(r"(?:^|\.)(?:numpy|scipy|python|pypi|launchpad|qt|curl|spdx|kitware|adobe|github|gnu|debian|ubuntu|sourceforge|zlib|unicode|sqlite|boost|llvm|ietf|gitlab|stackoverflow|readthedocs|wikipedia|rust-lang|golang|nodejs|chromium|google|example|nsis|nsis\.sf|go)\.(?:com|org|net|io|se|dev)$|(?:^|\.)aka\.ms$", re.I)
 
 
 def says_nothing(u: str) -> bool:
@@ -171,7 +176,7 @@ def _trim(u: str) -> str:
     return u
 
 
-_NOT_MAIL = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js|dll|exe|sys)$", re.I)
+_NOT_MAIL = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|ico|css|js|dll|exe|sys|nim)$", re.I)
 
 
 def _hashed(s: str) -> list:

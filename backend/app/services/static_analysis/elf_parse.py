@@ -2,7 +2,7 @@
 import struct
 
 from app.services.static_analysis import deadline
-from app.services.static_analysis.entropy import shannon
+from app.services.static_analysis.entropy import shannon, shannon_range
 
 MACHINES = {3: "x86", 8: "MIPS", 20: "PowerPC", 21: "PowerPC64", 40: "ARM", 42: "SuperH", 2: "SPARC", 62: "x64", 183: "ARM64", 243: "RISC-V"}
 TYPES = {1: "object file", 2: "program", 3: "program or library (position independent)", 4: "core dump"}
@@ -75,7 +75,8 @@ def load(data) -> dict:
             notes.append("a section claims more bytes than the file has")
             size = max(0, len(data) - v[4])
         secs.append({"name": _str(names, v[0]), "type": v[1], "flags": v[2], "va": v[3], "offset": v[4], "size": size, "link": v[6], "info": v[7], "ent": v[9]})
-    return {"bits": bits, "e": e, "type": typ, "machine": mach, "entry": entry, "segments": segs, "sections": secs, "notes": notes, "flags": flags}
+    return {"bits": bits, "e": e, "type": typ, "machine": mach, "entry": entry, "segments": segs, "sections": secs, "notes": notes, "flags": flags,
+            "end": min(len(data), max([64 if big else 52, phoff + phn * phsz, shoff + shn * shsz if shoff else 0] + [s["offset"] + s["file_size"] for s in segs] + [s["offset"] + s["size"] for s in secs if s["type"] not in (0, 8)]))}
 
 
 def to_offset(elf: dict, va: int):
@@ -216,13 +217,19 @@ def describe(data) -> dict:
         odd.append({"type": "no_section_headers", "detail": "the section table was removed; packers and some malware do this"})
     if any(s["type"] == 1 and s["flags"] & 1 and not s["file_size"] and s["mem_size"] for s in elf["segments"]):
         odd.append({"type": "empty_on_disk_executable_segment", "detail": "executable memory with no bytes in the file: it is filled while running"})
+    left = len(data) - elf["end"]
+    overlay = {"present": left > 0, "offset": hex(elf["end"]) if left > 0 else None, "size": max(0, left)}
+    if left > 0:
+        from app.services.static_analysis.pe_parse import magic_name
+
+        overlay.update(entropy=shannon_range(data, elf["end"], left), first_bytes=bytes(data[elf["end"]:elf["end"] + 8]).hex(), looks_like=magic_name(bytes(data[elf["end"]:elf["end"] + 8])))
     static = interp is None and not sym["needed"] and not any(n and sh == 0 for n, _, sh, _ in sym["syms"]) and elf["type"] != 1
     stripped = not any(s["type"] == 2 for s in elf["sections"])
     return {
         "bits": elf["bits"], "machine": MACHINES.get(elf["machine"], f"machine {elf['machine']}"), "byte_order": "little" if elf["e"] == "<" else "big", "type": TYPES.get(elf["type"], str(elf["type"])),
         "entry_point": hex(elf["entry"]), "interpreter": bytes(data[interp["offset"]:interp["offset"] + min(interp["file_size"], 200)]).split(b"\0")[0].decode("latin-1") if interp else None,
         "linked": "not linked yet (object file)" if elf["type"] == 1 else "static (needs no shared libraries)" if static else "dynamic", "stripped": stripped, "libraries": sym["needed"], "soname": sym["soname"], "runpath": sym["runpath"],
-        "sections": secs, "segments": segs, "anomalies": odd,
+        "sections": secs, "segments": segs, "anomalies": odd, "overlay": overlay,
     }
 
 
@@ -231,6 +238,6 @@ def imports_exports(data) -> tuple[list, list, list]:
     elf = load(data)
     sym = symbols(data, elf)
     imp = sorted({n for n, _, sh, _ in sym["syms"] if n and sh == 0})
-    exp = sorted({n for n, t, sh, _ in sym["syms"] if n and sh != 0 and t in (1, 2)})[:2000]
+    exp = sorted({n for n, t, sh, _ in sym["syms"] if n and sh != 0 and t in (1, 2, 6, 10)})[:2000]  # also thread-local data (6) and functions chosen at the start (10)
     ind = [{"dll": "shared libraries", "function": n, "category": WATCH[n][0], "note": WATCH[n][1]} for n in imp if n in WATCH]
     return ([{"dll": "shared libraries", "functions": imp}] if imp else []), ind, exp

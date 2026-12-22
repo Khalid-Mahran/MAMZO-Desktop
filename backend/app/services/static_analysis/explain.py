@@ -58,11 +58,11 @@ def not_read(st: dict) -> tuple | None:
     total, locked = g.get("unread") or 0, g.get("unread_locked") or 0
     aes = sum(t.get("reason") == "aes_encryption_not_supported" for t in g.get("truncated") or [])
     if locked:
-        return f"{locked} file(s) inside need the right password and were NOT checked.", f"يوجد {locked} ملف بداخله يحتاج كلمة المرور الصحيحة، ولم يُفحص."
+        return f"{locked} file(s) inside need the right password and were NOT checked.", f"عدد الملفات التي بداخله وتحتاج كلمة المرور الصحيحة: {locked}، ولم تُفحص."
     if aes:
-        return f"{aes} file(s) inside use AES encryption, which is not supported, and were NOT checked.", f"يوجد {aes} ملف بداخله بتشفير AES غير مدعوم، ولم يُفحص."
+        return f"{aes} file(s) inside use AES encryption, which is not supported, and were NOT checked.", f"عدد الملفات التي بداخله بتشفير AES غير المدعوم: {aes}، ولم تُفحص."
     if total:
-        return f"{total} file(s) inside were skipped or cut and were NOT fully checked.", f"يوجد {total} ملف بداخله تم تخطيه أو قصه، ولم يُفحص بالكامل."
+        return f"{total} file(s) inside were skipped or cut and were NOT fully checked.", f"عدد الملفات التي بداخله وتم تخطيها أو قصها: {total}، ولم تُفحص بالكامل."
     return None
 
 
@@ -109,6 +109,11 @@ def explain(st: dict, behavior: dict | None = None, ran: bool = False) -> dict:
     if hides:
         en.append("The file looks packed or hides its code, which malware often does but legitimate software also does.")
         ar.append("يبدو أن الملف مضغوط أو يخفي شيفرته، وهذا شائع في البرمجيات الخبيثة، لكن بعض البرامج السليمة تفعله أيضًا.")
+
+    ov = (st.get("structure") or st.get("elf") or {}).get("overlay") or {}
+    if (ov.get("size") or 0) >= 1024 and ov.get("looks_like") != "symbol table of the compiler" and "pyinstaller_bundle" not in kinds:
+        en.append(f"{ov['size']} bytes stand behind the end of the program" + (f" (they begin like a {ov['looks_like']})" if ov.get("looks_like") else "") + ". Installers keep their files there, and some programs hide data there.")
+        ar.append(f"يوجد بعد نهاية البرنامج بيانات إضافية حجمها {ov['size']} بايت. برامج التثبيت تضع ملفاتها هناك، وبعض البرامج تخفي بيانات هناك.")
 
     sig = (st.get("structure") or {}).get("signature") or {}
     if sig.get("present") and (sig.get("verification") or {}).get("unreadable", not sig.get("verification")):

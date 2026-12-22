@@ -199,11 +199,13 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
         cap = h["rule_id"].startswith("C-")  # one function or a high entropy alone is a hint
         for tid in h["techniques"]:
             put(tid, "can" if cap else "hint", "file", f"{h['name']}: " + "; ".join(str(e["detail"])[:120] for e in h["evidence"][:2]))
-    for s in (code or {}).get("call_sites") or []:
+    sites = (code or {}).get("call_sites") or []
+    inject = {s["function"] for s in sites if s["category"] == "process_injection"}
+    for s in sites:
         tid = _CATEGORY.get(s["category"])
-        if tid:
+        if tid and not (tid == "T1055" and inject == {"SetThreadContext"}):  # alone it is also part of the Go runtime and of crash handlers
             put(tid, "can" if (tech.get(tid) or {"levels": {}})["levels"].get("can") else "hint", "code", f"{s['function']} is called at {', '.join(p['address'] for p in s['places'][:4])}")
-    if (code or {}).get("decode_loops"):
+    if (code or {}).get("decode_loops") and st.get("made_with") != "Go":  # the Go library brings its own checksums and ciphers
         loops = code["decode_loops"]
         put("T1140", "hint", "code", f"{len(loops)} loop(s) with XOR, the first at {loops[0]['address']} (key {loops[0]['key']}); checksums look like this too")
     for n in [st.get("filename") or ""] + [p for p in (st.get("iocs") or {}).get("file_paths") or []]:

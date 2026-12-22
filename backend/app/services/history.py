@@ -31,6 +31,8 @@ def _import_set(result: dict) -> list[str]:
 
 
 def build(result: dict, imphash: str | None) -> dict:
+    if result.get("made_with"):  # every Go, .NET or NSIS program of one version has the same import table
+        imphash, result = None, {**result, "imports": [i for i in result.get("imports") or [] if i.get("managed")]}
     nodes = result.get("graph", {}).get("nodes", [])
     return {
         "sha256": result["triage"]["hashes"]["sha256"],
@@ -107,14 +109,14 @@ def compare(a: dict, b: dict) -> dict:
     shared_nodes = sorted(set(a["node_hashes"]) & set(b["node_hashes"]) - {a["sha256"]})
     if shared_nodes:
         reasons.append({"kind": "shared_component", "detail": f"{len(shared_nodes)} file(s) with the same SHA-256 appear in both", "items": shared_nodes[:20]})
-    if a["imphash"] and a["imphash"] == b["imphash"]:
+    if a["imphash"] and a["imphash"] == b["imphash"] and min(len(_own(a["imports"])), len(_own(b["imports"]))) >= MIN_IMPORTS:  # with few functions of its own, the hash is that of the compiler or the packer
         reasons.append({"kind": "same_imphash", "detail": f"Same import hash {a['imphash']}"})
     ia, ib = _own(a["imports"]), _own(b["imports"])
     if len(ia) >= MIN_IMPORTS and len(ib) >= MIN_IMPORTS:
         j = _jaccard(ia, ib)
         if j >= MIN_JACCARD:
             reasons.append({"kind": "similar_imports", "detail": f"Import overlap {j:.2f} (Jaccard, threshold {MIN_JACCARD})", "value": round(j, 3)})
-    net = sorted(u for u in set(a["network"]) & set(b["network"]) if not says_nothing(u) and not u.startswith("127."))
+    net = sorted(u for u in set(a["network"]) & set(b["network"]) if not says_nothing(u) and not u.startswith("127.") and u not in ("1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9"))
     if net:
         reasons.append({"kind": "shared_network_indicator", "detail": f"{len(net)} URL/IP indicator(s) in both", "items": net[:20]})
     return {"reasons": reasons}

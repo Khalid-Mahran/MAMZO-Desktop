@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pefile
 
-from app.services.static_analysis import archive, elf_parse, decode_strings, packing, pe_extra, pe_parse, strings_iocs, triage
+from app.services.static_analysis import archive, dotnet, elf_parse, decode_strings, golang, packing, pe_extra, pe_parse, strings_iocs, triage
 
 MIN_STRING_LEN = 5
 MAX_STRINGS = 5000   # strings shown
@@ -31,6 +31,34 @@ COVERAGE = {
 }
 
 
+def _certificate(structure: dict | None) -> tuple:
+    """The range of the signature. When bytes are hidden beside it, it is searched like the rest."""
+    s = (structure or {}).get("signature") or {}
+    v = s.get("verification") or {}
+    return (s["offset"], s["offset"] + s["size"]) if s.get("present") and s.get("offset") and v.get("unreadable") is False and not v.get("hidden_bytes") else (0, 0)
+
+
+def _made_with(data, kind: str, extra: dict | None) -> str | None:
+    if kind not in ("pe", "elf"):
+        return None
+    return "Go" if golang.is_go(data) else ".NET" if (extra or {}).get("dotnet") else "NSIS installer" if kind == "pe" and data.find(b"\xef\xbe\xad\xdeNullsoftInst") >= 0 else None
+
+
+def _loaded(data, kind: str) -> tuple:
+    """([(address, file offset, size)], 32 or 64, is it x64)"""
+    try:
+        if kind == "elf":
+            e = elf_parse.load(data)
+            return [(s["va"], s["offset"], s["file_size"]) for s in e["segments"] if s["type"] == 1], e["bits"], e["machine"] == 62
+        pe = pefile.PE(data=data, fast_load=True)
+        try:
+            return [(pe.OPTIONAL_HEADER.ImageBase + s.VirtualAddress, s.PointerToRawData, s.SizeOfRawData) for s in pe.sections], 64 if pe.OPTIONAL_HEADER.Magic == 0x20B else 32, pe.FILE_HEADER.Machine == 0x8664
+        finally:
+            pe.close()
+    except (pefile.PEFormatError, elf_parse.ElfError):
+        return [], 64, False
+
+
 def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: bytes) -> dict:
     """Base analysis of ONE file (no nesting, no graph)."""
     file_type = triage.sniff_type(data)
@@ -43,6 +71,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
                 structure = pe_parse.describe_structure(pe)
                 imports = pe_parse.list_imports(pe)
                 exports = pe_parse.list_exports(pe)
+                imports += dotnet.native_functions(pe)
                 indicators = pe_parse.import_indicators(imports)
                 resources = pe_parse.list_resources(pe)
                 extra = pe_extra.describe(pe, data)
@@ -65,7 +94,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         arch = archive.list_zip(data)
 
     # ZIP members are compressed, so strings from the container itself would be noise.
-    full = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, IOC_STRINGS, whole=True)
+    full = {"ascii": [], "utf16": [], "truncated": False} if detected_type == "zip" else strings_iocs.extract_strings(data, MIN_STRING_LEN, IOC_STRINGS, whole=True, skip=_certificate(structure))
     strings = {"ascii": [s[:300] for s in full["ascii"][:MAX_STRINGS]], "utf16": [s[:300] for s in full["utf16"][:MAX_STRINGS]],
                "truncated": full["truncated"] or len(full["ascii"]) > MAX_STRINGS or len(full["utf16"]) > MAX_STRINGS}
     pk = packing.assess(data, structure)
@@ -76,6 +105,10 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     decoded = decode_strings.find(data) if detected_type == "pe" else None
     totals: dict = {}
     base = strings_iocs.find_iocs(full, totals)
+    made_with = _made_with(data, detected_type, extra)
+    if made_with == "Go":
+        base["urls"], open_end = golang.true_urls(data, base["urls"], *_loaded(data, detected_type))
+        base["gateway_urls"] = [u for u in base["urls"] if strings_iocs._is_gateway(u)]
     if len(exports) >= 2000:
         totals["exported functions"] = "more than 2000"
     iocs = packing.merge_script_iocs({k: list(v) for k, v in base.items()}, pk)
@@ -93,6 +126,8 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
         "triage": {"size_bytes": len(data), "hashes": triage.compute_hashes(data), "file_type": file_type},
         "structure": structure,
         "pe_extra": extra,
+        "made_with": made_with,
+        "open_end": sorted(open_end) if made_with == "Go" else [],
         "elf": elf,
         "imports": imports,
         "import_indicators": indicators,
@@ -110,7 +145,7 @@ def analyze_artifact(analysis_id: str, filename: str, detected_type: str, data: 
     }
 
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 def _add_members(result: dict, evidence: list) -> None:
@@ -162,7 +197,7 @@ def analyze(
     if detected_type == "zip":
         _add_members(result, eco["evidence"])
     result["coverage"] = {**COVERAGE, **EXTRA_COVERAGE}
-    result["limitations"] = [f"Only the first {len(result['exports']) if k == 'exported functions' else 200} of {n} {k} are listed." for k, n in result["cut_lists"].items()] + LIMITATIONS_V2
+    result["limitations"] = [f"Only the first {len(result['exports']) if k == 'exported functions' else 200} of {n} {k} are listed." for k, n in result["cut_lists"].items()] + ([f"This is a Go program. Go keeps its texts without separators, and for {len(result['open_end'])} address(es) the end could not be told: the last letters can belong to another text."] if result.get("open_end") else []) + LIMITATIONS_V2
     return _redact_tree(result)
 
 

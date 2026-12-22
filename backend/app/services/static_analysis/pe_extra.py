@@ -74,7 +74,7 @@ def describe(pe, data) -> dict:
             else:
                 nm = sec.Name.rstrip(b"\x00").decode("latin-1")
                 first = pe.sections[0]
-                if sec is not first and nm.lower() not in (".text", "code", ".code", "init"):
+                if sec is not first and nm.lower() not in (".text", "code", ".code", "init", ".itext"):
                     an.append({"type": "entry_point_in_unusual_section", "detail": f"entry point is in {nm}, not the first or code section"})
         ts = pe.FILE_HEADER.TimeDateStamp
         repro = any(d.struct.Type == 16 for d in getattr(pe, "DIRECTORY_ENTRY_DEBUG", None) or []) or _repro(pe)
@@ -113,9 +113,10 @@ def describe(pe, data) -> dict:
     except Exception:
         pass
     try:
-        if getattr(pe, "RICH_HEADER", None) is not None:
+        rich = pe.parse_rich_header()  # not read by itself when the file is loaded the quick way
+        if rich and rich.get("clear_data"):
             import hashlib
-            out["rich_header"] = hashlib.md5(bytes(pe.RICH_HEADER.clear_data)).hexdigest()
+            out["rich_header"] = hashlib.md5(bytes(rich["clear_data"])).hexdigest()
     except Exception:
         pass
     return out
