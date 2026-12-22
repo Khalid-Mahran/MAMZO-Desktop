@@ -65,7 +65,7 @@ def event_techniques(e: dict) -> list:
     """ATT&CK ids that ONE recorded event supports by itself."""
     cat, act, tgt = e["cat"], e["act"], e["target"] or ""
     low = tgt.lower()
-    if e.get("failed") and cat not in ("network", "inject"):
+    if e.get("failed") and cat not in ("network", "inject") and act != "try to write":
         return []
     out = []
     if cat == "registry" and act in ("write a value", "create a key"):
@@ -74,7 +74,7 @@ def event_techniques(e: dict) -> list:
     elif cat == "persist":
         out.append({"write a scheduled-job line": "T1053.003", "install a service": "T1543.003"}.get(act))
     elif cat == "file":
-        if act in ("write", "create", "create or open for writing", "copy", "rename"):
+        if act in ("write", "create", "create or open for writing", "copy", "rename", "try to write"):
             if _RUN.search(tgt):
                 out.append("T1547.001")
             if re.search(r"/etc/cron|/var/spool/cron|crontabs", low):
@@ -99,7 +99,7 @@ def event_techniques(e: dict) -> list:
     elif cat == "evasion" and ("debugger" in act):
         out.append("T1622")
     elif cat == "input":
-        out.append({"hook keyboard or window messages": "T1056.001", "read the clipboard": "T1115", "copy a part of the screen": "T1113"}.get(act) or ("T1056.001" if e.get("times", 1) >= 50 else None))
+        out.append({"hook the keyboard": "T1056.001", "read the clipboard": "T1115"}.get(act) or ("T1056.001" if act == "read the state of a key" and e.get("times", 1) >= 50 else None))
     elif cat == "discovery":
         out.append("T1057" if "processes" in act else "T1033" if "user" in act else "T1016" if "network cards" in act else "T1614.001" if "language" in act else "T1082")
     elif cat == "time" and act == "sleep":
@@ -176,7 +176,7 @@ def build(st: dict, items: list, code: dict | None = None) -> dict:
         if k in ("sandbox", "strace", "speakeasy"):
             for e in f["events"]:
                 for tid in event_techniques(e):
-                    put(tid, "seen", tag, f"{e['act']}: {e['target'][:140]} ({_ref(k, f, e)})")
+                    put(tid, "seen", tag, f"{e['act']}: {e['target'][:140]}" + (f", refused with {e['failed']}" if e.get("failed") else "") + f" ({_ref(k, f, e)})")
                 if e["cat"] in ("process", "file") and imitates(e["target"]):
                     put("T1036.005", "seen", tag, f"{e['act']}: {e['target'][:140]}, almost {imitates(e['target'])} ({_ref(k, f, e)})")
                 row = {"source": tag, "what": e["act"], "target": e["target"], "ref": _ref(k, f, e), "times": e.get("times", 1)}

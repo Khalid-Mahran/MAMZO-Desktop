@@ -14,7 +14,7 @@ CALLS = {
     "CreateToolhelp32Snapshot": ("discovery", "list running processes"), "EnumProcesses": ("discovery", "list running processes"), "GetLogicalDrives": ("discovery", "list the drives"), "GetDriveType": ("discovery", "list the drives"),
     "FindFirstFile": ("file", "search files"), "GetKeyboardLayout": ("discovery", "read the keyboard language"), "GetUserDefaultLangID": ("discovery", "read the Windows language"), "GetSystemDefaultLangID": ("discovery", "read the Windows language"),
     "CreateService": ("persist", "install a service"), "StartService": ("persist", "start a service"), "SetWindowsHook": ("input", "hook keyboard or window messages"), "GetAsyncKeyState": ("input", "read the state of a key"),
-    "GetClipboardData": ("input", "read the clipboard"), "BitBlt": ("input", "copy a part of the screen"), "URLDownloadToFile": ("network", "download to a file"), "InternetOpenUrl": ("network", "open a web address"),
+    "GetClipboardData": ("input", "read the clipboard"), "BitBlt": ("input", "copy a picture (drawing or a screenshot)"), "URLDownloadToFile": ("network", "download to a file"), "InternetOpenUrl": ("network", "open a web address"),
     "InternetConnect": ("network", "open a connection"), "WinHttpConnect": ("network", "open a connection"), "gethostbyname": ("network", "look up a name"), "getaddrinfo": ("network", "look up a name"), "DnsQuery": ("network", "look up a name"),
     "connect": ("network", "connect"), "WSAConnect": ("network", "connect"), "CryptEncrypt": ("crypto", "encrypt data"), "BCryptEncrypt": ("crypto", "encrypt data"), "CryptDecrypt": ("crypto", "decrypt data"), "BCryptDecrypt": ("crypto", "decrypt data"),
     "Sleep": ("time", "sleep"), "GetTickCount": ("time", "read the clock"), "QueryPerformanceCounter": ("time", "read the clock"), "AdjustTokenPrivileges": ("privilege", "enable a privilege"), "CreateRemoteThread": ("inject", "start a thread in another process"),
@@ -51,6 +51,21 @@ def _arg(e, *names):
         if str(a.get("name") or "").lower() in names:
             return str(a.get("display") or a.get("value") or "")
     return ""
+
+
+def _number(e, name):
+    for a in _args(e):
+        if str(a.get("name") or "").lower() == name:
+            try:
+                return a["value"] if isinstance(a.get("value"), int) else int(str(a.get("value")), 0)
+            except (KeyError, ValueError):
+                return None
+    return None
+
+
+def _self(e) -> bool:
+    """The process handle in this call means "myself"."""
+    return any(_number(e, n) in (-1, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF) for n in ("hprocess", "processhandle"))
 
 
 def _words(e) -> str:
@@ -119,6 +134,12 @@ def parse(rep: dict) -> dict:
                             at = len(events) - 1
                         if found not in names:
                             names.append(found)
+                    continue
+                if cat == "inject" and _self(e):
+                    continue  # an unpacker replaces its own image; no other process is touched
+                if name.startswith("SetWindowsHook"):
+                    act = "hook the keyboard" if _number(e, "idhook") in (2, 13) else "hook window messages"  # WH_KEYBOARD, WH_KEYBOARD_LL
+                    add(e, cat, act, _arg(e, "idhook") or name, name)
                     continue
                 if cat == "time" and act == "sleep":
                     ms = _arg(e, "dwmilliseconds", "timeout")

@@ -161,6 +161,7 @@ def test_api_sandbox_run_is_explicit_and_changes_no_verdict(client, monkeypatch)
             return _Done(json.dumps(out).encode())
         return _Done(b"")
     monkeypatch.setattr(sandbox, "_call", call)
+    monkeypatch.setattr(sandbox, "_run_box", call)
     assert client.post(url).status_code == 400 and seen == []
     r = client.post(url, data={"confirm": "true", "seconds": "10"})
     assert r.status_code == 201 and seen == ["run", "rm"] and [i["kind"] for i in r.json()["items"]] == ["sandbox"]
@@ -175,7 +176,7 @@ def test_api_sandbox_run_is_explicit_and_changes_no_verdict(client, monkeypatch)
     csv = client.get(f"/api/analysis/{aid}/iocs.csv").text
     assert "host,planted.example,sandbox: used,no" in csv
     for bad in (b"[]", b"{}", b"nonsense", b'{"speakeasy": 5}', b'{"error": "x"}', b'{"speakeasy": {"runs": [1, {"events": [3, {"event": "api", "args": 4}]}]}}'):
-        monkeypatch.setattr(sandbox, "_call", lambda a, t, data=None, bad=bad: _Done(bad))
+        monkeypatch.setattr(sandbox, "_run_box", lambda a, t, data=None, bad=bad: _Done(bad))
         assert client.post(url, data={"confirm": "true"}).status_code in (201, 409, 502)
 
 
@@ -291,3 +292,38 @@ def test_many_name_lookups_become_one_line():
     api = lambda i, n: {"event": "api", "api_name": "kernel32.GetProcAddress", "pos": {"tick": i}, "args": [{"name": "lpProcName", "type": "str", "display": n}]}  # noqa: E731
     e = emulation.parse({"report_version": "7", "runs": [{"instruction_count": 9, "events": [api(i, n) for i, n in enumerate(["WriteFile", "CreateMutexA", "Sleep", "WriteFile"])]}]})["events"]
     assert len(e) == 1 and e[0]["target"] == "3 functions" and "CreateMutexA" in e[0]["detail"]
+
+
+def _api(name, **args):
+    return {"report_version": "7", "runs": [{"pid": 4, "instruction_count": 9, "events": [{"event": "api", "api_name": name, "pos": {"tick": 1, "pid": 4}, "args": [{"name": k, "type": "int", "value": v, "display": str(v)} for k, v in args.items()]}]}]}
+
+
+def _seen(rep):
+    return [t for e in emulation.parse(rep)["events"] for t in behavior.event_techniques(e)]
+
+
+def test_ordinary_window_code_is_not_called_spying_or_injection():
+    assert _seen(_api("user32.SetWindowsHookExA", idHook=13)) == ["T1056.001"]
+    assert _seen(_api("user32.SetWindowsHookExA", idHook=5)) == [] and _seen(_api("gdi32.BitBlt")) == []
+    assert _seen(_api("ntdll.NtUnmapViewOfSection", ProcessHandle=0xFFFFFFFF)) == [] and _seen(_api("ntdll.NtUnmapViewOfSection", ProcessHandle="0x220")) == ["T1055"]
+
+
+def test_a_host_in_capitals_in_the_file_is_not_hidden():
+    f = {"indicators": [{"value": v, "type": "host", "seen": "used"} for v in ("evil-host.com", "other.com")]}
+    findings.mark_hidden(f, b"xx Evil-Host.COM yy")
+    assert [x["in_file"] for x in f["indicators"]] == [True, False]
+
+
+def test_a_flood_from_the_sandbox_is_cut(monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sandbox, "docker", lambda: sys.executable)
+    monkeypatch.setattr(sandbox, "MAX_OUTPUT", 1 << 20)
+    with pytest.raises(sandbox.SandboxError, match="too much data"):
+        sandbox._run_box(["-c", "import sys\nwhile True: sys.stdout.write('A' * 65536)"], 30, b"x")
+    assert sandbox._run_box(["-c", "import sys; sys.stdout.write(sys.stdin.read())"], 30, b"hello").stdout == b"hello"
+
+
+def test_a_refused_write_is_kept_as_an_attempt():
+    e = strace.parse('1 1700000000.1 openat(AT_FDCWD, "/etc/cron.d/x", O_WRONLY|O_CREAT, 0644) = -1 EROFS (Read-only file system)\n')["events"]
+    assert [(x["act"], x["failed"]) for x in e] == [("try to write", "EROFS")] and behavior.event_techniques(e[0]) == ["T1053.003"]

@@ -49,6 +49,7 @@ def _indicators(events: list, texts: list) -> list:
 
 def mark_hidden(found: dict, sample) -> None:
     """in_file: is the value written in the sample as plain text (ASCII or UTF-16)? None when the sample is not at hand."""
+    low = None if sample is None else bytes(sample).lower()  # host names are the same in any case
     for x in found.get("indicators", []) + found.get("urls", []) + found.get("ips", []):
         v = x["value"]
         if sample is None:
@@ -56,7 +57,7 @@ def mark_hidden(found: dict, sample) -> None:
         elif "⟦" in v:
             x["in_file"] = None  # a hashed secret cannot be searched
         else:
-            has = lambda s: sample.find(s.encode("utf-8", "replace")) >= 0 or sample.find(s.encode("utf-16-le", "replace")) >= 0  # noqa: E731
+            has = lambda s: low.find(s.lower().encode("utf-8", "replace")) >= 0 or low.find(s.lower().encode("utf-16-le", "replace")) >= 0  # noqa: E731
             host = re.sub(r":\d+$", "", v.split("://", 1)[1].split("/", 1)[0]) if "://" in v else None
             x["in_file"] = has(v) or bool(host and has(host))  # programs build an address from a host and a path: the host decides
 
@@ -79,7 +80,7 @@ def from_strace(text: str, guest: dict | None = None) -> dict:
     if g.get("stopped"):
         notes.append(f"The program was stopped: {g['stopped']}. It may do more later.")
     if g.get("exit_code") in (-9, 137) and not g.get("stopped"):
-        notes.append("The program was killed by the sandbox, most likely because it used too much memory.")
+        notes.append("The program was killed by the sandbox, because it used too much memory or because it stopped the recorder itself. The list below ends there.")
     if p["truncated"]:
         notes.append(f"Only the first {strace.MAX_EVENTS} events are listed; the counts are complete.")
     if not p["events"]:

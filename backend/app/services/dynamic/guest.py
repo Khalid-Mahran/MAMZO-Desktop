@@ -51,6 +51,16 @@ def safe_to_run():
         return None
 
 
+def protect_self():
+    """The sample has the same user id as this script. Without this it could open our output and write its own report, or stop us."""
+    import ctypes
+
+    if ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0):  # PR_SET_DUMPABLE = 0: /proc/1/fd and /proc/1/mem are closed to it
+        return "the sandbox could not protect its own report"
+    signal.signal(signal.SIGINT, lambda *_: None)  # the one signal Python would obey; the kernel drops the others for process 1
+    return None
+
+
 def emulate(job, data):
     import logging
 
@@ -130,15 +140,32 @@ def children(pid):
 
 
 def trace(job, data):
-    why = safe_to_run()
+    why = safe_to_run() or protect_self()
     if why:
         return {"error": f"Refused: {why}."}
     path = "/work/" + (re.sub(r"[^A-Za-z0-9._-]", "_", job["name"])[:60].lstrip(".-") or "sample")
     with open(path, "wb") as f:
         f.write(data)
     os.chmod(path, 0o700)
-    log = "/tmp/trace.txt"
-    before = set(os.listdir("/work"))
+    log = "/tmp/trace"  # a pipe, not a file: what strace has said is in our memory and the sample cannot take it back
+    os.mkfifo(log, 0o600)
+    pipe = os.open(log, os.O_RDONLY | os.O_NONBLOCK)
+    record, size = [], 0
+
+    def pull():
+        nonlocal size
+        while size <= MAX_TRACE:
+            try:
+                part = os.read(pipe, 1 << 20)
+            except BlockingIOError:
+                return
+            if not part:
+                return
+            if not size:
+                os.unlink(log)  # strace holds it open; nobody else can open it any more
+            record.append(part)
+            size += len(part)
+
     env = {"PATH": "/usr/bin:/bin", "HOME": "/work", "USER": "user", "LANG": "C"}
     proc = subprocess.Popen(["strace", "-f", "-ttt", "-s", "256", "-e", "trace=!clock_gettime,gettimeofday,futex,rt_sigprocmask", "-o", log, path], cwd="/work", env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
@@ -148,9 +175,10 @@ def trace(job, data):
     stopped = None
     while proc.poll() is None:
         now = time.monotonic()
+        pull()
         if now > end:
             stopped = "time limit"
-        elif os.path.exists(log) and os.path.getsize(log) > MAX_TRACE:
+        elif size > MAX_TRACE:
             stopped = "the trace became too long"
         if stopped:
             break
@@ -165,7 +193,7 @@ def trace(job, data):
                 read_memory(pid, seen, odd)
             looks += 1
             next_look = time.monotonic() + max(1.0, job["seconds"] / 10)
-        time.sleep(0.05)
+        time.sleep(0.01)
     for pid in children(proc.pid) + [proc.pid]:
         try:
             os.kill(pid, signal.SIGKILL)
@@ -185,9 +213,8 @@ def trace(job, data):
             except OSError:
                 continue
             left.append({"path": p, "size": len(body), "sha256": hashlib.sha256(body).hexdigest(), "changed": p == path and body != data})
-    with open(log, "rb") as f:
-        text = f.read(MAX_TRACE)
-    del before
+    pull()
+    text = b"".join(record)[:MAX_TRACE]
     return {"strace": base64.b64encode(text).decode(), "program": path, "stopped": stopped, "exit_code": proc.returncode, "output": out[:4000].decode("latin-1"),
             "files_left": [x for x in left if x["path"] != path or x["changed"]][:100], "memory": [{"address": a, "text": t.decode("latin-1")} for t, a in seen.items()],
             "odd_memory": list(odd.values())[:50], "memory_looks": looks}

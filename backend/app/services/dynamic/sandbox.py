@@ -64,8 +64,49 @@ def _call(args: list, timeout: float, data: bytes | None = None):
     return subprocess.run([exe, *args], input=data, stdin=subprocess.DEVNULL if data is None else None, capture_output=True, timeout=timeout, env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def _run_box(args: list, timeout: float, data: bytes):
+    """Like _call, but stops reading at a limit: the sample must not be able to fill the memory of this computer."""
+    exe = docker()
+    if not exe:
+        raise SandboxError("Docker is not installed. Install Docker Desktop, start it, and try again.")
+    p = subprocess.Popen([exe, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env(), creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    got = {"out": bytearray(), "err": bytearray()}
+    over = []
+
+    def feed():
+        try:
+            p.stdin.write(data)
+            p.stdin.close()
+        except OSError:
+            pass
+
+    def drain(stream, key, limit):
+        while part := stream.read1(1 << 16):
+            if len(got[key]) + len(part) > limit:
+                over.append(key)
+                p.kill()
+                return
+            got[key] += part
+
+    threads = [threading.Thread(target=t, args=a, daemon=True) for t, a in ((feed, ()), (drain, (p.stdout, "out", MAX_OUTPUT)), (drain, (p.stderr, "err", 1 << 20)))]
+    for t in threads:
+        t.start()
+    try:
+        p.wait(timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        raise
+    finally:
+        for t in threads:
+            t.join(5)
+    if over:
+        raise SandboxError("The sandbox returned too much data and was stopped.")
+    return subprocess.CompletedProcess(args, p.returncode, bytes(got["out"]), bytes(got["err"]))
+
+
 def status() -> dict:
-    out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": sys.platform in ("darwin", "win32"), "build": _build["state"], "log": _build["log"][-1500:]}
+    out = {"docker": bool(docker()), "running": False, "ready": False, "own_vm": sys.platform in ("darwin", "win32") and not os.environ.get("DOCKER_HOST", "").startswith(("tcp:", "ssh:", "http")), "build": _build["state"], "log": _build["log"][-1500:]}
     if not out["docker"]:
         return {**out, "message": "Docker is not installed."}
     try:
@@ -125,7 +166,7 @@ def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = Fal
     try:
         head = json.dumps({"mode": mode, "name": name, "seconds": seconds}).encode() + b"\n"
         try:
-            r = _call(command(box), seconds + 45, head + bytes(data))
+            r = _run_box(command(box), seconds + 45, head + bytes(data))
         except subprocess.TimeoutExpired:
             raise SandboxError("The sandbox did not end in time and was stopped.")
         finally:
@@ -133,8 +174,6 @@ def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = Fal
                 _call(["rm", "-f", box], 20)
             except (subprocess.TimeoutExpired, OSError):
                 pass
-        if len(r.stdout) > MAX_OUTPUT:
-            raise SandboxError("The sandbox returned too much data.")
         try:
             out = json.loads(r.stdout)
         except ValueError:

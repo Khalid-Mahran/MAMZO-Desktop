@@ -87,6 +87,8 @@ def parse(text: str) -> dict:
                 if write and not path.startswith("/dev/"):
                     wrote[path] = n
                     add(n, t, pid, "file", "create or open for writing", path)
+            elif write and err and err != "ENOENT" and not path.startswith("/dev/"):
+                add(n, t, pid, "file", "try to write", path, err=err)  # the disk of the sandbox is read-only, so an attempt is all there can be
             if not write and not _NOISE.match(path):
                 add(n, t, pid, "file", "read", path, err=err)
         elif call in ("write", "pwrite64") and not err:
