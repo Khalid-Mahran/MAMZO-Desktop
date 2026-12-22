@@ -13,7 +13,7 @@ Download the file for your system from the Releases page: https://github.com/Kha
 | macOS, Apple silicon | MAMZO-macOS-arm64.zip | Unzip, right-click MAMZO.app, choose Open, press Open |
 | macOS, Intel | MAMZO-macOS-x86_64.zip | Same as above |
 | Windows 10 or 11 | MAMZO-Windows.zip | Extract all, run MAMZO\MAMZO.exe. SmartScreen: More info, then Run anyway |
-| Linux x86-64 (Kali, Ubuntu) | MAMZO-Linux.tar.gz | tar xzf MAMZO-Linux.tar.gz then ./MAMZO/MAMZO. It opens in your browser |
+| Linux x86-64 (Kali, Ubuntu) | MAMZO-Linux.tar.gz | tar xzf MAMZO-Linux.tar.gz then ./MAMZO/MAMZO. It opens in its own window when Chrome, Chromium, Edge or Brave is installed, otherwise in your browser |
 
 On a Mac, Apple menu, About This Mac: a chip named Apple M needs arm64, Intel needs x86_64. The apps are not code-signed, so macOS and Windows warn you the first time. If macOS still blocks it: System Settings, Privacy and Security, Open Anyway.
 
@@ -285,7 +285,7 @@ signify must be 0.7.1; newer versions break thrember. On a Mac, if lightgbm comp
 | Windows SmartScreen blocks MAMZO.exe | More info, then Run anyway |
 | The sample vanished after download | Antivirus removed it. Use a password ZIP or an isolated VM |
 | An encrypted ZIP is not opened | Enter the password before choosing the file |
-| Linux shows no window | It opens in the browser. Keep the terminal open |
+| Linux opens a browser tab | Install Chromium (sudo apt install chromium) and start MAMZO again: it then has its own window. Keep the terminal open |
 | VirusTotal tab says no API key | Add a key in Services |
 | The Graph shows one dot | A single .exe has no relations. Try a ZIP or a file with URLs |
 | The AI says the file is outside the allowed folders | Put the file in the samples folder or add its folder to MAMZO_MCP_DIRS, then restart the AI client |

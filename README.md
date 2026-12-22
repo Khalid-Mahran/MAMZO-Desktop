@@ -15,7 +15,7 @@ Get the latest build from the **[Releases page](../../releases/latest)**.
 | macOS (Apple silicon) | `MAMZO-macOS-arm64.zip` | Unzip, then right-click `MAMZO.app` → **Open** the first time |
 | macOS (Intel) | `MAMZO-macOS-x86_64.zip` | Same as above |
 | Windows 10/11 | `MAMZO-Windows.zip` | Unzip, run `MAMZO\MAMZO.exe` (SmartScreen: *More info* → *Run anyway*) |
-| Linux (x86-64) | `MAMZO-Linux.tar.gz` | `tar xzf MAMZO-Linux.tar.gz && ./MAMZO/MAMZO` (opens in your browser) |
+| Linux (x86-64) | `MAMZO-Linux.tar.gz` | `tar xzf MAMZO-Linux.tar.gz && ./MAMZO/MAMZO` (its own window with Chrome, Chromium, Edge or Brave, otherwise your browser) |
 
 The apps are not code-signed, so macOS and Windows show a warning the first time.
 

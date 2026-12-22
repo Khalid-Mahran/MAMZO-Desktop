@@ -1,8 +1,8 @@
 """MAMZO desktop launcher (macOS, Windows, Linux).
 
 Starts the analysis API on 127.0.0.1 (random port) and shows the UI in a native window.
-If a native window is not available (for example Linux without GTK/WebKit), it falls back to
-opening the UI in the default browser. Samples are only read as bytes. A sample runs only in the Docker sandbox, when the user starts it.
+If a native window is not available (Linux without GTK/WebKit), it uses an app window of an installed
+Chrome, Chromium, Edge or Brave, and only then the default browser. Samples are only read as bytes. A sample runs only in the Docker sandbox, when the user starts it.
 """
 import os
 import pathlib
@@ -154,8 +154,38 @@ def show_native_window(port: int) -> bool:
         webview.start()
         return True
     except Exception as exc:  # no GTK/WebKit, no WebView2, ...
-        say(f"Native window not available ({exc}); using the browser.")
+        say(f"Native window not available ({exc}); trying another way.")
         return False
+
+
+def show_app_window(open_url: str) -> bool:
+    """Linux: a window of its own, without tabs or an address bar, drawn by an installed Chrome, Chromium, Edge or Brave.
+
+    It uses a separate profile, so nothing is shared with the user's browser and closing the window ends MAMZO.
+    """
+    import shutil
+    import subprocess
+
+    env = dict(os.environ)
+    env.pop("MAMZO_TOKEN", None)
+    if getattr(sys, "frozen", False):  # PyInstaller puts its own libraries first; the browser needs those of the system
+        old = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        if old:
+            env["LD_LIBRARY_PATH"] = old
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable", "brave-browser"):
+        exe = shutil.which(name)
+        if not exe:
+            continue
+        begin = time.monotonic()
+        try:
+            code = subprocess.run([exe, f"--app={open_url}", f"--user-data-dir={data_dir() / 'window'}", "--class=MAMZO", "--window-size=1280,860", "--no-first-run", "--no-default-browser-check",
+                                   "--disable-sync", "--disable-extensions", "--disable-background-networking"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        except OSError:
+            continue
+        if code == 0 or time.monotonic() - begin > 5:
+            return True
+    return False
 
 
 def run_mcp() -> None:
@@ -189,7 +219,7 @@ def main() -> None:
         if os.environ.get("MAMZO_HEADLESS") == "1":  # tests: serve only, no window, no browser
             while True:
                 time.sleep(1)
-        elif not show_native_window(port):
+        elif not show_native_window(port) and not (sys.platform == "linux" and show_app_window(open_url)):
             webbrowser.open(open_url)
             say("Close this window or press Ctrl+C to stop MAMZO.")
             while True:
