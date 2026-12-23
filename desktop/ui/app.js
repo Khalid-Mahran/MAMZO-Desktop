@@ -1623,6 +1623,7 @@ const cutShort = (e) => (e.findings.notes || []).some((n) => /stopped early|was 
 function RunDone(mine) {
   const run = ((mine.EV || {}).items || []).filter(isRun);
   if (!run.length || mine.RUNAT || mine.RUNWISH) return [];
+  if (run.every((e) => e.findings.how === "did not start")) return [h("div", { class: "rundone cut" }, h("b", {}, "The program did not start"), h("span", {}, run[0].findings.notes[0] || ""))];
   const n = run.reduce((a, e) => a + e.findings.events.length, 0), cut = run.some(cutShort);
   return [h("div", { class: "rundone" + (cut ? " cut" : "") }, h("b", {}, cut ? "Finished, but the result is incomplete" : "Finished"),
     h("span", {}, (mine.RUNTOOK ? `It took ${mine.RUNTOOK} s. ` : "") + `${n} kind${n === 1 ? "" : "s"} of action recorded. ` + (cut ? "The program was cut off before it ended, so what it does later is not in this list. An empty list here does not mean that the file is harmless." : "The program ended by itself.")))];
@@ -1679,18 +1680,18 @@ function SandboxPanel(mine) {
   if (t !== "pe" && t !== "elf") return [...out, h("div", { class: "note" }, "Only a single Windows or Linux program can run. Take it out of the archive and open it as its own file.")];
   mine.BOXSEC = mine.BOXSEC || "30";
   const sel = h("select", { ...(busy ? { disabled: "" } : {}), onchange: (e) => { mine.BOXSEC = e.target.value; } }, ["15", "30", "60", "120"].map((x) => h("option", { value: x, ...(x === mine.BOXSEC ? { selected: "" } : {}) }, `${x} seconds`)));
-  const needVm = !win && s.running && !s.own_vm;
+  const needVm = s.running && !s.own_vm;
   const vm = h("input", { type: "checkbox" });
   const can = s.ready || s.running || s.can_start;
   if (s.docker === undefined || can) out.push(h("div", { class: "row" }, h("button", { ...(busy || !can ? { disabled: "" } : {}), onclick: () => {
-    if (needVm && !vm.checked) { mine.EVMSG = "On a Linux computer the container shares the kernel of this machine. Tick the box only if this computer is an isolated VM."; mine.EVERR = true; return rerenderKeepScroll(); }
+    if (needVm && !win && !vm.checked) { mine.EVMSG = "On a Linux computer the container shares the kernel of this machine. Tick the box only if this computer is an isolated VM."; mine.EVERR = true; return rerenderKeepScroll(); }
     askRun(mine, vm.checked);
-  } }, busy ? "Running…" : "Run dynamic analysis"), "for at most", sel, ...(needVm ? [h("label", { class: "sw" }, vm, "This computer is an isolated VM with a snapshot")] : [])));
+  } }, busy ? "Running…" : "Run dynamic analysis"), "for at most", sel, ...(needVm ? [h("label", { class: "sw" }, vm, "This computer is an isolated VM with a snapshot" + (win ? " (otherwise the program only runs in a simulator, which sees less)" : ""))] : [])));
   else out.push(h("div", { class: "row" }, h("span", {}, s.message || "Docker was not found."), h("button", { class: "ghost", onclick: boxStatus }, "Check again")));
   if (waiting || mine.RUNAT) out.push(RunBar(mine));
   else out.push(...RunDone(mine));
-  out.push(h("div", { class: "note" }, (win ? "The Windows program runs in a Docker container, on a simulated processor with a simulated Windows (Speakeasy)." : "The Linux program really runs in a Docker container, under strace.")
-    + " The container has no network, no folder of this computer, no privileges, 1 GB of memory, and is deleted afterwards. A program can notice a sandbox and stay quiet." + (can && !s.ready ? " The first run builds the sandbox (about 200 MB, once)." : "")));
+  out.push(h("div", { class: "note" }, (win ? "The Windows program really runs in a Docker container, under Wine. When Wine cannot run it, a simulator (Speakeasy) is used." : "The Linux program really runs in a Docker container, under strace.")
+    + " The container has no network, no folder of this computer, no privileges, 1 GB of memory, and is deleted afterwards. A program can notice a sandbox and stay quiet." + (can && !s.ready ? " The first run builds the sandbox (about 500 MB, once)." : "")));
   return out;
 }
 

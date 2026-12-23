@@ -168,16 +168,36 @@ def sandbox_run(analysis_id: uuid.UUID, seconds: int = Form(30, ge=5, le=120), c
         raise HTTPException(status_code=400, detail="The run was not confirmed.")
     if item.detected_type not in ("pe", "elf"):
         raise HTTPException(status_code=422, detail="Only a single Windows or Linux program can run in the sandbox. Take the program out of the archive and open it as its own file.")
-    mode = "emulate" if item.detected_type == "pe" else "trace"
+    mode = "trace"
+    if item.detected_type == "pe":  # Wine really runs the program, so it needs the same wall as a Linux program; the emulator does not
+        mode = "windows" if isolated_vm or sandbox.status().get("own_vm") else "emulate"
     try:
         with _sample(item) as data:
             if len(data) > sandbox.MAX_SAMPLE:
                 raise sandbox.SandboxError("The sandbox takes files up to 100 MB.")
             if mode == "trace" and elf_parse.load(data)["machine"] not in (3, 62):
                 raise sandbox.SandboxError("The sandbox runs Linux programs for Intel and AMD processors only. This one is made for another processor.")
-            answer = sandbox.run(mode, item.filename, bytes(data), seconds, isolated_vm)
-            deadline.start(90)
-            found = findings.from_guest(mode, answer)
+            found = why = None
+            try:
+                answer = sandbox.run(mode, item.filename, bytes(data), seconds, isolated_vm)
+                deadline.start(90)
+                found = findings.from_guest(mode, answer)
+            except sandbox.SandboxError as err:
+                if mode != "windows" or not str(err).startswith("Sandbox: "):
+                    raise
+                why = str(err)
+            if mode == "windows" and (found is None or found["how"] == "did not start"):  # better a simulated run than none
+                try:
+                    second = findings.from_guest("emulate", sandbox.run("emulate", item.filename, bytes(data), seconds))
+                except sandbox.SandboxError as err:
+                    if found is None or not str(err).startswith("Sandbox: "):
+                        raise
+                    second = None
+                    if ".NET" in str(err):
+                        found["notes"] = ["This is a .NET program. The sandbox cannot run .NET programs yet, so nothing is known about its behaviour. Run it in an isolated Windows VM, record it there, and add the recording in the Evidence tab."]
+                if second and (found is None or second["events"]):
+                    second["notes"].insert(0, "Wine could not run this program" + (f" ({why[9:]})" if why else "") + ", so the emulator was used.")
+                    found = second
             findings.mark_hidden(found, data)
         _keep(db, item, result, {"kind": "sandbox", "kind_label": evidence.KINDS["sandbox"], "name": "sandbox", "sha256": item.sha256, "size_bytes": item.size_bytes, "findings": found})
     except sandbox.SandboxError as err:

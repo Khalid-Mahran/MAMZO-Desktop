@@ -151,7 +151,7 @@ def test_api_sandbox_run_is_explicit_and_changes_no_verdict(client, monkeypatch)
     url = f"/api/analysis/{aid}/sandbox"
     light = client.get(f"/api/reports/{aid}").json()["sections"]["11_verdict_light"]
     seen = []
-    monkeypatch.setattr(sandbox, "status", lambda: {"ready": True, "own_vm": True, "message": "Ready.", "running": True})
+    monkeypatch.setattr(sandbox, "status", lambda: {"ready": True, "own_vm": False, "message": "Ready.", "running": True})
     out = {"speakeasy": rec("planted_windows.speakeasy.json"), "problem": None}
 
     def call(args, timeout, data=None):
@@ -421,3 +421,80 @@ def test_a_box_that_cannot_be_made_says_why(monkeypatch, client):  # noqa: F811
     r = client.post("/api/sandbox/prepare")
     assert r.status_code == 409 and "not installed" in r.json()["detail"]
     sandbox._build.update(state="idle", log="", step="")
+
+
+# ---- Windows programs under Wine. The recordings are of two harmless programs of ours. ----
+def _wine(name):
+    out = rec(name)
+    f = findings.from_guest("windows", out)
+    return f, {(e["act"], e["target"]) for e in f["events"]}
+
+
+def test_wine_recording_tells_what_the_program_did():
+    f, did = _wine("actions_windows.wine.json")
+    assert f["how"] == "ran in the sandbox" and f["engine"] == "Wine" and f["exit_code"] == 5
+    run = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Upd"
+    assert {("write a value", run), ("run", "cmd.exe"), ("write into another process", "WriteProcessMemory"), ("connect", "203.0.113.77:4444"), ("connect", "c2.test.example:443"), ("hook the keyboard", "hook 13"),
+            ("delete", "C:\\users\\Public\\note.txt")} <= did
+    b = behavior.build({"filename": "t32.exe", "heuristics": [], "iocs": {}}, [{"kind": "sandbox", "name": "sandbox", "findings": f}])
+    assert {"T1055", "T1056.001", "T1547.001"} <= {a["id"] for a in b["alarm"]}
+    assert any(x["path"].endswith("svch0st.exe") for x in f["files_left"]) and "made up" in f["caution"]
+
+
+def test_wine_recording_of_the_planted_program_finds_the_hidden_address():
+    f, did = _wine("planted_windows.wine.json")
+    assert ("web request", "http://planted.example:8080/in.php") in did and ("create a mutex", "Global\\MAMZO_PLANTED") in did
+    findings.mark_hidden(f, b"nothing in here")
+    assert any(i["value"] == "planted.example" and i["seen"] == "used" and i["in_file"] is False for i in f["indicators"])
+
+
+def test_only_calls_of_the_program_itself_are_kept():
+    from app.services.dynamic import guest
+
+    c = guest.Calls()
+    c.size["kernel32.dll", 0], c.size["x.exe", 0] = 0x100000, 0x20000
+    for x in ('1.0:0010:0011:trace:loaddll:build_module Loaded L"C:\\\\x.exe" at 00400000: native', '1.0:0010:0011:trace:loaddll:build_module Loaded L"C:\\\\windows\\\\system32\\\\kernel32.dll" at 7B600000: builtin',
+              '1.1:0010:0011:Call KERNEL32.DeleteFileA(00401000 "C:\\\\a \\"b\\".txt") ret=00401234', '1.1:0010:0011:Call KERNEL32.DeleteFileA(00401000 "C:\\\\wine.txt") ret=7b601234',
+              '1.2:0010:0011:trace:reg:NtOpenKeyEx (0x20,L"Software\\\\A",20019,0x1)', "1.2:0010:0011:trace:reg:NtOpenKeyEx <- 0x44", '1.3:0010:0011:Call advapi32.RegSetValueExA(00000044,00401000 "v",0,1,0,2) ret=00401300',
+              '1.4:0010:0011:Call KERNEL32.Sleep(00000064) ret=00a10010', "rubbish", "1.5:0010:0011:Call broken("):
+        c.line(x)
+    assert [e["api"] for e in c.events] == ["DeleteFileA", "RegSetValueExA", "Sleep"] and c.events[0]["args"] == ['C:\\a "b".txt'] and c.events[1]["key"] == "Software\\A" and c.events[2]["from_memory"] and not c.events[0]["from_memory"]
+
+
+def test_damaged_wine_answers_never_raise():
+    import random
+
+    good = json.dumps(rec("actions_windows.wine.json"))
+    rnd = random.Random(5)
+    for bad in ("{}", '{"wine": 5}', '{"wine": {"events": [1, {"api": 3}, {"api": "CreateFileA", "args": [null, {}, []]}, {"api": "CreateProcessW", "args": []}], "names": [], "web": [{"port": "x"}], "programs": 3}, "errors": 7, "files_left": [4]}'):
+        findings.from_guest("windows", json.loads(bad))
+    for _ in range(150):
+        o = json.loads(good)
+        for e in rnd.sample(o["wine"]["events"], 6):
+            e[rnd.choice(["api", "args", "key", "pid", "times", "n"])] = rnd.choice([None, -1, 1 << 70, "x" * 50, [], {}, [None] * 9, True])
+        findings.from_guest("windows", o)
+
+
+def test_windows_run_needs_a_wall_and_falls_back_to_the_emulator(client, monkeypatch):  # noqa: F811
+    assert ("--dns", "127.0.0.1") in set(zip(sandbox.command("b", True), sandbox.command("b", True)[1:])) and "--dns" not in sandbox.command("b") and "none" in sandbox.command("b", True)
+    aid = client.post("/api/files/upload", files={"file": ("bad.exe", tiny_pe())}).json()["analysis_id"]
+    asked, answers = [], {}
+
+    def run(mode, *a):
+        asked.append(mode)
+        if isinstance(answers[mode], Exception):
+            raise answers[mode]
+        return answers[mode]
+    monkeypatch.setattr(sandbox, "run", run)
+    go = lambda **d: client.post(f"/api/analysis/{aid}/sandbox", data={"confirm": "true", **d})  # noqa: E731
+    answers.update(windows=rec("actions_windows.wine.json"), emulate={"speakeasy": rec("planted_windows.speakeasy.json"), "problem": None})
+    monkeypatch.setattr(sandbox, "status", lambda: {"own_vm": False})
+    assert go().json()["items"][0]["findings"]["engine"] == "Speakeasy" and asked == ["emulate"]
+    assert go(isolated_vm="true").json()["items"][0]["findings"]["engine"] == "Wine" and asked[1:] == ["windows"]
+    monkeypatch.setattr(sandbox, "status", lambda: {"own_vm": True})
+    answers["windows"] = sandbox.SandboxError("Sandbox: Wine did not start in time.")
+    f = go().json()["items"][0]["findings"]
+    assert f["engine"] == "Speakeasy" and "emulator was used" in f["notes"][0]
+    answers.update(windows={"wine": {"events": [], "programs": {"1": "C:\\x.exe"}}, "program": "C:\\x.exe", "exit_code": 53}, emulate=sandbox.SandboxError("Sandbox: NotSupportedError: .NET assemblies are not currently supported"))
+    f = go().json()["items"][0]["findings"]
+    assert f["how"] == "did not start" and ".NET" in f["notes"][0]

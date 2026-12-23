@@ -5,7 +5,7 @@ import ipaddress
 import re
 import socket
 
-from app.services.dynamic import emulation, strace
+from app.services.dynamic import emulation, strace, wine
 from app.services.static_analysis import deadline
 from app.services.static_analysis.pipeline import _redact_tree
 from app.services.static_analysis.strings_iocs import _boring_ip, _boring_url, _trim, _valid_ip, plain_host
@@ -16,6 +16,9 @@ _HOST = re.compile(r"(?i)^(?=.{4,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])
 CAUTION_EMU = ("The program ran on a simulated processor with a simulated Windows. Answers from the network were made up. A program can notice this and behave differently, or stop at a call the emulator does not know, "
                "so what is missing here was not proved absent.")
 CAUTION_RUN = "The program really ran, in a box without a network, so every connection fails by design and what would follow a successful one is not seen. A program can notice strace and behave differently."
+
+CAUTION_WINE = ("The program really ran, under Wine, in a box without a network. Wine is not a complete Windows: a program can need parts that are missing, or notice it and stay quiet. Name lookups and plain web pages were answered by the box itself, "
+                "so every answer from the network was made up. What is missing here was not proved absent.")
 
 
 _ANYHOST = re.compile(r"(?i)^(?=.{4,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{1,23}$")
@@ -197,6 +200,49 @@ def from_strace(text: str, guest: dict | None = None) -> dict:
                          "notes": notes, "caution": (CAUTION_RUN if started else "The program did not start.") if guest else "Recorded with strace on another machine. MAMZO only reads the file."})
 
 
+def from_wine(out: dict) -> dict:
+    prog = str(out.get("program") or "")
+    w = out["wine"] if isinstance(out.get("wine"), dict) else {}
+    p = wine.parse(w, prog)
+    rows = lambda k: [x for x in out[k] if isinstance(x, dict)] if isinstance(out.get(k), list) else []  # noqa: E731
+    errors = [strace._clip(str(x), 200) for x in out["errors"][:60]] if isinstance(out.get("errors"), list) else []
+    started = prog.split("\\")[-1].lower() in {str(x).split("\\")[-1].lower() for x in (w["programs"].values() if isinstance(w.get("programs"), dict) else ())} if not out.get("dll") else True
+    if out.get("exit_code") == 53 and not p["events"]:  # 0xC0000135: a library is missing, so not one line of it ran
+        started = False
+    notes = []
+    if out.get("stopped"):
+        notes.append(f"The program was stopped: {strace._clip(str(out['stopped']), 60)}. It may do more later.")
+    lost = sorted({m[1] for x in errors for m in [re.search(r"Library (\S+) .*not found", x)] if m})
+    if lost:
+        notes.append(f"It needs {', '.join(lost[:6])}, which Wine does not have, so it could not go on.")
+    if any("unimplemented function" in x or "Unhandled" in x for x in errors):
+        notes.append("The program was stopped by a fault: it used something that Wine does not know, or it crashed by itself.")
+    if out.get("dll"):
+        notes.append("This is a library. Windows only loaded it, which runs its start code; its other functions were not called.")
+    if p["children"]:
+        notes.append("It started: " + ", ".join(_strip(x) for x in p["children"][:8]) + ".")
+    if p["truncated"]:
+        notes.append("The list of events is cut.")
+    if not p["events"]:
+        notes.append("No notable action was recorded.")
+    if not started:
+        notes = ["The program did NOT start under Wine, so nothing is known about its behaviour. It may need parts of Windows that Wine does not have."] + [n for n in notes if "No notable" not in n]
+    left = [{"path": strace._clip(str(x.get("path") or "")), "size": x["size"] if isinstance(x.get("size"), int) else 0, "sha256": strace._clip(str(x.get("sha256") or ""), 64), "changed": bool(x.get("changed"))} for x in rows("files_left")[:200]
+            if not re.search(r"(?i)\\INetCache\\|\\INetCookies\\|\\Content\.IE5\\|\\History\\", str(x.get("path") or ""))]
+    texts = [str(m.get("text"))[:400] for m in rows("memory")]
+    ind = _indicators(p["events"], texts, {"127.0.0.1"})
+    where = {str(m.get("text")): m.get("address") for m in rows("memory")}
+    for x in ind:
+        if x["seen"] == "memory":
+            x["ref"] = next((a for t, a in where.items() if x["value"] in t), None)
+    return _redact_tree({"how": "ran in the sandbox" if started else "did not start", "engine": "Wine", "arch": None, "events": p["events"], "counts": p["counts"], "runs": [], "instructions": None, "lines": p["calls"], "indicators": ind,
+                         "odd_memory": [], "files_left": left, "output": "", "exit_code": out["exit_code"] if isinstance(out.get("exit_code"), int) else None, "notes": notes, "caution": CAUTION_WINE if started else "The program did not start."})
+
+
+def _strip(path: str) -> str:
+    return strace._clip(path.split("\\")[-1], 60)
+
+
 def _plain(o):
     """Names from the sample can hold characters that no text file can store."""
     if isinstance(o, str):
@@ -213,6 +259,8 @@ def from_guest(mode: str, out: dict) -> dict:
         if out.get("problem"):
             f["notes"].insert(0, "The emulator reported a problem: " + strace._clip(str(out["problem"]), 250))
         return f
+    if mode == "windows":
+        return from_wine(out)
     return from_strace(base64.b64decode(out.get("strace") or "").decode("latin-1"), out)
 
 

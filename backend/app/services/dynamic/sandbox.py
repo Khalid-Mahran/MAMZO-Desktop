@@ -3,7 +3,7 @@
 What the container gets: the bytes of the sample on standard input. What it does not get: a network card, a folder of this computer,
 a writable disk (only a small memory disk), any privilege, root, or more than 1 GB of memory and one processor.
 
-A Linux sample really runs in the container. A container shares the kernel of the machine it is on. Docker Desktop on macOS and
+A sample really runs in the container: a Linux program under strace, a Windows program under Wine. A container shares the kernel of the machine it is on. Docker Desktop on macOS and
 Windows puts it in a virtual machine of its own. On a Linux computer there is no such wall, so MAMZO asks for a confirmation that
 the computer is an isolated VM.
 """
@@ -178,7 +178,7 @@ def prepare() -> dict:
                 return _build.update(state="idle", step="")
             if not st.get("platform", "").startswith("linux/"):
                 raise SandboxError(st["message"])
-            _build["step"] = "Building the sandbox, only this first time. It downloads about 200 MB and takes a few minutes…"
+            _build["step"] = "Building the sandbox, only this first time. It downloads about 500 MB and takes some minutes…"
             args = ["build", "--platform", "linux/amd64", "-t", image()]
             if os.environ.get("MAMZO_SANDBOX_BASE"):
                 args += ["--build-arg", "BASE=" + os.environ["MAMZO_SANDBOX_BASE"]]
@@ -194,8 +194,8 @@ def prepare() -> dict:
     return status()
 
 
-def command(name: str) -> list:
-    return ["run", "--rm", "-i", "--name", name, "--pull", "never", "--platform", "linux/amd64", "--network", "none", "--read-only", "--tmpfs", "/work:rw,exec,nosuid,nodev,size=192m,mode=1777",
+def command(name: str, windows: bool = False) -> list:
+    return ["run", "--rm", "-i", "--name", name, "--pull", "never", "--platform", "linux/amd64", "--network", "none", *(["--dns", "127.0.0.1"] if windows else []), "--read-only", "--tmpfs", "/work:rw,exec,nosuid,nodev,size=192m,mode=1777",
             "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=64m,mode=1777", "--tmpfs", "/var/tmp:rw,exec,nosuid,nodev,size=32m,mode=1777", "--tmpfs", "/dev/shm:rw,exec,nosuid,nodev,size=32m,mode=1777", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "128", "--memory", "1g",
             "--memory-swap", "1g", "--cpus", "1", "--ipc", "private", "--hostname", "desktop", "--log-driver", "none", "--ulimit", "core=0", "--ulimit", "nofile=1024", image()]
 
@@ -207,7 +207,7 @@ def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = Fal
     st = status()
     if not st["ready"]:
         raise SandboxError(st["message"])
-    if mode == "trace" and not st["own_vm"] and not isolated_vm:
+    if mode in ("trace", "windows") and not st["own_vm"] and not isolated_vm:
         raise SandboxError("Here the container shares the kernel of the machine Docker runs on. Confirm that this machine is an isolated VM with a snapshot first.")
     if not _one.acquire(blocking=False):
         raise SandboxError("Another sample is in the sandbox. Wait until it ends.")
@@ -222,7 +222,7 @@ def run(mode: str, name: str, data: bytes, seconds: int, isolated_vm: bool = Fal
     try:
         head = json.dumps({"mode": mode, "name": name, "seconds": seconds}).encode() + b"\n"
         try:
-            r = _run_box(command(box), seconds + 45, head + bytes(data))
+            r = _run_box(command(box, mode == "windows"), seconds + (90 if mode == "windows" else 45), head + bytes(data))
         except subprocess.TimeoutExpired:
             raise SandboxError("The sandbox did not end in time and was stopped.")
         finally:

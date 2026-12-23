@@ -1,12 +1,14 @@
 """Runs INSIDE the sandbox container and nowhere else. It is not imported by the application.
 
-stdin : one line of JSON {"mode": "emulate" | "trace", "name": ..., "seconds": ...}, then the bytes of the sample.
+stdin : one line of JSON {"mode": "emulate" | "trace" | "windows", "name": ..., "seconds": ...}, then the bytes of the sample.
 stdout: one JSON object.
 
 emulate: a Windows program is interpreted by an emulator (Speakeasy). Its instructions run on a simulated processor and its
          Windows calls are answered by a simulated Windows.
 trace  : a Linux program really runs, under strace, in this container. The guest refuses unless it is in a container that has
          no network card and no privileges.
+windows: a Windows program really runs, under Wine, behind the same walls. Wine writes down the calls that the program makes. A small
+         made-up network inside the box answers name lookups and plain web requests, so that the program goes on.
 """
 import base64
 import fcntl
@@ -356,18 +358,384 @@ def trace(job, data):
             "odd_memory": list(odd.values())[:50], "memory_looks": looks}
 
 
+# ---- Windows programs under Wine ----
+WINE_READY = "/opt/windows"  # made when the box was built: registry, folders, and links to the files of Wine
+CALLS = """CreateFile CopyFile CopyFileEx MoveFile MoveFileEx MoveFileWithProgress DeleteFile CreateDirectory RemoveDirectory SetFileAttributes FindFirstFile FindFirstFileEx CreateHardLink CreateSymbolicLink
+RegCreateKey RegCreateKeyEx RegOpenKey RegOpenKeyEx RegSetValue RegSetValueEx RegSetKeyValue RegDeleteKey RegDeleteKeyEx RegDeleteValue RegDeleteTree SHSetValue
+CreateProcess CreateProcessAsUser CreateProcessWithLogon CreateProcessWithToken WinExec ShellExecute ShellExecuteEx system _wsystem _popen _wpopen _spawnl _spawnv _execl _execv TerminateProcess ExitProcess
+OpenProcess WriteProcessMemory ReadProcessMemory VirtualAlloc VirtualAllocEx VirtualProtect VirtualProtectEx CreateRemoteThread CreateRemoteThreadEx QueueUserAPC SetThreadContext Wow64SetThreadContext NtUnmapViewOfSection ZwUnmapViewOfSection
+NtWriteVirtualMemory ZwWriteVirtualMemory NtCreateThreadEx ZwCreateThreadEx RtlCreateUserThread NtMapViewOfSection NtQueueApcThread
+CreateMutex CreateMutexEx OpenMutex IsDebuggerPresent CheckRemoteDebuggerPresent NtQueryInformationProcess NtSetInformationThread OutputDebugString
+GetComputerName GetComputerNameEx GetUserName GetUserNameEx GetVolumeInformation GetAdaptersInfo GetAdaptersAddresses CreateToolhelp32Snapshot Process32First EnumProcesses GetLogicalDrives GetDriveType GetSystemInfo GetNativeSystemInfo GetVersion GetVersionEx
+GetKeyboardLayout GetUserDefaultLangID GetSystemDefaultLangID GetUserDefaultUILanguage GetUserDefaultLocaleName
+CreateService OpenService StartService StartServiceCtrlDispatcher SetWindowsHook SetWindowsHookEx GetAsyncKeyState GetKeyState GetClipboardData BitBlt RegisterRawInputDevices
+URLDownloadToFile URLDownloadToCacheFile InternetOpen InternetOpenUrl InternetConnect HttpOpenRequest HttpSendRequest WinHttpOpen WinHttpConnect WinHttpOpenRequest gethostbyname getaddrinfo GetAddrInfo GetAddrInfoEx DnsQuery DnsQuery_ connect WSAConnect sendto bind listen
+CryptEncrypt CryptDecrypt BCryptEncrypt BCryptDecrypt CryptGenKey CryptImportKey CryptAcquireContext AdjustTokenPrivileges LoadLibrary LoadLibraryEx GetProcAddress LdrGetProcedureAddress Sleep SleepEx NtDelayExecution ZwDelayExecution
+SetTimer ExitWindowsEx InitiateSystemShutdown LockWorkStation CoCreateInstance MessageBox MessageBoxEx FindResource FindResourceEx"""
+WIDE_NAMES = [n + s for n in CALLS.split() for s in ("", "A", "W")]
+LINE = re.compile(r"^(\d+\.\d+):([0-9a-f]+):([0-9a-f]+):(.*)$")
+CALL = re.compile(r"^Call ([^\s(]+)\.([^\s(.]+)\((.*)\) ret=([0-9a-f]+)$")
+LOAD = re.compile(r'^trace:loaddll:build_module Loaded L"(.*)" at ([0-9A-F]+): (builtin|native)')
+KEYIN = re.compile(r'^trace:reg:(?:NtCreateKey|NtOpenKeyEx) \((\(nil\)|0x[0-9a-f]+),L"((?:[^"\\]|\\.)*)"')
+KEYOUT = re.compile(r"^trace:reg:(?:NtCreateKey|NtOpenKeyEx) <- (\(nil\)|0x[0-9a-f]+)")
+ADDRESS = re.compile(r"^trace:winsock:(connect|WSAConnect|bind) socket \S+, addr \{ family AF_INET6?, address ([0-9a-fA-F.:]+), .*?port (\d+)")
+ARG = re.compile(r'([0-9a-f]+)(?: (L?)"((?:[^"\\]|\\.)*)"(\.\.\.)?)?(?:,|$)')
+ROOT = {0x80000000: "HKEY_CLASSES_ROOT", 0x80000001: "HKEY_CURRENT_USER", 0x80000002: "HKEY_LOCAL_MACHINE", 0x80000003: "HKEY_USERS"}
+OWN = ("wineserver", "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "explorer.exe", "conhost.exe", "wineboot.exe", "start.exe")
+
+
+def plain(s):
+    """The text between the quotes of a Wine log."""
+    return re.sub(r"\\(x[0-9a-f]{2,4}|[0-9a-f]{4}|.)", lambda m: {"n": "\n", "r": "\r", "t": "\t"}.get(m[1], m[1]) if len(m[1]) == 1 else chr(int(m[1].lstrip("x"), 16)), s)
+
+
+class Calls:
+    """Reads Wine's log while it is written. Keeps the calls made by the program itself, and not those that Wine makes for its own work."""
+
+    def __init__(self):
+        self.events, self.mods, self.keys, self.ask, self.size, self.cut, self.seen, self.main, self.names = [], {}, {}, {}, {}, False, 0, None, {}
+
+    def length(self, name, base):
+        if (name, base >> 32) not in self.size:
+            n = 0x800000
+            for d in ("/usr/lib/x86_64-linux-gnu/wine/x86_64-windows", "/usr/lib/i386-linux-gnu/wine/i386-windows")[::1 if base >> 32 else -1]:
+                try:
+                    with open(os.path.join(d, name), "rb") as f:
+                        head = f.read(1024)
+                    pe = int.from_bytes(head[60:64], "little")
+                    n = int.from_bytes(head[pe + 80:pe + 84], "little")
+                    break
+                except OSError:
+                    pass
+            self.size[name, base >> 32] = n
+        return self.size[name, base >> 32]
+
+    def path(self, pid, handle):
+        handle &= 0xFFFFFFFF
+        return ROOT.get(handle) or self.keys.get((pid, handle), "")
+
+    def line(self, text):
+        m = LINE.match(text)
+        if not m:
+            return
+        t, pid, tid, rest = float(m[1]), m[2], m[3], m[4]
+        if rest.startswith("trace:loaddll"):
+            m = LOAD.match(rest)
+            if m:
+                name = plain(m[1])
+                self.mods.setdefault(pid, []).append((int(m[2], 16), name.split("\\")[-1].lower(), m[3] == "builtin"))
+                if name.lower().endswith(".exe"):
+                    self.names.setdefault(pid, name)
+            return
+        if rest.startswith("trace:reg"):
+            m = KEYIN.match(rest)
+            if m:
+                up = "" if m[1] == "(nil)" else self.keys.get((pid, int(m[1], 16)), "")
+                p = (up + "\\" if up else "") + plain(m[2])
+                p = re.sub(r"(?i)^\\Registry\\Machine(?=\\|$)", "HKEY_LOCAL_MACHINE", re.sub(r"(?i)^\\Registry\\User\\S-1-5-21-[\d-]+(?=\\|$)", "HKEY_CURRENT_USER", p))
+                self.ask[tid] = p[:1000]
+                return
+            m = KEYOUT.match(rest)
+            if m and m[1] != "(nil)" and tid in self.ask and len(self.keys) < 200000:
+                self.keys[pid, int(m[1], 16)] = self.ask.pop(tid)
+            return
+        if rest.startswith("trace:winsock"):
+            m = ADDRESS.match(rest)
+            if m:
+                self.put(t, pid, "address", [m[1], m[2], int(m[3])], None)
+            return
+        m = CALL.match(rest)
+        if not m:
+            return
+        ret, best = int(m[4], 16), None
+        for base, name, builtin in self.mods.get(pid, ()):
+            if base <= ret and (best is None or base > best[0]):
+                best = (base, name, builtin)
+        if best and best[2] and not best[1].endswith(".exe") and ret < best[0] + self.length(best[1], best[0]):
+            return  # one Wine library calls another
+        inside = bool(best) and (not best[2] or best[1].endswith(".exe")) and ret < best[0] + self.size.get((best[1], best[0] >> 32), 0x10000000)
+        args = [plain(a[2])[:1000] + ("…" if a[3] else "") if a[1] or a[2] or f'{a[0]} "' in m[3] else int(a[0], 16) for a in ARG.findall(m[3])][:12]
+        if m[2] == "GetProcAddress" and any(isinstance(a, str) and a.startswith("__wine") for a in args):
+            return
+        key = self.path(pid, args[0]) if args and isinstance(args[0], int) and m[2].startswith(("Reg", "SHSet")) else None
+        self.put(t, pid, m[2], args, key, None if inside or not best else hex(ret))
+
+    def put(self, t, pid, api, args, key, memory=None):
+        self.seen += 1
+        last = self.events[-1] if self.events else None
+        if last and last["api"] == api and last["args"] == args and last["pid"] == pid:
+            last["times"] += 1
+        elif len(self.events) < 2 * MAX_EVENTS:
+            self.events.append({"n": self.seen, "t": t, "pid": pid, "api": api, "args": args, "key": key, "from_memory": memory, "times": 1})
+        else:
+            self.cut = True
+
+
+def small_network(found):
+    """Names and plain web pages, made up, inside the box. Nothing leaves it: there is no network card."""
+    import socket
+    import threading
+
+    names, lock = {}, threading.Lock()
+
+    def dns():
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", 53))
+        while True:
+            q, who = s.recvfrom(1500)
+            try:
+                at, parts = 12, []
+                while q[at]:
+                    parts.append(q[at + 1:at + 1 + q[at]].decode("latin-1"))
+                    at += 1 + q[at]
+                name, kind, end = ".".join(parts).lower()[:253], int.from_bytes(q[at + 1:at + 3], "big"), at + 5
+                with lock:
+                    if name not in names and len(names) < 250:
+                        names[name] = f"127.77.0.{len(names) + 2}"
+                ip = names.get(name)
+                yes = kind == 1 and ip
+                s.sendto(q[:2] + b"\x81\x80\0\1" + (b"\0\1" if yes else b"\0\0") + b"\0\0\0\0" + q[12:end] + (b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + socket.inet_aton(ip) if yes else b""), who)
+            except (IndexError, OSError, ValueError):
+                pass
+
+    def page(c, port):
+        try:
+            c.settimeout(3)
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 16384:
+                part = c.recv(4096)
+                if not part:
+                    break
+                data += part
+            head = data.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+            m = re.match(r"([A-Z]{3,10}) (\S{1,2000}) HTTP/", head[0])
+            far = c.getsockname()[0]
+            field = {k.strip().lower(): v.strip()[:300] for k, _, v in (x.partition(":") for x in head[1:40])}
+            if len(found) < 500:
+                found.append({"t": time.monotonic(), "port": port, "to": next((n for n, i in names.items() if i == far), far), "method": m[1] if m else "", "path": m[2] if m else "", "host": field.get("host", ""), "agent": field.get("user-agent", ""),
+                              "first": "" if m else data[:64].hex()})
+            if m:
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>")
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    def web(port):
+        s = socket.socket()
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", port))
+        s.listen(16)
+        while True:
+            c, _ = s.accept()
+            threading.Thread(target=page, args=(c, port), daemon=True).start()
+
+    def start(f, *a):
+        def go():
+            try:
+                f(*a)
+            except OSError:
+                pass
+        threading.Thread(target=go, daemon=True).start()
+
+    start(dns)
+    for p in (80, 443, 8000, 8080, 8888, 21, 25, 587):
+        start(web, p)
+    return names
+
+
+def prepare_windows():
+    """While the box is built: make the Windows folders and registry once, and replace every copy of a Wine file by a link to the original."""
+    home = WINE_READY
+    env = {"PATH": "/usr/bin:/bin:/usr/lib/wine", "HOME": home, "USER": "user", "LANG": "C.UTF-8", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree=;mshtml=;winemenubuilder.exe="}
+    run = lambda *a: subprocess.run(a, env=env, cwd=home, timeout=600, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: E731
+    run("wineboot", "-i")
+    run("wineserver", "-w")
+    keys = {r"HKEY_CURRENT_USER\Software\Wine\Debug": {"RelayInclude": ";".join(WIDE_NAMES)}, r"HKEY_CURRENT_USER\Software\Wine\Drivers": {"Graphics": "null", "Audio": ""}, r"HKEY_CURRENT_USER\Software\Wine\WineDbg": {}}
+    with open(home + "/r.reg", "w") as f:
+        f.write("REGEDIT4\n" + "".join(f"\n[{k}]\n" + "".join(f'"{n}"="{v}"\n' for n, v in vs.items()) for k, vs in keys.items()) + '\n[HKEY_CURRENT_USER\\Software\\Wine\\WineDbg]\n"ShowCrashDialog"=dword:00000000\n')
+    run("wine", "regedit", "/S", home + "/r.reg")
+    run("wineserver", "-w")
+    os.unlink(home + "/r.reg")
+    stock = {}
+    for d in ("/usr/lib/x86_64-linux-gnu/wine/x86_64-windows", "/usr/lib/x86_64-linux-gnu/wine/i386-windows", "/usr/lib/i386-linux-gnu/wine/i386-windows", "/usr/share/wine/nls", "/usr/share/wine/fonts"):
+        for name in os.listdir(d) if os.path.isdir(d) else []:
+            stock.setdefault(name.lower(), []).append(os.path.join(d, name))
+    linked = kept = 0
+    for root, _, files in os.walk(home + "/.wine/drive_c"):
+        for name in files:
+            p = os.path.join(root, name)
+            if os.path.islink(p):
+                continue
+            raw = open(p, "rb").read()
+            same = next((s for s in stock.get(name.lower(), ()) if os.path.getsize(s) == len(raw) and open(s, "rb").read() == raw), None)
+            if same:
+                os.unlink(p)
+                os.symlink(same, p)
+                linked += 1
+            else:
+                kept += len(raw)
+    ok = os.path.isfile(home + "/.wine/system.reg") and linked > 300
+    print("windows folders:", linked, "links,", kept // 1024, "KB copied")
+    raise SystemExit(0 if ok else 1)
+
+
+def user_programs():
+    """The Windows programs that belong to the sample: everything except Wine's own services."""
+    out = []
+    for pid in children(os.getpid()):
+        try:
+            cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")[0].decode("latin-1")
+            state = open(f"/proc/{pid}/stat", errors="replace").read().rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            continue
+        name = re.split(r"[\\/]", cmd.lower())[-1].split(" ")[0]
+        if cmd and state != "Z" and not name.startswith("wineserver") and not (name in OWN and "windows\\system32" in cmd.lower()):
+            out.append(pid)
+    return out
+
+
+def windows(job, data):
+    """Really runs a Windows program under Wine."""
+    import shutil
+    import threading
+
+    why = safe_to_run() or protect_self()
+    if why:
+        return {"error": "Refused: " + why + "."}
+    def oom(value):
+        try:
+            with open("/proc/self/oom_score_adj", "wb", 0) as f:
+                f.write(value)
+        except OSError:
+            pass
+
+    if not os.path.isdir(WINE_READY):
+        return {"error": "Wine is not part of this sandbox."}
+    home = "/work/home"
+    shutil.copytree(WINE_READY, home, symlinks=True)
+    drive = home + "/.wine/drive_c"
+    name = re.sub(r"[^A-Za-z0-9._ -]", "_", job["name"])[-80:].strip(" .") or "sample"
+    if not re.search(r"(?i)\.(?:exe|dll|scr|com|cpl|ocx)$", name):
+        name += ".exe"
+    dll = len(data) > 0x40 and bool(int.from_bytes(data[(pe := int.from_bytes(data[60:64], "little")) + 22:pe + 24], "little") & 0x2000)
+    folder = drive + "/users/user/Desktop"
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name)
+    with open(path, "wb") as f:
+        f.write(data)
+    oom(b"1000")
+    env = {"PATH": "/usr/bin:/bin:/usr/lib/wine", "HOME": home, "USER": "user", "LANG": "C.UTF-8", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree=;mshtml=;winemenubuilder.exe="}
+    quiet = {"cwd": folder, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "start_new_session": True}
+    signal.alarm(job["seconds"] + 75)
+    END[0] = time.monotonic() + job["seconds"] + 74
+    try:
+        subprocess.run(["wine", "cmd", "/c", "exit"], timeout=40, **quiet)  # Wine's own services start here, without a log
+    except subprocess.TimeoutExpired:
+        return {"error": "Wine did not start in time."}
+    before = {os.path.relpath(os.path.join(r, f), drive) for r, _, fs in os.walk(drive) for f in fs}
+    web = []
+    names, calls, raw = small_network(web), Calls(), [0]
+    pe = int.from_bytes(data[60:64], "little")
+    for hi in (0, 1):
+        calls.size[name.lower(), hi] = int.from_bytes(data[pe + 80:pe + 84], "little") or 0x10000000
+    zero, began = time.monotonic(), time.clock_gettime(time.CLOCK_MONOTONIC)
+    win = "C:\\users\\user\\Desktop\\" + name
+    proc = subprocess.Popen(["wine", *(["rundll32.exe", win + ",DllMain"] if dll else [win])], cwd=folder, env={**env, "WINEDEBUG": "-all,+relay,+loaddll,+reg,+winsock,+timestamp,+pid"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, start_new_session=True)
+    oom(b"0")
+    other = []
+
+    def read():
+        for part in proc.stderr:
+            raw[0] += len(part)
+            if raw[0] > 1500 * 1024 * 1024:
+                calls.cut = True
+                break
+            text = part.decode("utf-8", "replace").rstrip("\r\n")
+            if len(text) < 20000:
+                calls.line(text)
+                if len(other) < 60 and re.search(r":err:|:fixme:.*(?:not implemented|unimplemented)|wine: ", text):
+                    other.append(text[:300])
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    end, stopped, none_since, seen, odd, looks, next_look = zero + job["seconds"], None, None, {}, {}, 0, zero + 1.5
+    while True:
+        now = time.monotonic()
+        alive = user_programs()
+        none_since = None if alive or proc.poll() is None else none_since or now
+        if none_since and now - none_since > 1.0:
+            break
+        if now > end or calls.cut:
+            stopped = "time limit" if now > end else "it made too many calls"
+            break
+        if now > next_look and looks < 8:
+            for pid in alive[:6]:
+                try:
+                    read_memory(pid, seen, odd, min(end, now + 1.5))
+                except (OSError, ValueError, IndexError):
+                    pass
+            looks += 1
+            next_look = time.monotonic() + max(1.5, job["seconds"] / 8)
+        time.sleep(0.05)
+    for _ in range(20):
+        alive = children(os.getpid())
+        for pid in alive:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except OSError:
+            pass
+        if not alive:
+            break
+        time.sleep(0.05)
+    reader.join(5)
+    left, own, late = [], hashlib.sha256(data).hexdigest(), time.monotonic() + 10
+    for r, _, fs in os.walk(drive):
+        for f in fs:
+            p = os.path.join(r, f)
+            rel = os.path.relpath(p, drive)
+            try:
+                if rel in before and p != path or not stat.S_ISREG(os.lstat(p).st_mode) or len(left) >= 200 or time.monotonic() > late:
+                    continue
+                size = os.path.getsize(p)
+                h = hashlib.sha256()
+                with open(p, "rb") as fh:
+                    first = fh.read(2)
+                    h.update(first)
+                    for block in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(block)
+            except OSError:
+                continue
+            if h.hexdigest() != own or p != path:
+                left.append({"path": "C:\\" + rel.replace("/", "\\"), "size": size, "sha256": h.hexdigest(), "changed": p == path, "program": first == b"MZ"})
+    for text, at in list(seen.items()):  # text inside Wine's own libraries says nothing about the program
+        a = int(at, 16)
+        if any(b and base <= a < base + calls.length(n, base) for ms in calls.mods.values() for base, n, b in ms):
+            del seen[text]
+    return {"wine": {"events": calls.events, "names": {v: k for k, v in names.items()}, "web": [{**w, "t": w["t"] - zero} for w in web], "programs": calls.names, "cut": calls.cut, "start": began, "calls": calls.seen},
+            "program": win, "sample_gone": not os.path.exists(path), "stopped": stopped, "exit_code": proc.returncode, "files_left": left, "errors": other, "dll": dll,
+            "memory": [{"address": a, "text": x.decode("latin-1")} for x, a in seen.items()], "odd_memory": []}
+
+
 def main():
     raw = sys.stdin.buffer
     job = json.loads(raw.readline(4096))
     data = raw.read()
     job = {"mode": job["mode"], "name": str(job.get("name") or "sample")[:100], "seconds": min(120, max(5, int(job.get("seconds") or 30)))}
-    out = emulate(job, data) if job["mode"] == "emulate" else trace(job, data) if job["mode"] == "trace" else {"error": "unknown mode"}
+    out = emulate(job, data) if job["mode"] == "emulate" else trace(job, data) if job["mode"] == "trace" else windows(job, data) if job["mode"] == "windows" else {"error": "unknown mode"}
     sys.stdout.write(json.dumps(out))
     sys.stdout.flush()
 
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] == ["--prepare-windows"]:
+            prepare_windows()
         main()
     except SystemExit:
         raise
