@@ -3,6 +3,7 @@ programs beside them. No test here runs a program; the one that needs Docker is 
 import json
 import random
 import struct
+import sys
 import time
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from app.services import behavior, evidence
 from app.services.dynamic import emulation, findings, sandbox, strace
 from app.services.static_analysis import codemap, elf_parse, pipeline, reference, yara_scan
 
+IN_LINUX_BOX = pytest.mark.skipif(sys.platform == "win32", reason="guest.py runs only inside the Linux container and needs fcntl")
 GT = Path(__file__).parent / "ground_truth"
 
 
@@ -132,6 +134,7 @@ def test_linux_run_needs_the_vm_confirmation(monkeypatch):
         sandbox.run("trace", "a", b"x", 10)
 
 
+@IN_LINUX_BOX
 def test_guest_refuses_to_run_a_program_outside_the_container():
     import subprocess
     import sys
@@ -448,6 +451,7 @@ def test_wine_recording_of_the_planted_program_finds_the_hidden_address():
     assert any(i["value"] == "planted.example" and i["seen"] == "used" and i["in_file"] is False for i in f["indicators"])
 
 
+@IN_LINUX_BOX
 def test_only_calls_of_the_program_itself_are_kept():
     from app.services.dynamic import guest
 
