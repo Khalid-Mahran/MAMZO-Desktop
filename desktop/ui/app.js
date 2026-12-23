@@ -1690,7 +1690,7 @@ function SandboxPanel(mine) {
   else out.push(h("div", { class: "row" }, h("span", {}, s.message || "Docker was not found."), h("button", { class: "ghost", onclick: boxStatus }, "Check again")));
   if (waiting || mine.RUNAT) out.push(RunBar(mine));
   else out.push(...RunDone(mine));
-  out.push(h("div", { class: "note" }, (win ? "The Windows program really runs in a Docker container, under Wine. When Wine cannot run it, a simulator (Speakeasy) is used." : "The Linux program really runs in a Docker container, under strace.")
+  out.push(h("div", { class: "note" }, (win ? (needVm ? "With the box ticked, the Windows program really runs in a Docker container, under Wine. Without it, a simulator (Speakeasy) is used, also in a container." : "The Windows program really runs in a Docker container, under Wine. When Wine cannot run it, a simulator (Speakeasy) is used.") : "The Linux program really runs in a Docker container, under strace.")
     + " The container has no network, no folder of this computer, no privileges, 1 GB of memory, and is deleted afterwards. A program can notice a sandbox and stay quiet." + (can && !s.ready ? " The first run builds the sandbox (about 500 MB, once)." : "")));
   return out;
 }

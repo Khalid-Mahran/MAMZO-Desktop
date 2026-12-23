@@ -99,12 +99,12 @@ Every report has a section that explains the verdict in simple English: the mode
 ### Behavior
 This tab answers "what does it do", and it is the only place in MAMZO that can start a sample.
 
-**Run.** Press **Run dynamic analysis**, here or on the Overview, and wait. MAMZO does the rest: it opens Docker Desktop if it is closed (on macOS and Windows), builds the sandbox the first time, and then runs the program. You only need Docker Desktop installed. Building the sandbox downloads about 200 MB, one time; later runs need no internet. Files up to 100 MB; a run lasts 15 to 120 seconds at most.
+**Run.** Press **Run dynamic analysis**, here or on the Overview, and wait. MAMZO does the rest: it opens Docker Desktop if it is closed (on macOS and Windows), builds the sandbox the first time, and then runs the program. You only need Docker Desktop installed. A bar shows the seconds and what is happening, and a box says when it is finished, or that the result is incomplete because the program was cut off. Building the sandbox downloads about 500 MB, one time; later runs need no internet. Files up to 100 MB; a run lasts 15 to 120 seconds at most.
 
-- A Windows program is run by an emulator (Speakeasy): a simulated processor and a simulated Windows. .NET programs are not supported by it.
+- A Windows program really runs, under Wine, which writes down the calls the program makes: files, registry, other programs, memory, network. A small made-up network inside the container answers name lookups and plain web requests; nothing leaves the container. When Wine cannot run the program, an emulator (Speakeasy) is used. .NET programs are not supported by either.
 - A Linux program (x86-64) really runs, and strace records its system calls. MAMZO also looks in its memory for addresses.
 
-Both happen in a Docker container that has no network, no folder of your computer, a read-only disk with small memory disks for work, no privileges, 1 GB of memory and one processor. It is deleted after the run. A container shares the kernel of the machine it is on. Docker Desktop on macOS and Windows puts it in its own virtual machine. On a Linux computer it does not, so MAMZO asks you to confirm that the computer is an isolated VM with a snapshot.
+Both happen in a Docker container that has no network, no folder of your computer, a read-only disk with small memory disks for work, no privileges, 1 GB of memory and one processor. It is deleted after the run. A container shares the kernel of the machine it is on. Docker Desktop on macOS and Windows puts it in its own virtual machine. On a Linux computer it does not, so MAMZO asks you to confirm that the computer is an isolated VM with a snapshot. Without that confirmation a Windows program runs only in the emulator, and a Linux program does not run.
 
 **Read the result.**
 
@@ -117,7 +117,7 @@ Both happen in a Docker container that has no network, no folder of your compute
 
 **When a run fails.** MAMZO says why: .NET, a processor that is not supported, a damaged file, too much memory, or no time left. A part that stopped early is listed under the result. None of this says that the file is safe. What to do then: read the static tabs, or run the file in an isolated VM and add the recording in the Evidence tab.
 
-A program can notice a sandbox and stay quiet, and the emulator does not know every Windows call. An empty result does not mean the file is safe. The verdict light never changes because of this tab.
+A program can notice a sandbox and stay quiet, and Wine is not a complete Windows. An empty result does not mean the file is safe. The verdict light never changes because of this tab.
 
 ### Evidence
 Use this tab when the sample was run in an isolated VM and something was recorded there. MAMZO reads the recording, keeps only the findings, and the verdict light does not change.
