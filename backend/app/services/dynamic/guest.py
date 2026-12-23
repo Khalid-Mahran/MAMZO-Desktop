@@ -557,6 +557,12 @@ def prepare_windows():
     run("wine", "regedit", "/S", home + "/r.reg")
     run("wineserver", "-w")
     os.unlink(home + "/r.reg")
+    for root, dirs, _ in os.walk(home + "/.wine/drive_c"):  # some versions link Desktop and Documents to the folder of the Linux user, which is read-only later
+        for d in dirs:
+            p = os.path.join(root, d)
+            if os.path.islink(p):
+                os.unlink(p)
+                os.mkdir(p)
     stock = {}
     for d in ("/usr/lib/x86_64-linux-gnu/wine/x86_64-windows", "/usr/lib/x86_64-linux-gnu/wine/i386-windows", "/usr/lib/i386-linux-gnu/wine/i386-windows", "/usr/share/wine/nls", "/usr/share/wine/fonts"):
         for name in os.listdir(d) if os.path.isdir(d) else []:
