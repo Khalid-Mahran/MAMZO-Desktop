@@ -215,6 +215,31 @@ def start_server():
     return server, port
 
 
+def fit(left: int, top: int, wide: int, high: int, scale: float = 1.0) -> tuple:
+    """Size and place of the window inside the usable part of a screen, all in unscaled pixels: 1320 x 860, or smaller when the screen is."""
+    left, top, wide, high = (int(v / scale) for v in (left, top, wide, high))
+    w, h = max(700, min(1320, wide - 20)), max(480, min(860, high - 20))
+    return w, h, left + max(0, (wide - w) // 2), top + max(0, (high - h) // 2)
+
+
+def window_place(webview) -> tuple:
+    """(width, height, x, y). On Windows the window library does not centre the window by itself, so the place is given; elsewhere it is left to the system."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            area = wintypes.RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(area), 0):  # the screen without the taskbar
+                return fit(area.left, area.top, area.right - area.left, area.bottom - area.top, ctypes.windll.user32.GetDpiForSystem() / 96)
+        else:
+            s = webview.screens[0]
+            return (*fit(0, 0, s.width, s.height - 60)[:2], None, None)
+    except Exception:  # noqa: BLE001  the size of the screen is a comfort, not a need
+        pass
+    return 1320, 860, None, None
+
+
 def show_native_window(port: int) -> bool:
     """Returns True if a native window was shown and then closed by the user."""
     try:
@@ -229,14 +254,9 @@ def show_native_window(port: int) -> bool:
                 say("The Microsoft Edge WebView2 Runtime is not installed. MAMZO opens in the browser instead.")
                 return False
         api = Api()
-        width, height = 1320, 860
-        try:  # a small screen or a virtual machine: the window must not be larger than what is there
-            width, height = min(width, webview.screens[0].width - 40), min(height, webview.screens[0].height - 100)
-        except Exception:  # noqa: BLE001  the size of the screen is a comfort, not a need
-            pass
-        width, height = max(width, 700), max(height, 480)
+        width, height, x, y = window_place(webview)
         api._window = webview.create_window(
-            "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TICKET']}", js_api=api, width=width, height=height,
+            "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TICKET']}", js_api=api, width=width, height=height, x=x, y=y,
             min_size=(min(980, width), min(640, height)), background_color="#000000",
         )
         webview.start()
