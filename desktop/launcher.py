@@ -229,9 +229,15 @@ def show_native_window(port: int) -> bool:
                 say("The Microsoft Edge WebView2 Runtime is not installed. MAMZO opens in the browser instead.")
                 return False
         api = Api()
+        width, height = 1320, 860
+        try:  # a small screen or a virtual machine: the window must not be larger than what is there
+            width, height = min(width, webview.screens[0].width - 40), min(height, webview.screens[0].height - 100)
+        except Exception:  # noqa: BLE001  the size of the screen is a comfort, not a need
+            pass
+        width, height = max(width, 700), max(height, 480)
         api._window = webview.create_window(
-            "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TICKET']}", js_api=api, width=1320, height=860,
-            min_size=(980, 640), background_color="#000000",
+            "MAMZO", f"http://127.0.0.1:{port}/?t={os.environ['MAMZO_TICKET']}", js_api=api, width=width, height=height,
+            min_size=(min(980, width), min(640, height)), background_color="#000000",
         )
         webview.start()
         return True
