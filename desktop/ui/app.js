@@ -309,7 +309,7 @@ for (const b of Object.values(PLACES)) if (b) $(b).prepend(icon(b));
 function drawTabs() {
   $("tabs").replaceChildren(...(CUR < 0 ? [] : GROUPS.flatMap(([name, tabs]) => [h("div", { class: "grp" }, name), ...tabs.map((t) => {
     const on = t === ACTIVE && PAGE === "result";
-    return h("button", { class: on ? "on" : "", "data-f": "tab:" + t, "aria-current": on ? "page" : "false", onclick: () => { ACTIVE = t; FILTER = ""; render(); openPage("result"); const b = $("tabs").querySelector(".on"); if (b) b.focus({ preventScroll: true }); } }, icon(t), t);
+    return h("button", { class: on ? "on" : "", "data-f": "tab:" + t, "aria-current": on ? "page" : "false", onclick: () => { ACTIVE = t; FILTER = ""; render(); openPage("result"); const b = $("tabs").querySelector(".on"); if (b) b.focus({ preventScroll: true }); } }, icon(t), t, ...(t === "Behavior" && (SESSIONS[CUR].RUNAT || SESSIONS[CUR].RUNWISH) ? [h("span", { class: "spin small", title: "The program is running" })] : []));
   })])));
 }
 
@@ -333,7 +333,7 @@ function alarmTag() {
 function alarmBlock(b) {
   if (!b || !b.dynamic) return [];
   return [h("h3", {}, "Warning from the run"), b.alarm.length ? table(["What it did", "Technique", "Where it was seen"], b.alarm.map((x) => [`The program ${x.what}`, `${x.id}\n${x.name}`, x.evidence]))
-    : h("div", {}, "None of the actions on the warning list was seen: automatic start, code in another program, key logging, deleting itself or backups, encrypting files, a Windows name, a decoded address."),
+    : h("div", {}, (((SESSIONS[CUR] || {}).EV || {}).items || []).some((e) => isRun(e) && cutShort(e)) ? "Nothing on the warning list was seen before the run was cut off. That is not a clean result." : "None of the actions on the warning list was seen: automatic start, code in another program, key logging, deleting itself or backups, encrypting files, a Windows name, a decoded address."),
   h("div", { class: "note" }, "This stands beside the light and does not change it: there is no weight that could be defended. " + (b.alarm.length ? "Treat the file as suspicious, whatever colour the light has; installers and updaters can do some of this too." : "A quiet run does not mean that the file is safe."))];
 }
 function fileParts() {
@@ -1604,17 +1604,44 @@ async function boxStatus() {
   }
   if (ACTIVE === "Behavior" && CUR >= 0) rerenderKeepScroll();
 }
-function sendRun(mine, wish) {
+// While a program runs: what is happening now, the seconds, and a bar. The bar shows time, not how much of the program is done; that cannot be known.
+function RunBar(mine) {
+  return h("div", { class: "runbox", role: "status" }, h("div", { class: "spin" }), h("div", { class: "runtext" }, h("b", { id: "runnow" }, ""), h("span", { id: "runwhy" }, "")), h("div", { class: "runbar" }, h("i", { id: "runfill" })));
+}
+function tickRun() {
+  const mine = SESSIONS[CUR], t = mine && (mine.RUNWISH || mine.RUNAT) && document.getElementById("runnow");
+  if (!t) return;
+  const s = Math.max(0, Math.round((Date.now() - (mine.RUNAT || mine.WISHAT)) / 1000)), max = Number(mine.BOXSEC || 30), fill = document.getElementById("runfill"), why = document.getElementById("runwhy");
+  const put = (a, b, w) => { t.textContent = a; why.textContent = b; fill.style.width = w === null ? "" : w + "%"; fill.classList.toggle("flow", w === null); };
+  if (mine.RUNWISH) put("Step 1 of 2: getting the sandbox ready", `${s} s. ${(BOX && BOX.build === "running" && BOX.step) || ""} The program runs by itself after that.`, null);
+  else if (s <= max) put("Step 2 of 2: the program is running in the sandbox", `${s} s of at most ${max} s. It can end earlier. You can look at other tabs meanwhile.`, Math.min(100, 100 * s / max));
+  else put("Step 2 of 2: reading what was recorded", `${s} s. This is the last part.`, null);
+}
+setInterval(tickRun, 500);
+const isRun = (e) => ["sandbox", "strace", "speakeasy"].includes(e.kind);
+const cutShort = (e) => (e.findings.notes || []).some((n) => /stopped early|was stopped|was killed/.test(n));
+function RunDone(mine) {
+  const run = ((mine.EV || {}).items || []).filter(isRun);
+  if (!run.length || mine.RUNAT || mine.RUNWISH) return [];
+  const n = run.reduce((a, e) => a + e.findings.events.length, 0), cut = run.some(cutShort);
+  return [h("div", { class: "rundone" + (cut ? " cut" : "") }, h("b", {}, cut ? "Finished, but the result is incomplete" : "Finished"),
+    h("span", {}, (mine.RUNTOOK ? `It took ${mine.RUNTOOK} s. ` : "") + `${n} kind${n === 1 ? "" : "s"} of action recorded. ` + (cut ? "The program was cut off before it ended, so what it does later is not in this list. An empty list here does not mean that the file is harmless." : "The program ended by itself.")))];
+}
+async function sendRun(mine, wish) {
+  mine.RUNAT = Date.now(); mine.RUNTOOK = null;
   const fd = new FormData();
   fd.append("seconds", wish.seconds); fd.append("confirm", "true"); fd.append("isolated_vm", wish.vm ? "true" : "false");
-  evidenceCall(mine, "POST", "", fd, `/api/analysis/${mine.id}/sandbox`);
+  await evidenceCall(mine, "POST", "", fd, `/api/analysis/${mine.id}/sandbox`);
+  if (!mine.EVERR) mine.RUNTOOK = Math.max(1, Math.round((Date.now() - mine.RUNAT) / 1000));
+  mine.RUNAT = null;
+  if (SESSIONS[CUR] === mine) { drawTabs(); if (["Behavior", "Overview"].includes(ACTIVE)) rerenderKeepScroll(); }
 }
 // One press does everything: open Docker Desktop, build the box the first time, run the sample.
 async function askRun(mine, vm) {
   const wish = { seconds: mine.BOXSEC || "30", vm: !!vm };
   mine.EVMSG = null; mine.EVERR = false;
   if (BOX && BOX.ready && BOX.running) return sendRun(mine, wish);
-  mine.RUNWISH = wish;
+  mine.RUNWISH = wish; mine.WISHAT = Date.now();
   try {
     const r = await fetch("/api/sandbox/prepare", { method: "POST" });
     if (!r.ok) { mine.RUNWISH = null; mine.EVMSG = await detail(r); mine.EVERR = true; }
@@ -1641,7 +1668,7 @@ function DynamicButton() {
     await boxStatus();
     if (mine.RUNWISH || mine.EVBUSY || !(BOX.ready || BOX.running || BOX.can_start) || (t === "elf" && BOX.running && !BOX.own_vm)) return;
     askRun(mine, false);
-  } }, "Run dynamic analysis"), h("span", { class: "note" }, "Runs the program in a closed Docker container and lists what it does."))];
+  } }, mine.RUNAT || mine.RUNWISH ? "Running…" : "Run dynamic analysis"), h("span", { class: "note" }, mine.RUNAT || mine.RUNWISH ? "The progress is in the Behavior tab." : "Runs the program in a closed Docker container and lists what it does."))];
 }
 
 function SandboxPanel(mine) {
@@ -1658,9 +1685,10 @@ function SandboxPanel(mine) {
   if (s.docker === undefined || can) out.push(h("div", { class: "row" }, h("button", { ...(busy || !can ? { disabled: "" } : {}), onclick: () => {
     if (needVm && !vm.checked) { mine.EVMSG = "On a Linux computer the container shares the kernel of this machine. Tick the box only if this computer is an isolated VM."; mine.EVERR = true; return rerenderKeepScroll(); }
     askRun(mine, vm.checked);
-  } }, "Run dynamic analysis"), "for at most", sel, ...(needVm ? [h("label", { class: "sw" }, vm, "This computer is an isolated VM with a snapshot")] : [])));
+  } }, busy ? "Running…" : "Run dynamic analysis"), "for at most", sel, ...(needVm ? [h("label", { class: "sw" }, vm, "This computer is an isolated VM with a snapshot")] : [])));
   else out.push(h("div", { class: "row" }, h("span", {}, s.message || "Docker was not found."), h("button", { class: "ghost", onclick: boxStatus }, "Check again")));
-  if (waiting) out.push(h("div", { class: "status" }, (s.build === "running" && s.step) || "Getting the sandbox ready…", " The program runs by itself after that."));
+  if (waiting || mine.RUNAT) out.push(RunBar(mine));
+  else out.push(...RunDone(mine));
   out.push(h("div", { class: "note" }, (win ? "The Windows program runs in a Docker container, on a simulated processor with a simulated Windows (Speakeasy)." : "The Linux program really runs in a Docker container, under strace.")
     + " The container has no network, no folder of this computer, no privileges, 1 GB of memory, and is deleted afterwards. A program can notice a sandbox and stay quiet." + (can && !s.ready ? " The first run builds the sandbox (about 200 MB, once)." : "")));
   return out;
@@ -1669,7 +1697,8 @@ function SandboxPanel(mine) {
 function Behavior() {
   const mine = SESSIONS[CUR];
   if (!mine.EV && !mine.EVBUSY && !mine.EVERR) setTimeout(() => evidenceCall(mine, "GET", ""), 0);
-  const top = [...SandboxPanel(mine), ...(mine.EVMSG ? [h("div", { class: "status" + (mine.EVERR ? " err" : "") }, mine.EVMSG)] : [])];
+  setTimeout(tickRun, 0);
+  const top = [...SandboxPanel(mine), ...(mine.EVMSG && !mine.RUNAT ? [h("div", { class: "status" + (mine.EVERR ? " err" : "") }, mine.EVMSG)] : [])];
   if (!mine.BEH) {
     mine.BEH = "loading";
     fetch(`/api/analysis/${mine.id}/behavior`).then(async (r) => { mine.BEH = r.ok ? await json(r) : { error: await detail(r) }; }).catch(() => { mine.BEH = { error: "Request failed" }; })
@@ -1678,7 +1707,7 @@ function Behavior() {
   const b = mine.BEH;
   if (b === "loading") return [...top, h("div", { class: "note" }, "Reading the code and putting the findings together…")];
   if (b.error) return [...top, h("div", { class: "note" }, b.error), retry(() => { mine.BEH = null; rerenderKeepScroll(); })];
-  const run = ((mine.EV || {}).items || []).filter((e) => ["sandbox", "strace", "speakeasy"].includes(e.kind));
+  const run = ((mine.EV || {}).items || []).filter(isRun);
   return [...top, ...alarmBlock(b),
     h("h3", {}, `ATT&CK techniques: ${b.counts.seen} seen, ${b.counts.can} can, ${b.counts.hint} hint`),
     b.techniques.length ? table(["Level", "Technique", "Why"], b.techniques.map((t) => [h("span", { class: "tag lv-" + t.level }, LEVEL_WORD[t.level]), `${t.id}\n${t.name}`, t.evidence.slice(0, 4).map((e) => `${LEVEL_WORD[e.level]}, ${e.source}: ${e.text}`).join("\n")])) : h("div", {}, "none"),
